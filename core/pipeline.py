@@ -315,6 +315,7 @@ class ClipForgePipeline:
                 step_name="Framing & Pacing",
                 detail=f"Layout: {layout_mode} | Top safe margin: {top_pad_px}px"
             )
+            # Apply the punch-in after layout so the toggle works in every camera mode.
             crop_filter, current_layout = self.face_tracker.build_layout_filter(
                 video_path=render_src_video,
                 start_sec=render_start_sec,
@@ -325,7 +326,7 @@ class ClipForgePipeline:
                 canvas_bg=canvas_bg,
                 target_w=self.config["target_width"],
                 target_h=self.config["target_height"],
-                enable_hook_zoom=enable_hook_zoom,
+                enable_hook_zoom=False,
                 canvas_top_space=canvas_top_space
             )
 
@@ -411,7 +412,8 @@ class ClipForgePipeline:
                 color_preset=color_preset,
                 watermark_text=watermark_text,
                 watermark_position=watermark_position,
-                enable_voice_clarifier=enable_voice_clarifier
+                enable_voice_clarifier=enable_voice_clarifier,
+                enable_loudnorm=enable_voice_clarifier
             )
 
             # Create dedicated topic folder for this clip
@@ -428,11 +430,11 @@ class ClipForgePipeline:
                 except Exception as cpy_err:
                     print(f"[Folder Video Warning] {cpy_err}")
 
-            # Generate 3 Distinct High-Converting TikTok Thumbnails (Editorial, Red Alert, Authority Blueprint)
+            # Generate 3 Distinct High-Converting TikTok Thumbnails (Top Hook Infographic, Viral Split Hook, Authority Blueprint)
             thumb_configs = [
-                ("thumb_1", "curiosity", "editorial_premium", "#FFE600", "Curiosity Editorial"),
-                ("thumb_2", "warning", "red_alert", "#EF4444", "Red Alert Warning"),
-                ("thumb_3", "formula", "podcast_authority", "#00E5FF", "Authority Blueprint")
+                ("thumb_1", "curiosity", "top_hook_infographic", "#FFE600", "Top Hook + Infographic"),
+                ("thumb_2", "warning", "viral_split", "#EF4444", "Viral Split Hook"),
+                ("thumb_3", "formula", "editorial_premium", "#00E5FF", "Authority Blueprint")
             ]
             generated_covers = []
             for t_suffix, t_arch, t_style, t_accent, t_label in thumb_configs:
@@ -441,8 +443,8 @@ class ClipForgePipeline:
                 t_flat_path = OUTPUTS_DIR / t_filename
                 cover_copy = copy_variations.get(t_arch)
                 copy_source = (
-                    f"copy by {cover_copy['model']}"
-                    if cover_copy and cover_copy.get("generation_source") == "ollama" and cover_copy.get("model")
+                    f"copy by {cover_copy.get('model') or cover_copy.get('generation_source', 'AI')}"
+                    if cover_copy and cover_copy.get("generation_source") in ("gemini", "ollama") and (cover_copy.get("model") or cover_copy.get("generation_source"))
                     else "safe local fallback copy"
                 )
                 try:

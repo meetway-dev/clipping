@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from .cloud_providers import CloudProviderError, CloudProviderRegistry, mask_api_key
 from .config import STORAGE_DIR
 
 logger = logging.getLogger("ClipForge.AIEngine")
@@ -24,6 +25,7 @@ DEFAULT_ASSIGNMENTS = {
     "embedding": "nomic-embed-text:latest",
 }
 PROCESSING_MODES = {"fast", "balanced", "maximum_quality"}
+ROUTING_MODES = {"auto", "cloud_only", "offline_only"}
 
 
 class AIEngineError(RuntimeError):
@@ -74,6 +76,46 @@ class OllamaClient:
             raise AIEngineError("Ollama /api/ps returned an invalid models list.")
         return [model for model in models if isinstance(model, dict)]
 
+    def load(self, model: str, timeout: float = 300.0) -> None:
+        self._request(
+            "POST",
+            "/api/generate",
+            timeout,
+            {"model": model, "prompt": "", "stream": False, "keep_alive": "-1"},
+        )
+
+    def chat_history(
+        self,
+        model: str,
+        messages: Sequence[Dict[str, str]],
+        system_prompt: str = "",
+        timeout: float = 120.0,
+        keep_alive: str = "45s",
+        json_mode: bool = False,
+    ) -> Dict[str, Any]:
+        formatted = []
+        if system_prompt:
+            formatted.append({"role": "system", "content": system_prompt})
+        for msg in messages:
+            if not isinstance(msg, dict):
+                continue
+            content = str(msg.get("content", "")).strip()
+            if not content:
+                continue
+            role = "assistant" if str(msg.get("role", "user")).lower() in {"assistant", "model"} else "user"
+            formatted.append({"role": role, "content": content})
+        payload: Dict[str, Any] = {
+            "model": model,
+            "messages": formatted,
+            "stream": False,
+            "keep_alive": keep_alive,
+            "options": {"num_ctx": 4096},
+        }
+        if json_mode:
+            payload["format"] = "json"
+            payload["think"] = False
+        return self._request("POST", "/api/chat", timeout, payload)
+
     def chat(
         self,
         model: str,
@@ -83,21 +125,14 @@ class OllamaClient:
         keep_alive: str = "45s",
         json_mode: bool = False,
     ) -> Dict[str, Any]:
-        messages = []
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
-        messages.append({"role": "user", "content": prompt})
-        payload: Dict[str, Any] = {
-            "model": model,
-            "messages": messages,
-            "stream": False,
-            "keep_alive": keep_alive,
-            "options": {"num_ctx": 4096},
-        }
-        if json_mode:
-            payload["format"] = "json"
-            payload["think"] = False
-        return self._request("POST", "/api/chat", timeout, payload)
+        return self.chat_history(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            system_prompt=system_prompt,
+            timeout=timeout,
+            keep_alive=keep_alive,
+            json_mode=json_mode,
+        )
 
     def embed(self, model: str, texts: Sequence[str], timeout: float = 90.0) -> List[List[float]]:
         body = self._request(
@@ -138,6 +173,7 @@ class MultiModelAIEngine:
         self,
         config_path: Optional[Path] = None,
         client: Optional[OllamaClient] = None,
+        cloud_registry: Optional[CloudProviderRegistry] = None,
     ):
         self.config_path = config_path or STORAGE_DIR / "ai_engine_config.json"
         self._settings_lock = threading.RLock()
@@ -147,6 +183,10 @@ class MultiModelAIEngine:
         self._running_models: List[Dict[str, Any]] = []
         self._last_discovery_error: Optional[str] = None
         self._loaded_model: Optional[str] = None
+        self._ollama_process: Optional[Any] = None
+        self.cloud_registry = cloud_registry or CloudProviderRegistry()
+        self._cloud_health_cache: Dict[str, Dict[str, Any]] = {}
+        self._cloud_cooldown_until: Dict[str, float] = {}
         self._settings = self._load_settings()
         self.client = client or OllamaClient(self._settings["base_url"])
         self.client.set_base_url(self._settings["base_url"])
@@ -158,12 +198,26 @@ class MultiModelAIEngine:
                 cls._instance = cls()
             return cls._instance
 
-    @staticmethod
-    def _defaults() -> Dict[str, Any]:
+    def _default_cloud_providers(self) -> Dict[str, Dict[str, Any]]:
+        providers: Dict[str, Dict[str, Any]] = {}
+        for idx, spec in enumerate(self.cloud_registry.list_specs(), start=1):
+            pid = spec["provider_id"]
+            env_key = os.environ.get("GEMINI_API_KEY", "") if pid == "gemini" else ""
+            providers[pid] = {
+                "enabled": pid == "gemini",
+                "api_key": env_key.strip(),
+                "model": spec["default_model"],
+                "priority": 1 if pid == "gemini" else idx + 1,
+            }
+        return providers
+
+    def _defaults(self) -> Dict[str, Any]:
         return {
             "base_url": os.environ.get("CLIPFORGE_OLLAMA_URL", "http://127.0.0.1:11434"),
-            "processing_mode": "balanced",
+            "processing_mode": "maximum_quality",
+            "routing_mode": "auto",
             "model_assignments": dict(DEFAULT_ASSIGNMENTS),
+            "cloud_providers": self._default_cloud_providers(),
         }
 
     def _load_settings(self) -> Dict[str, Any]:
@@ -176,12 +230,31 @@ class MultiModelAIEngine:
             raise AIEngineError(f"Could not read AI settings at {self.config_path}: {exc}") from exc
         if not isinstance(stored, dict):
             raise AIEngineError(f"AI settings at {self.config_path} must contain a JSON object.")
-        settings.update({key: value for key, value in stored.items() if key != "model_assignments"})
+        settings.update({
+            key: value for key, value in stored.items()
+            if key not in {"model_assignments", "cloud_providers"}
+        })
         assignments = stored.get("model_assignments", {})
         if isinstance(assignments, dict):
             settings["model_assignments"].update(
                 {key: value for key, value in assignments.items() if key in DEFAULT_ASSIGNMENTS}
             )
+        stored_cloud = stored.get("cloud_providers", {})
+        if isinstance(stored_cloud, dict):
+            for pid, cfg in stored_cloud.items():
+                if not isinstance(cfg, dict):
+                    continue
+                base = settings["cloud_providers"].get(pid, {
+                    "enabled": False,
+                    "api_key": "",
+                    "model": "",
+                    "priority": 99,
+                })
+                base.update({
+                    k: v for k, v in cfg.items()
+                    if k in {"enabled", "api_key", "model", "priority"}
+                })
+                settings["cloud_providers"][pid] = base
         self._validate_settings(settings)
         return settings
 
@@ -192,6 +265,8 @@ class MultiModelAIEngine:
             raise AIEngineError("Ollama host must be a valid HTTP or HTTPS URL.")
         if settings.get("processing_mode") not in PROCESSING_MODES:
             raise AIEngineError("Processing mode must be fast, balanced, or maximum_quality.")
+        if settings.get("routing_mode", "auto") not in ROUTING_MODES:
+            raise AIEngineError("Routing mode must be auto, cloud_only, or offline_only.")
         assignments = settings.get("model_assignments")
         if not isinstance(assignments, dict):
             raise AIEngineError("Model assignments must be a JSON object.")
@@ -199,10 +274,20 @@ class MultiModelAIEngine:
             model = assignments.get(role)
             if not isinstance(model, str) or not model.strip():
                 raise AIEngineError(f"An installed model must be assigned to the {role} role.")
+        cloud_providers = settings.get("cloud_providers", {})
+        if not isinstance(cloud_providers, dict):
+            raise AIEngineError("Cloud providers configuration must be a JSON object.")
 
-    def get_settings(self) -> Dict[str, Any]:
+    def get_settings(self, redact_keys: bool = False) -> Dict[str, Any]:
         with self._settings_lock:
-            return json.loads(json.dumps(self._settings))
+            data = json.loads(json.dumps(self._settings))
+            if redact_keys:
+                for pid, cfg in data.get("cloud_providers", {}).items():
+                    raw = str(cfg.get("api_key", "") or "").strip()
+                    cfg["has_api_key"] = bool(raw)
+                    cfg["api_key_masked"] = mask_api_key(raw)
+                    cfg["api_key"] = mask_api_key(raw)
+            return data
 
     def update_settings(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._settings_lock:
@@ -213,6 +298,9 @@ class MultiModelAIEngine:
             mode = payload.get("processing_mode", payload.get("mode"))
             if mode is not None:
                 updated["processing_mode"] = str(mode).strip().lower()
+            routing_mode = payload.get("routing_mode")
+            if routing_mode is not None:
+                updated["routing_mode"] = str(routing_mode).strip().lower()
             assignments = dict(updated["model_assignments"])
             supplied = payload.get("model_assignments")
             if isinstance(supplied, dict):
@@ -220,6 +308,53 @@ class MultiModelAIEngine:
             if payload.get("model") is not None:
                 assignments["primary"] = payload["model"]
             updated["model_assignments"] = assignments
+
+            supplied_cloud = payload.get("cloud_providers")
+            if isinstance(supplied_cloud, dict):
+                cloud_cfg = dict(updated.get("cloud_providers", {}))
+                for pid, entry in supplied_cloud.items():
+                    if not isinstance(entry, dict):
+                        continue
+                    existing = dict(cloud_cfg.get(pid, {
+                        "enabled": pid == "gemini",
+                        "api_key": "",
+                        "model": (self.cloud_registry.get(pid).spec.default_model if self.cloud_registry.get(pid) else ""),
+                        "priority": 1 if pid == "gemini" else 10,
+                    }))
+                    if "enabled" in entry:
+                        existing["enabled"] = bool(entry["enabled"])
+                    if "model" in entry and entry["model"] is not None:
+                        existing["model"] = str(entry["model"]).strip()
+                    if "priority" in entry and entry["priority"] is not None:
+                        try:
+                            existing["priority"] = int(entry["priority"])
+                        except (TypeError, ValueError):
+                            pass
+                    if entry.get("clear_api_key"):
+                        existing["api_key"] = ""
+                    elif "api_key" in entry and entry["api_key"] is not None:
+                        incoming_key = str(entry["api_key"]).strip()
+                        current_masked = mask_api_key(existing.get("api_key", ""))
+                        if incoming_key and incoming_key != current_masked:
+                            existing["api_key"] = incoming_key
+                    cloud_cfg[pid] = existing
+                updated["cloud_providers"] = cloud_cfg
+
+            # Shorthand support for saving Gemini key directly
+            if "gemini_api_key" in payload and payload["gemini_api_key"] is not None:
+                incoming_gemini = str(payload["gemini_api_key"]).strip()
+                gem_cfg = dict(updated["cloud_providers"].get("gemini", {
+                    "enabled": True,
+                    "api_key": "",
+                    "model": "gemini-3.5-flash-lite",
+                    "priority": 1,
+                }))
+                if incoming_gemini and incoming_gemini != mask_api_key(gem_cfg.get("api_key", "")):
+                    gem_cfg["api_key"] = incoming_gemini
+                if incoming_gemini and "enabled" not in (supplied_cloud or {}).get("gemini", {}):
+                    gem_cfg["enabled"] = True
+                updated["cloud_providers"]["gemini"] = gem_cfg
+
             self._validate_settings(updated)
 
             try:
@@ -233,6 +368,9 @@ class MultiModelAIEngine:
             self._settings = updated
             self.client.set_base_url(updated["base_url"])
             self._last_discovery_at = 0.0
+            if supplied_cloud is not None or "gemini_api_key" in payload or routing_mode is not None:
+                self._cloud_health_cache.clear()
+                self._cloud_cooldown_until.clear()
             return self.get_settings()
 
     def discover_models(self, force: bool = False) -> List[Dict[str, Any]]:
@@ -251,6 +389,139 @@ class MultiModelAIEngine:
             self._last_discovery_at = time.monotonic()
             raise
 
+    def check_cloud_provider(
+        self,
+        provider_id: str,
+        force: bool = False,
+        api_key_override: Optional[str] = None,
+        model_override: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        provider = self.cloud_registry.get(provider_id)
+        if not provider:
+            return {
+                "ok": False,
+                "provider": provider_id,
+                "model": model_override or "",
+                "error": f"Unknown cloud provider: {provider_id}",
+                "quota_exhausted": False,
+                "auth_error": False,
+            }
+        cfg = self.get_settings().get("cloud_providers", {}).get(provider_id, {})
+        api_key = (api_key_override if api_key_override is not None else cfg.get("api_key", "")).strip()
+        model = (model_override if model_override is not None else cfg.get("model") or provider.spec.default_model).strip()
+
+        if not api_key:
+            result = {
+                "ok": False,
+                "provider": provider_id,
+                "model": model,
+                "error": f"No {provider.spec.display_name} API key configured.",
+                "quota_exhausted": False,
+                "auth_error": True,
+                "checked_at": time.monotonic(),
+            }
+            if api_key_override is None:
+                self._cloud_health_cache[provider_id] = result
+            return result
+
+        if not force and api_key_override is None and model_override is None:
+            cached = self._cloud_health_cache.get(provider_id)
+            if cached:
+                ttl = 60.0 if cached.get("ok") else 30.0
+                if time.monotonic() - cached.get("checked_at", 0.0) < ttl:
+                    return dict(cached)
+
+        result = provider.health_check(api_key=api_key, model=model, timeout=8.0)
+        result["checked_at"] = time.monotonic()
+        if api_key_override is None and model_override is None:
+            self._cloud_health_cache[provider_id] = dict(result)
+            if result.get("ok"):
+                self._cloud_cooldown_until.pop(provider_id, None)
+        return result
+
+    def decide_backend(self, refresh: bool = False) -> Dict[str, Any]:
+        """
+        Free-API vs Offline-Models Decision Engine.
+        Checks configured free-tier cloud APIs in priority order; if healthy,
+        routes inference to the free API. Otherwise redirects to offline Ollama models.
+        """
+        settings = self.get_settings()
+        routing_mode = settings.get("routing_mode", "auto")
+        cloud_cfg = settings.get("cloud_providers", {})
+        cloud_checks: Dict[str, Dict[str, Any]] = {}
+
+        if routing_mode == "offline_only":
+            return {
+                "routing_mode": routing_mode,
+                "backend": "offline",
+                "provider": "ollama",
+                "model": settings["model_assignments"]["primary"],
+                "free_api_working": False,
+                "reason": "Routing mode is set to Offline Only (Ollama).",
+                "cloud_checks": cloud_checks,
+            }
+
+        ordered = sorted(
+            cloud_cfg.items(),
+            key=lambda item: (int(item[1].get("priority", 99)), item[0]),
+        )
+        now = time.monotonic()
+        failure_reasons: List[str] = []
+
+        for pid, cfg in ordered:
+            if not cfg.get("enabled"):
+                continue
+            api_key = str(cfg.get("api_key", "") or "").strip()
+            if not api_key:
+                continue
+            if not refresh and now < self._cloud_cooldown_until.get(pid, 0.0):
+                cached = self._cloud_health_cache.get(pid, {})
+                reason = cached.get("error") or f"{pid} is in cooldown after a recent error"
+                cloud_checks[pid] = {
+                    "ok": False,
+                    "provider": pid,
+                    "model": cfg.get("model", ""),
+                    "error": reason,
+                    "in_cooldown": True,
+                }
+                failure_reasons.append(f"{pid}: {reason}")
+                continue
+            check = self.check_cloud_provider(pid, force=refresh)
+            cloud_checks[pid] = check
+            if check.get("ok"):
+                return {
+                    "routing_mode": routing_mode,
+                    "backend": "cloud",
+                    "provider": pid,
+                    "model": check.get("model") or cfg.get("model"),
+                    "free_api_working": True,
+                    "reason": f"Free API ({pid}) is active and verified.",
+                    "cloud_checks": cloud_checks,
+                }
+            failure_reasons.append(f"{pid}: {check.get('error') or 'unavailable'}")
+
+        if routing_mode == "cloud_only":
+            return {
+                "routing_mode": routing_mode,
+                "backend": "cloud",
+                "provider": None,
+                "model": None,
+                "free_api_working": False,
+                "reason": "; ".join(failure_reasons) or "No Free API key is configured or working (Cloud Only mode).",
+                "cloud_checks": cloud_checks,
+            }
+
+        reason_detail = "; ".join(failure_reasons) if failure_reasons else "no Free API key configured"
+        return {
+            "routing_mode": routing_mode,
+            "backend": "offline",
+            "provider": "ollama",
+            "model": settings["model_assignments"]["primary"],
+            "free_api_working": False,
+            "reason": f"Free API unavailable ({reason_detail}); redirected to offline Ollama models.",
+            "cloud_checks": cloud_checks,
+        }
+
     def get_status(self, refresh: bool = False) -> Dict[str, Any]:
         settings = self.get_settings()
         try:
@@ -268,10 +539,34 @@ class MultiModelAIEngine:
             if model not in installed_names
         }
         running_names = [model.get("name") for model in self._running_models if model.get("name")]
+        decision = self.decide_backend(refresh=refresh)
+
+        cloud_providers_status: Dict[str, Any] = {}
+        for spec in self.cloud_registry.list_specs():
+            pid = spec["provider_id"]
+            cfg = settings.get("cloud_providers", {}).get(pid, {})
+            raw_key = str(cfg.get("api_key", "") or "").strip()
+            health = decision["cloud_checks"].get(pid) or self._cloud_health_cache.get(pid) or {
+                "ok": False,
+                "provider": pid,
+                "model": cfg.get("model") or spec["default_model"],
+                "error": "No API key configured." if not raw_key else "Not yet verified.",
+            }
+            cloud_providers_status[pid] = {
+                **spec,
+                "enabled": bool(cfg.get("enabled", pid == "gemini")),
+                "has_api_key": bool(raw_key),
+                "api_key_masked": mask_api_key(raw_key),
+                "model": cfg.get("model") or spec["default_model"],
+                "priority": int(cfg.get("priority", 10)),
+                "health": health,
+            }
+
         return {
             "connected": connected,
             "url": settings["base_url"],
             "processing_mode": settings["processing_mode"],
+            "routing_mode": settings.get("routing_mode", "auto"),
             "model_assignments": assignments,
             "configured_primary": assignments["primary"],
             "models": models,
@@ -282,7 +577,89 @@ class MultiModelAIEngine:
             "configured_primary_available": assignments["primary"] in installed_names,
             "error": error,
             "hardware": self.hardware_info(),
+            "decision": decision,
+            "cloud_providers": cloud_providers_status,
+            "provider_catalog": self.cloud_registry.list_specs(),
+            "free_api_working": bool(decision.get("free_api_working")),
         }
+
+    def ensure_ollama_running(self, timeout: float = 45.0) -> None:
+        """Start the local Ollama service if needed and wait until its API responds."""
+        try:
+            self.client.list_models(timeout=2.0)
+            return
+        except AIEngineError as exc:
+            initial_error = exc
+            host = urlparse(self.get_settings()["base_url"]).hostname
+            if host not in {"127.0.0.1", "localhost", "::1"}:
+                raise AIEngineError(
+                    f"Could not connect to Ollama at {self.get_settings()['base_url']}: {initial_error}"
+                ) from initial_error
+
+        executable = shutil.which("ollama")
+        if not executable:
+            raise AIEngineError(
+                "Ollama is not running and the 'ollama' executable was not found on PATH. "
+                "Start Ollama or add its installation folder to PATH."
+            ) from initial_error
+
+        options: Dict[str, Any] = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if os.name == "nt":
+            options["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            process = subprocess.Popen([executable, "serve"], **options)
+        except OSError as exc:
+            raise AIEngineError(f"Could not start the Ollama service: {exc}") from exc
+
+        self._ollama_process = process
+        deadline = time.monotonic() + timeout
+        last_error = initial_error
+        while time.monotonic() < deadline:
+            try:
+                self.client.list_models(timeout=2.0)
+                return
+            except AIEngineError as exc:
+                last_error = exc
+                time.sleep(0.5)
+
+        raise AIEngineError(
+            f"Ollama did not become available at {self.get_settings()['base_url']} "
+            f"within {timeout:g} seconds after starting it: {last_error}"
+        ) from last_error
+
+    def initialize_primary_model(self) -> str:
+        """Select and load the largest installed chat model for startup use."""
+        models = self.discover_models(force=True)
+        candidates = [
+            model for model in models
+            if "embed" not in str(model.get("name", "")).casefold()
+            and isinstance(model.get("size"), (int, float))
+            and model["size"] > 0
+        ]
+        if not candidates:
+            raise AIEngineError("No installed chat models with size information are available for automatic selection.")
+
+        assignments = self.get_settings()["model_assignments"]
+        primary = max(
+            candidates,
+            key=lambda model: (
+                model["size"],
+                model["name"] == assignments["primary"],
+            ),
+        )["name"]
+        if primary != assignments["primary"]:
+            assignments["primary"] = primary
+            self.update_settings({"model_assignments": assignments})
+
+        with self._inference_lock:
+            if self._loaded_model != primary:
+                self.client.load(primary)
+                self._loaded_model = primary
+        return primary
 
     def _resolve_model(self, role: str, requested_model: Optional[str]) -> Tuple[str, bool, Optional[str]]:
         try:
@@ -319,31 +696,177 @@ class MultiModelAIEngine:
             raise AIEngineError(f"Model '{model}' returned an empty chat response.")
         return content.strip()
 
-    def generate_text(
+    def _record_cloud_failure(self, provider_id: str, exc: CloudProviderError) -> None:
+        cooldown = 300.0 if exc.quota_exhausted else 60.0
+        self._cloud_cooldown_until[provider_id] = time.monotonic() + cooldown
+        self._cloud_health_cache[provider_id] = {
+            "ok": False,
+            "provider": provider_id,
+            "model": self.get_settings().get("cloud_providers", {}).get(provider_id, {}).get("model", ""),
+            "error": str(exc),
+            "quota_exhausted": exc.quota_exhausted,
+            "auth_error": exc.auth_error,
+            "checked_at": time.monotonic(),
+        }
+
+    def _run_cloud_chat(
         self,
-        prompt: str,
+        provider_id: str,
+        messages: Sequence[Dict[str, str]],
+        system_prompt: str = "",
+        model: Optional[str] = None,
+        timeout: float = 90.0,
+        json_mode: bool = False,
+    ) -> Dict[str, Any]:
+        provider = self.cloud_registry.get(provider_id)
+        if not provider:
+            raise CloudProviderError(f"Unknown cloud provider '{provider_id}'.", provider=provider_id)
+        cfg = self.get_settings().get("cloud_providers", {}).get(provider_id, {})
+        api_key = str(cfg.get("api_key", "") or "").strip()
+        target_model = (model or cfg.get("model") or provider.spec.default_model).strip()
+        return provider.chat(
+            api_key=api_key,
+            messages=messages,
+            system_prompt=system_prompt,
+            model=target_model,
+            timeout=timeout,
+            json_mode=json_mode,
+        )
+
+    def _invoke_ollama_chat(
+        self,
+        model: str,
+        messages: Sequence[Dict[str, str]],
+        system_prompt: str = "",
+        timeout: float = 120.0,
+        json_mode: bool = False,
+    ) -> Dict[str, Any]:
+        if hasattr(self.client, "chat_history") and len(messages) > 1:
+            return self.client.chat_history(
+                model,
+                messages,
+                system_prompt=system_prompt,
+                timeout=timeout,
+                json_mode=json_mode,
+            )
+        if len(messages) == 1:
+            prompt_text = str(messages[0].get("content", ""))
+        else:
+            prompt_text = "\n".join(
+                f"{str(m.get('role', 'user')).upper()}: {str(m.get('content', '')).strip()}"
+                for m in messages
+                if isinstance(m, dict) and str(m.get("content", "")).strip()
+            )
+        return self.client.chat(
+            model,
+            prompt_text,
+            system_prompt=system_prompt,
+            timeout=timeout,
+            json_mode=json_mode,
+        )
+
+    def chat_messages(
+        self,
+        messages: Sequence[Dict[str, str]],
         system_prompt: str = "",
         role: str = "primary",
         model: Optional[str] = None,
-        timeout: float = 120.0,
+        provider: Optional[str] = None,
+        timeout: float = 90.0,
         json_mode: bool = False,
         allow_fallback: bool = True,
+        allow_cloud: bool = True,
     ) -> Dict[str, Any]:
-        if not isinstance(prompt, str) or not prompt.strip():
-            raise AIEngineError("Cannot run an empty AI prompt.")
+        if not messages or not any(isinstance(m, dict) and str(m.get("content", "")).strip() for m in messages):
+            raise AIEngineError("Cannot run an empty AI chat.")
         if role not in DEFAULT_ASSIGNMENTS:
             raise AIEngineError(f"Unknown model role: {role}.")
 
-        selected, used_fallback, warning = self._resolve_model(role, model)
         settings = self.get_settings()
-        primary_model = selected
+        routing_mode = settings.get("routing_mode", "auto")
         started = time.monotonic()
+        cloud_warning: Optional[str] = None
+        used_fallback = False
+
+        # Explicit cloud provider test or direct provider selection
+        if provider and provider != "ollama":
+            try:
+                cloud_res = self._run_cloud_chat(
+                    provider_id=provider,
+                    messages=messages,
+                    system_prompt=system_prompt,
+                    model=model,
+                    timeout=timeout,
+                    json_mode=json_mode,
+                )
+                return {
+                    "text": cloud_res["text"],
+                    "model": cloud_res["model"],
+                    "role": role,
+                    "source": provider,
+                    "provider": provider,
+                    "backend": "cloud",
+                    "used_fallback": False,
+                    "warning": None,
+                    "routing_reason": f"Using Free API ({provider}).",
+                    "elapsed_seconds": round(time.monotonic() - started, 2),
+                    "metrics": cloud_res.get("metrics", {}),
+                }
+            except CloudProviderError as exc:
+                self._record_cloud_failure(provider, exc)
+                if routing_mode == "cloud_only" or not allow_fallback:
+                    raise AIEngineError(str(exc)) from exc
+                cloud_warning = f"Free API ({provider}) failed ({exc}); redirected to offline Ollama models."
+                used_fallback = True
+        elif allow_cloud and provider != "ollama" and not model:
+            decision = self.decide_backend()
+            if decision["backend"] == "cloud":
+                if not decision.get("provider"):
+                    raise AIEngineError(decision.get("reason") or "No Free API provider is available.")
+                pid = decision["provider"]
+                try:
+                    cloud_res = self._run_cloud_chat(
+                        provider_id=pid,
+                        messages=messages,
+                        system_prompt=system_prompt,
+                        model=decision.get("model"),
+                        timeout=timeout,
+                        json_mode=json_mode,
+                    )
+                    return {
+                        "text": cloud_res["text"],
+                        "model": cloud_res["model"],
+                        "role": role,
+                        "source": pid,
+                        "provider": pid,
+                        "backend": "cloud",
+                        "used_fallback": False,
+                        "warning": None,
+                        "routing_reason": decision.get("reason"),
+                        "elapsed_seconds": round(time.monotonic() - started, 2),
+                        "metrics": cloud_res.get("metrics", {}),
+                    }
+                except CloudProviderError as exc:
+                    self._record_cloud_failure(pid, exc)
+                    if routing_mode == "cloud_only" or not allow_fallback:
+                        raise AIEngineError(str(exc)) from exc
+                    cloud_warning = f"Free API ({pid}) failed ({exc}); redirected to offline Ollama models."
+                    used_fallback = True
+            elif decision.get("cloud_checks"):
+                cloud_warning = decision.get("reason")
+                used_fallback = True
+
+        # Offline Ollama path (direct or redirected from Free API)
+        selected, model_fallback, model_warning = self._resolve_model(role, model if provider in {None, "ollama"} else None)
+        used_fallback = used_fallback or model_fallback
+        combined_warning = " ".join(w for w in [cloud_warning, model_warning] if w) or None
+        primary_model = selected
         with self._inference_lock:
             try:
                 self._switch_model(selected)
-                body = self.client.chat(
+                body = self._invoke_ollama_chat(
                     selected,
-                    prompt,
+                    messages,
                     system_prompt=system_prompt,
                     timeout=timeout,
                     json_mode=json_mode,
@@ -361,11 +884,12 @@ class MultiModelAIEngine:
                     ) from primary_error
                 self._switch_model(fallback)
                 selected = fallback
-                warning = f"Model '{primary_model}' failed; retried with configured fallback '{fallback}'."
+                fallback_msg = f"Model '{primary_model}' failed; retried with configured fallback '{fallback}'."
+                combined_warning = " ".join(w for w in [cloud_warning, fallback_msg] if w)
                 try:
-                    body = self.client.chat(
+                    body = self._invoke_ollama_chat(
                         selected,
-                        prompt,
+                        messages,
                         system_prompt=system_prompt,
                         timeout=timeout,
                         json_mode=json_mode,
@@ -383,14 +907,43 @@ class MultiModelAIEngine:
             "model": selected,
             "role": role,
             "source": "ollama",
+            "provider": "ollama",
+            "backend": "offline",
             "used_fallback": used_fallback,
-            "warning": warning,
+            "warning": combined_warning,
+            "routing_reason": combined_warning or "Using local offline Ollama models.",
             "elapsed_seconds": round(time.monotonic() - started, 2),
             "metrics": {
                 "prompt_tokens": body.get("prompt_eval_count"),
                 "response_tokens": body.get("eval_count"),
             },
         }
+
+    def generate_text(
+        self,
+        prompt: str,
+        system_prompt: str = "",
+        role: str = "primary",
+        model: Optional[str] = None,
+        timeout: float = 120.0,
+        json_mode: bool = False,
+        allow_fallback: bool = True,
+        allow_cloud: bool = True,
+        provider: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise AIEngineError("Cannot run an empty AI prompt.")
+        return self.chat_messages(
+            messages=[{"role": "user", "content": prompt}],
+            system_prompt=system_prompt,
+            role=role,
+            model=model,
+            provider=provider,
+            timeout=timeout,
+            json_mode=json_mode,
+            allow_fallback=allow_fallback,
+            allow_cloud=allow_cloud,
+        )
 
     @staticmethod
     def parse_json_response(text: str) -> Any:
@@ -442,12 +995,13 @@ class MultiModelAIEngine:
         chunks = self._chunk_sentences(sentences)
         candidates: List[Dict[str, Any]] = []
         used_models: List[str] = []
+        used_sources: List[str] = []
         warnings: List[str] = []
 
         for index, chunk in enumerate(chunks):
             if progress_cb:
                 progress_cb(
-                    f"Analyzing transcript chunk {index + 1}/{len(chunks)} with the assigned primary model...",
+                    f"Analyzing transcript chunk {index + 1}/{len(chunks)} with the AI routing engine...",
                     33.0 + 5.0 * (index + 1) / max(1, len(chunks)),
                 )
             prompt = self._candidate_prompt(chunk, min_seconds, max_seconds, min(3, max(1, top_k)))
@@ -458,10 +1012,11 @@ class MultiModelAIEngine:
                 timeout=180.0,
             )
             used_models.append(result["model"])
+            used_sources.append(result.get("source", "ollama"))
             if result.get("warning"):
                 warnings.append(result["warning"])
             if progress_cb:
-                status = result.get("warning") or f"Chunk {index + 1} completed with {result['model']}."
+                status = result.get("warning") or f"Chunk {index + 1} completed with {result['model']} ({result.get('source', 'ollama')})."
                 progress_cb(status, 33.0 + 5.0 * (index + 1) / max(1, len(chunks)))
             entries = parsed.get("clips", []) if isinstance(parsed, dict) else parsed
             if not isinstance(entries, list):
@@ -473,12 +1028,14 @@ class MultiModelAIEngine:
                     candidate["selection_model"] = result["model"]
                     candidates.append(candidate)
 
+        primary_source = used_sources[0] if used_sources else "ollama"
         candidates = self._dedupe_by_overlap(candidates)
         if not candidates:
             return {
                 "candidates": [],
                 "provenance": {
-                    "source": "ollama",
+                    "source": primary_source,
+                    "sources": list(dict.fromkeys(used_sources)),
                     "processing_mode": mode,
                     "models": list(dict.fromkeys(used_models)),
                     "warnings": warnings,
@@ -516,7 +1073,8 @@ class MultiModelAIEngine:
         candidates = candidates[:top_k]
         for candidate in candidates:
             candidate["model_provenance"] = {
-                "source": "ollama",
+                "source": primary_source,
+                "sources": list(dict.fromkeys(used_sources)),
                 "processing_mode": mode,
                 "models": list(dict.fromkeys(used_models)),
                 "warnings": warnings,
@@ -524,7 +1082,8 @@ class MultiModelAIEngine:
         return {
             "candidates": candidates,
             "provenance": {
-                "source": "ollama",
+                "source": primary_source,
+                "sources": list(dict.fromkeys(used_sources)),
                 "processing_mode": mode,
                 "models": list(dict.fromkeys(used_models)),
                 "warnings": warnings,
@@ -565,8 +1124,9 @@ class MultiModelAIEngine:
         ]
         return (
             f"Find up to {count} distinct, complete podcast clips in this transcript. "
-            f"Each clip must last {min_seconds:.1f} to {max_seconds:.1f} seconds, start and end on the "
-            "provided sentence boundaries, contain a clear hook and a complete thought, and avoid invented claims. "
+            f"Each clip should last {min_seconds:.1f} to {max_seconds:.1f} seconds. If needed to finish a complete "
+            f"thought, it may extend up to {max_seconds + 10.0:.1f} seconds. Start and end on the provided sentence "
+            "boundaries, contain a clear hook and a complete thought, and avoid invented claims. "
             "Timestamps must be absolute seconds from the transcript. Return JSON only in this shape: "
             '{"clips":[{"start":12.0,"end":48.5,"title":"ALL CAPS TITLE","hook":"Opening sentence",'
             '"virality_score":80,"reason":"Why it is a complete story"}]}\n\n'
@@ -592,7 +1152,7 @@ class MultiModelAIEngine:
         duration = end - start
         if start < chunk_start - 0.25 or end > chunk_end + 0.25:
             return None
-        if duration < min_seconds or duration > max_seconds:
+        if duration < min_seconds or duration > max_seconds + 10.0:
             return None
         title = str(entry.get("title", "")).strip()
         hook = str(entry.get("hook", "")).strip()

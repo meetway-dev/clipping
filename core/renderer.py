@@ -13,7 +13,7 @@ class VideoRenderer:
     - Applies face-tracked 9:16 crop & scale to 1080x1920
     - Burns kinetic word-by-word karaoke subtitles
     - Studio voice clarifier, FFT denoising & broadcast EBU R128 loudness normalization
-    - Cinematic color grading LUTs & creator watermark overlay
+    - Cinematic color grading filters & creator watermark overlay
     - High performance GPU hardware acceleration (NVIDIA NVENC) with automatic CPU fallback
     - Audio normalization & high quality H.264 export
     """
@@ -50,7 +50,7 @@ class VideoRenderer:
         crop_filter: str,
         ass_subtitle_path: Optional[str] = None,
         output_filename: Optional[str] = None,
-        enable_punch_in_zoom: bool = True,
+        enable_punch_in_zoom: bool = False,
         progress_bar_color: Optional[str] = None,
         bgm_track: Optional[str] = None,
         bgm_volume: float = 0.12,
@@ -83,7 +83,14 @@ class VideoRenderer:
         # Video post-processing parts (color grading, watermark, subtitles, progress bar)
         post_vf_parts = []
 
-        # 1. Color Grading LUT
+        if enable_punch_in_zoom:
+            post_vf_parts.append(
+                "crop=w='iw*if(lt(t,3.0),0.95238,1.0)':"
+                "h='ih*if(lt(t,3.0),0.95238,1.0)':"
+                "x='(iw-ow)/2':y='(ih-oh)/2',scale=1080:1920:flags=bicubic"
+            )
+
+        # 1. Color grading preset
         color_vf = MediaEnhancer.get_color_filter(color_preset)
         if color_vf:
             post_vf_parts.append(color_vf)

@@ -78,6 +78,20 @@ class TestPaddingAndCameraLayouts(unittest.TestCase):
         print(f"[Test OK] 20% Pad Crop Width: {crop_w_20}px (52.7% of 1920)")
         print(f"[Test OK] Field of view gain: +{gain_pct:.1f}% wider horizontal view without zoom!")
 
+    def test_hook_zoom_is_centered_in_multishot_filters(self):
+        trajectory = [
+            {"rel_t": 0.0, "cx": 200, "cy": 500, "crop_x": 100, "crop_y": 0, "crop_w": 608, "crop_h": 1080},
+            {"rel_t": 4.0, "cx": 200, "cy": 500, "crop_x": 100, "crop_y": 0, "crop_w": 608, "crop_h": 1080},
+            {"rel_t": 8.0, "cx": 1200, "cy": 500, "crop_x": 900, "crop_y": 0, "crop_w": 608, "crop_h": 1080},
+            {"rel_t": 12.0, "cx": 1200, "cy": 500, "crop_x": 900, "crop_y": 0, "crop_w": 608, "crop_h": 1080},
+        ]
+        crop_filter = self.tracker.get_ffmpeg_crop_filter(trajectory, enable_hook_zoom=True)
+
+        x_expression = crop_filter.split(":x='", 1)[1].split("':y=", 1)[0]
+        self.assertIn("0.95238", x_expression)
+        self.assertIn("608", x_expression)
+        self.assertIn("/2)", x_expression)
+
     def test_all_six_camera_layouts_with_padding(self):
         """
         Verify that build_layout_filter produces valid FFmpeg filters with
@@ -125,7 +139,7 @@ class TestPaddingAndCameraLayouts(unittest.TestCase):
     def test_subtitle_and_banner_margins_with_padding(self):
         """
         Verify that SubtitleGenerator places the headline banner inside the top padding safe zone,
-        and animated subtitles inside/near the bottom padding safe zone.
+        and animated subtitles over the active video above the bottom safe area.
         """
         ass_path = TEMP_DIR / "test_sub_padding.ass"
         SubtitleGenerator.create_ass_file(
@@ -140,27 +154,53 @@ class TestPaddingAndCameraLayouts(unittest.TestCase):
         self.assertTrue(ass_path.exists())
         content = ass_path.read_text(encoding="utf-8")
         
-        # Check Style: Default has MarginV=192 (bottom safe area)
-        # Check Style: TopicHeader has MarginV=172 (top safe area)
+        # Captions retain the safe-area gap and the added upward baseline lift.
         found_default_margin = False
         found_header_margin = False
         for line in content.splitlines():
             if line.startswith("Style: Default,"):
                 parts = line.split(",")
                 margin_v = int(parts[21])
-                # Should be 192px (384 / 2)
-                self.assertEqual(margin_v, 192)
+                self.assertEqual(margin_v, 454)
                 found_default_margin = True
             elif line.startswith("Style: TopicHeader,"):
                 parts = line.split(",")
                 margin_v = int(parts[21])
-                # Should be 172px (384 / 2 - 20)
-                self.assertEqual(margin_v, 172)
+                self.assertEqual(margin_v, 169)
                 found_header_margin = True
 
         self.assertTrue(found_default_margin, "Style: Default with custom MarginV not found")
         self.assertTrue(found_header_margin, "Style: TopicHeader with custom MarginV not found")
-        print("[Test OK] Subtitles and Topic Headline Banner correctly positioned in padded safe zones!")
+
+        fit_ass_path = TEMP_DIR / "test_fit_canvas_sub_padding.ass"
+        SubtitleGenerator.create_ass_file(
+            words=[{"word": "VIRAL", "start": 0.0, "end": 1.0}],
+            output_path=fit_ass_path,
+            style_key="hormozi",
+            topic_headline="PODCAST SAFE TITLE",
+            show_headline_banner=True,
+            layout_mode="fit_canvas",
+            video_h=608,
+            top_padding=20.0,
+            bottom_padding=20.0
+        )
+        fit_content = fit_ass_path.read_text(encoding="utf-8")
+        fit_default_style = next(line for line in fit_content.splitlines() if line.startswith("Style: Default,"))
+        self.assertEqual(int(fit_default_style.split(",")[21]), 726)
+        print("[Test OK] Captions stay over active video and the headline remains in the top safe area!")
+
+    def test_default_captions_sit_higher_from_the_bottom_edge(self):
+        ass_path = TEMP_DIR / "test_default_caption_lift.ass"
+        SubtitleGenerator.create_ass_file(
+            words=[{"word": "VIRAL", "start": 0.0, "end": 1.0}],
+            output_path=ass_path,
+            style_key="hormozi",
+            layout_mode="speaker_focus",
+            show_headline_banner=False
+        )
+        content = ass_path.read_text(encoding="utf-8")
+        default_style = next(line for line in content.splitlines() if line.startswith("Style: Default,"))
+        self.assertEqual(int(default_style.split(",")[21]), 400)
 
 if __name__ == "__main__":
     unittest.main()

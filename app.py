@@ -63,16 +63,19 @@ app = FastAPI(title="ClipForge AI Studio", version="1.1.0")
 
 @app.on_event("startup")
 async def startup_event():
-    """Check local AI availability without starting hidden Ollama processes."""
+    """Start local Ollama if needed, then load the largest installed chat model."""
     def _bg_check():
+        engine = MultiModelAIEngine.get_instance()
         try:
-            status = MultiModelAIEngine.get_instance().get_status()
+            engine.ensure_ollama_running()
+            primary = engine.initialize_primary_model()
+            status = engine.get_status(refresh=True)
             print(
-                f"[Ollama] Startup check: {status.get('active_model') or 'no assigned model available'} "
+                f"[Ollama] Startup model loaded: {primary} "
                 f"(connected: {status.get('connected')})"
             )
-        except Exception as e:
-            print(f"[Ollama] Startup check notice: {e}")
+        except AIEngineError as exc:
+            print(f"[Ollama] Startup model initialization notice: {exc}")
     threading.Thread(target=_bg_check, daemon=True).start()
 
 # Enable CORS
@@ -235,23 +238,10 @@ async def serve_static_asset(name: str):
 
 @app.get("/api/status")
 async def get_peakcut_status():
-    ollama = OllamaManager.get_instance()
-    st = ollama.get_status()
+    ai_payload = await get_ai_config()
     return {
         "user": {"name": "Studio Director", "role": "admin", "is_admin": True},
-        "ai": {
-            "ready": st.get("connected", False) and st.get("configured_primary_available", False),
-            "connected": st.get("connected", False),
-            "provider": "Ollama (on this machine)",
-            "model": st.get("configured_primary"),
-            "models": st.get("available_models", []),
-            "model_assignments": st.get("model_assignments", {}),
-            "processing_mode": st.get("processing_mode", "balanced"),
-            "base_url": st.get("url"),
-            "error": st.get("error"),
-            "hardware": st.get("hardware", {}),
-            "missing_assignments": st.get("missing_assignments", {}),
-        },
+        "ai": ai_payload,
         "styles": {
             "bounce": "Hormozi (Bounce)",
             "hype": "MrBeast (Hype)",
@@ -355,24 +345,13 @@ async def sync_peakcut_data():
             "transcript_segments": p.get("transcript_segments")
         })
 
+    ai_payload = await get_ai_config()
     return {
         "v": str(int(time.time())),
         "jobs": formatted_jobs,
         "creators": [{"id": "all", "name": "Main Studio", "channel": ""}],
         "accounts": [],
-        "ai": {
-            "ready": st.get("connected", False) and st.get("configured_primary_available", False),
-            "connected": st.get("connected", False),
-            "provider": "Ollama (on this machine)",
-            "model": st.get("configured_primary"),
-            "models": st.get("available_models", []),
-            "model_assignments": st.get("model_assignments", {}),
-            "processing_mode": st.get("processing_mode", "balanced"),
-            "base_url": st.get("url"),
-            "error": st.get("error"),
-            "hardware": st.get("hardware", {}),
-            "missing_assignments": st.get("missing_assignments", {}),
-        }
+        "ai": ai_payload
     }
 
 @app.get("/api/preview")
@@ -850,7 +829,8 @@ async def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
         color_preset=color_preset,
         watermark_text=watermark_text,
         watermark_position=watermark_pos,
-        enable_voice_clarifier=enable_voice_clarifier
+        enable_voice_clarifier=enable_voice_clarifier,
+        enable_loudnorm=enable_voice_clarifier
     )
     
     # Generate matching AI TikTok cover thumbnail
@@ -1099,14 +1079,25 @@ async def get_overview():
 @app.get("/api/ai")
 async def get_ai_config():
     st = MultiModelAIEngine.get_instance().get_status()
+    ollama_ready = st.get("connected", False) and st.get("configured_primary_available", False)
+    decision = st.get("decision") or {}
+    free_api_working = bool(decision.get("free_api_working"))
+    active_provider = decision.get("provider") or ("ollama" if ollama_ready else "offline")
+    active_model = decision.get("model") if free_api_working else st.get("configured_primary")
     return {
-        "ready": st.get("connected", False) and st.get("configured_primary_available", False),
-        "provider": "ollama",
+        "ready": ollama_ready or free_api_working,
+        "ollama_ready": ollama_ready,
+        "free_api_working": free_api_working,
+        "provider": active_provider,
         "models": st.get("available_models", []),
         "model_details": st.get("models", []),
-        "model": st.get("configured_primary"),
+        "model": active_model,
         "model_assignments": st.get("model_assignments", {}),
-        "processing_mode": st.get("processing_mode", "balanced"),
+        "processing_mode": st.get("processing_mode", "maximum_quality"),
+        "routing_mode": st.get("routing_mode", "auto"),
+        "decision": decision,
+        "cloud_providers": st.get("cloud_providers", {}),
+        "provider_catalog": st.get("provider_catalog", []),
         "base_url": st.get("url"),
         "connected": st.get("connected", False),
         "error": st.get("error"),
@@ -1127,15 +1118,64 @@ async def get_ai_models():
 async def save_ai_config(payload: Dict[str, Any] = Body(...)):
     engine = MultiModelAIEngine.get_instance()
     try:
-        settings = engine.update_settings(payload)
+        engine.update_settings(payload)
+        settings = engine.get_settings(redact_keys=True)
     except AIEngineError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     status = engine.get_status(refresh=True)
     return {
         "status": "ok",
         "connected": status.get("connected", False),
+        "free_api_working": status.get("free_api_working", False),
+        "decision": status.get("decision", {}),
         "settings": settings,
         "status_detail": status,
+    }
+
+@app.post("/api/ai/provider/models")
+async def list_cloud_provider_models_endpoint(payload: Dict[str, Any] = Body(default={})):
+    engine = MultiModelAIEngine.get_instance()
+    provider_id = str(payload.get("provider") or "gemini").strip().lower()
+    provider = engine.cloud_registry.get(provider_id)
+    if not provider:
+        raise HTTPException(status_code=404, detail=f"Unknown provider: {provider_id}")
+    api_key = payload.get("api_key")
+    stored_key = engine.get_settings().get("cloud_providers", {}).get(provider_id, {}).get("api_key", "")
+    from core.cloud_providers import mask_api_key
+    if api_key is None or not str(api_key).strip() or str(api_key).strip() == mask_api_key(stored_key):
+        api_key = stored_key
+    models = (
+        provider.list_models(str(api_key).strip())
+        if hasattr(provider, "list_models")
+        else list(provider.spec.recommended_models)
+    )
+    if not models:
+        models = list(provider.spec.recommended_models)
+    return {"status": "ok", "provider": provider_id, "models": models}
+
+@app.post("/api/ai/provider/test")
+async def test_cloud_provider_endpoint(payload: Dict[str, Any] = Body(default={})):
+    engine = MultiModelAIEngine.get_instance()
+    provider_id = str(payload.get("provider") or "gemini").strip().lower()
+    api_key = payload.get("api_key")
+    if api_key is not None:
+        api_key = str(api_key).strip()
+        stored_key = engine.get_settings().get("cloud_providers", {}).get(provider_id, {}).get("api_key", "")
+        from core.cloud_providers import mask_api_key
+        if not api_key or api_key == mask_api_key(stored_key):
+            api_key = None
+    model = payload.get("model")
+    result = engine.check_cloud_provider(
+        provider_id,
+        force=True,
+        api_key_override=api_key,
+        model_override=model,
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=503, detail=result.get("error") or "Cloud provider check failed.")
+    return {
+        "status": "ok",
+        **result,
     }
 
 @app.post("/api/ai/test")
@@ -1146,6 +1186,7 @@ async def test_ai(payload: Dict[str, Any] = Body(default={})):
             "Reply with exactly: ClipForge AI connection verified.",
             role=payload.get("role", "primary"),
             model=payload.get("model"),
+            provider=payload.get("provider"),
             timeout=90.0,
         )
     except AIEngineError as exc:
@@ -1153,9 +1194,237 @@ async def test_ai(payload: Dict[str, Any] = Body(default={})):
     return {
         "status": "ok",
         "model": result["model"],
+        "source": result.get("source", "ollama"),
+        "backend": result.get("backend", "offline"),
         "role": result["role"],
         "elapsed_seconds": result["elapsed_seconds"],
         "warning": result.get("warning"),
+        "routing_reason": result.get("routing_reason"),
+    }
+
+@app.post("/api/ai/chat")
+async def ai_chat_endpoint(payload: Dict[str, Any] = Body(...)):
+    """
+    In-app AI Chat powered by the Free-API Decision Engine.
+    Uses Gemini (or other enabled Free API) when working, and automatically
+    redirects to offline Ollama models if the Free API is unavailable.
+    Optionally attaches YouTube video metadata + captions when youtube_url is provided.
+    """
+    engine = MultiModelAIEngine.get_instance()
+    messages = payload.get("messages")
+    prompt = str(payload.get("prompt", "") or "").strip()
+    if not messages and prompt:
+        messages = [{"role": "user", "content": prompt}]
+    if not isinstance(messages, list) or not messages:
+        raise HTTPException(status_code=400, detail="Please provide a message to send.")
+
+    youtube_url = str(payload.get("youtube_url", "") or "").strip()
+    system_prompt = str(payload.get("system_prompt", "") or "").strip() or (
+        "You are ClipForge AI, an expert short-form video strategist, viral hook writer, "
+        "and podcast clip researcher. Give concrete, actionable, timestamped advice."
+    )
+
+    yt_context = None
+    if youtube_url:
+        try:
+            yt_context = YouTubeDownloader.get_research_context(youtube_url)
+            transcript_preview = "\n".join(
+                f"[{seg['start']:.1f}s-{seg['end']:.1f}s] {seg['text']}"
+                for seg in yt_context.get("transcript_segments", [])[:120]
+            )
+            chapters_text = "\n".join(
+                f"- {ch['start']:.1f}s-{ch['end']:.1f}s: {ch['title']}"
+                for ch in yt_context.get("chapters", [])[:30]
+            )
+            system_prompt += (
+                f"\n\nAttached YouTube Video Context:\n"
+                f"Title: {yt_context.get('title')}\n"
+                f"Channel: {yt_context.get('channel')}\n"
+                f"Duration: {yt_context.get('duration_formatted')}\n"
+                f"URL: {yt_context.get('url')}\n"
+                + (f"Chapters:\n{chapters_text}\n" if chapters_text else "")
+                + (f"Description:\n{yt_context.get('description', '')[:1200]}\n" if yt_context.get("description") else "")
+                + (f"Captions/Transcript Excerpt:\n{transcript_preview[:8000]}\n" if transcript_preview else "")
+            )
+        except Exception as yt_err:
+            system_prompt += f"\n\nNote: User referenced YouTube URL ({youtube_url}), metadata fetch failed: {yt_err}"
+
+    provider = payload.get("provider")
+    try:
+        result = engine.chat_messages(
+            messages=messages,
+            system_prompt=system_prompt,
+            role="primary",
+            provider=provider,
+            timeout=90.0,
+        )
+    except AIEngineError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+    return {
+        "status": "ok",
+        "reply": result["text"],
+        "model": result["model"],
+        "source": result.get("source", "ollama"),
+        "provider": result.get("provider", "ollama"),
+        "backend": result.get("backend", "offline"),
+        "used_fallback": result.get("used_fallback", False),
+        "warning": result.get("warning"),
+        "routing_reason": result.get("routing_reason"),
+        "elapsed_seconds": result["elapsed_seconds"],
+        "youtube_context": (
+            {
+                "title": yt_context.get("title"),
+                "channel": yt_context.get("channel"),
+                "duration_formatted": yt_context.get("duration_formatted"),
+                "captions_count": len(yt_context.get("transcript_segments", [])),
+            }
+            if yt_context
+            else None
+        ),
+    }
+
+@app.post("/api/ai/youtube-research")
+async def ai_youtube_research_endpoint(payload: Dict[str, Any] = Body(...)):
+    """
+    Deep YouTube Viral Clip Research using Gemini Free API (or automatic offline Ollama fallback).
+    Extracts YouTube metadata, chapters, and captions without downloading the full video,
+    then researches viral hooks, angles, and recommended clip timestamps.
+    """
+    url = str(payload.get("youtube_url", "") or payload.get("url", "")).strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="YouTube URL is required.")
+    query = str(payload.get("query", "") or "").strip()
+    archetype = str(payload.get("archetype", "all") or "all").strip().lower()
+    min_dur = float(payload.get("min_duration", 30.0))
+    max_dur = float(payload.get("max_duration", 90.0))
+    top_k = int(payload.get("top_k", 5))
+
+    try:
+        yt_ctx = YouTubeDownloader.get_research_context(url)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    segments = yt_ctx.get("transcript_segments") or []
+    engine = MultiModelAIEngine.get_instance()
+
+    # If captions/transcript segments are available, run ViralDetector research + AI summary
+    if segments:
+        detector = ViralDetector()
+        clips = detector.research_viral_clips(
+            segments=segments,
+            query=query,
+            archetype=archetype,
+            min_seconds=min_dur,
+            max_seconds=max_dur,
+            top_k=top_k,
+        )
+        sources = sorted({
+            (c.get("model_provenance") or {}).get("source", "heuristic")
+            for c in clips
+        })
+        decision = engine.decide_backend()
+        return {
+            "status": "ok",
+            "video": {
+                "id": yt_ctx.get("id"),
+                "title": yt_ctx.get("title"),
+                "channel": yt_ctx.get("channel"),
+                "duration": yt_ctx.get("duration"),
+                "duration_formatted": yt_ctx.get("duration_formatted"),
+                "url": yt_ctx.get("url"),
+                "captions_available": True,
+                "captions_count": len(segments),
+            },
+            "clips": clips,
+            "sources": sources,
+            "decision": decision,
+        }
+
+    # No captions available: still use Gemini / Ollama to research viral angles from title, chapters & description
+    chapters_text = "\n".join(
+        f"[{ch['start']:.0f}s - {ch['end']:.0f}s] {ch['title']}"
+        for ch in yt_ctx.get("chapters", [])
+    )
+    prompt = (
+        f"Research this YouTube video and propose up to {top_k} high-retention viral short-form clip ideas "
+        f"({min_dur:.0f}-{max_dur:.0f}s each). "
+        + (f"Creator focus: {query}. " if query else "")
+        + (f"Target angle: {archetype}. " if archetype != "all" else "")
+        + "Return JSON only in this exact format:\n"
+        '{"clips":[{"start":0,"end":45,"title":"HOOK TITLE","hook":"Opening hook line","virality_score":88,"reason":"Why this moment will go viral","archetype":"Mindset"}]}\n\n'
+        f"Title: {yt_ctx.get('title')}\n"
+        f"Channel: {yt_ctx.get('channel')}\n"
+        f"Duration: {yt_ctx.get('duration_formatted')} ({yt_ctx.get('duration')}s)\n"
+        + (f"Chapters:\n{chapters_text}\n" if chapters_text else "")
+        + f"Description:\n{yt_ctx.get('description', '')[:2500]}"
+    )
+    try:
+        parsed, ai_res = engine.generate_json(
+            prompt,
+            system_prompt="You are a viral short-form video researcher. Return valid JSON only.",
+            role="primary",
+            timeout=90.0,
+        )
+        raw_clips = parsed.get("clips", []) if isinstance(parsed, dict) else []
+        clips = []
+        for item in raw_clips[:top_k]:
+            if not isinstance(item, dict):
+                continue
+            start = float(item.get("start", 0) or 0)
+            end = float(item.get("end", max(start + min_dur, 45)) or 45)
+            clips.append({
+                "start": round(start, 2),
+                "end": round(end, 2),
+                "duration": round(max(1.0, end - start), 2),
+                "title": str(item.get("title", "VIRAL CLIP IDEA")).upper(),
+                "hook": str(item.get("hook", "")),
+                "virality_score": int(float(item.get("virality_score", 82) or 82)),
+                "reason": str(item.get("reason", "")),
+                "archetype": str(item.get("archetype", archetype)),
+                "model_provenance": {
+                    "source": ai_res.get("source", "ollama"),
+                    "models": [ai_res.get("model")],
+                    "warning": ai_res.get("warning"),
+                },
+            })
+        sources = sorted({(c.get("model_provenance") or {}).get("source", "ollama") for c in clips})
+    except AIEngineError as exc:
+        clips = []
+        sources = []
+        return {
+            "status": "ok",
+            "video": {
+                "id": yt_ctx.get("id"),
+                "title": yt_ctx.get("title"),
+                "channel": yt_ctx.get("channel"),
+                "duration": yt_ctx.get("duration"),
+                "duration_formatted": yt_ctx.get("duration_formatted"),
+                "url": yt_ctx.get("url"),
+                "captions_available": False,
+                "captions_count": 0,
+            },
+            "clips": [],
+            "sources": [],
+            "warning": f"No YouTube captions found and AI engine unavailable: {exc}",
+            "decision": engine.decide_backend(),
+        }
+
+    return {
+        "status": "ok",
+        "video": {
+            "id": yt_ctx.get("id"),
+            "title": yt_ctx.get("title"),
+            "channel": yt_ctx.get("channel"),
+            "duration": yt_ctx.get("duration"),
+            "duration_formatted": yt_ctx.get("duration_formatted"),
+            "url": yt_ctx.get("url"),
+            "captions_available": False,
+            "captions_count": 0,
+        },
+        "clips": clips,
+        "sources": sources,
+        "decision": engine.decide_backend(),
     }
 
 @app.post("/api/ai/generate-hooks")
@@ -2079,6 +2348,7 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
             color_preset=color_preset,
             watermark_text=watermark_text,
             enable_voice_clarifier=voice_clarifier,
+            enable_loudnorm=voice_clarifier,
             progress_cb=on_render_progress if progress_job_id else None
         )
         if rendered_path.exists() and folder_video_path.resolve() != rendered_path.resolve():
@@ -2916,10 +3186,10 @@ async def generate_clip_thumbnail_hooks(clip_id: str, payload: Dict[str, Any] = 
     hook = payload.get("hook") or (clip.get("hook") if clip else "") or ""
 
     archetypes = [
-        ("curiosity", "🤯 Curiosity Loop"),
-        ("warning", "⚠️ Shock / Warning"),
-        ("formula", "📋 3-Rule Blueprint"),
-        ("callout", "🎯 Audience Callout")
+        ("curiosity", "🤯 Cognitive Dissonance (Curiosity)"),
+        ("warning", "⚠️ Loss Aversion (Red Alert)"),
+        ("formula", "⚡ Paradigm Shift (Blueprint)"),
+        ("callout", "🎯 Identity Question (Callout)")
     ]
 
     copies = await run_in_threadpool(
@@ -2975,6 +3245,9 @@ async def regenerate_clip_thumbnail(clip_id: str, payload: Dict[str, Any] = Body
     # Preserve the user's edits while filling any unfinished fields from a grounded draft.
     headline_1 = str(payload.get("headline_1") or "").strip()
     headline_2 = str(payload.get("headline_2") or "").strip()
+    contra_val = str(payload.get("contradiction_banner") or "").strip().upper()[:34]
+    urgency_val = str(payload.get("urgency_badge") or "").strip().upper()[:38]
+    visual_concept = str(payload.get("visual_concept") or "").strip().lower()
     copy_data = None
     if not headline_1 or not headline_2:
         copy_data = await run_in_threadpool(
@@ -2999,6 +3272,9 @@ async def regenerate_clip_thumbnail(clip_id: str, payload: Dict[str, Any] = Body
             "headline_1": headline_1[:38].upper(),
             "headline_2": headline_2[:38].upper(),
             "subheadline": str(payload.get("subheadline") or "").strip()[:40].upper(),
+            "contradiction_banner": contra_val or "NORMAL ≠ HEALTHY",
+            "urgency_badge": urgency_val or "WATCH BEFORE YOUR NEXT APPT",
+            "visual_concept": visual_concept or "general_studio",
             "speaker_name": "PODCAST GUEST",
             "speaker_tag": "PODCAST CLIP",
             "generation_source": payload.get("copy_source") or "custom",
@@ -3008,14 +3284,17 @@ async def regenerate_clip_thumbnail(clip_id: str, payload: Dict[str, Any] = Body
     else:
         copy_data.update({
             "archetype": archetype,
-            "category": str(payload.get("category") or copy_data["category"]).strip()[:20].upper(),
-            "pill_badge": str(payload.get("category") or copy_data["pill_badge"]).strip()[:20].upper(),
-            "headline_white": headline_1[:38].upper() or copy_data["headline_white"],
-            "headline_yellow_1": headline_2[:38].upper() or copy_data["headline_yellow_1"],
+            "category": str(payload.get("category") or copy_data.get("category", "INSIGHT")).strip()[:20].upper(),
+            "pill_badge": str(payload.get("category") or copy_data.get("pill_badge", "INSIGHT")).strip()[:20].upper(),
+            "headline_white": headline_1[:38].upper() or copy_data.get("headline_white", ""),
+            "headline_yellow_1": headline_2[:38].upper() or copy_data.get("headline_yellow_1", ""),
             "headline_yellow_2": str(payload.get("subheadline") or "").strip()[:40].upper(),
-            "headline_1": headline_1[:38].upper() or copy_data["headline_white"],
-            "headline_2": headline_2[:38].upper() or copy_data["headline_yellow_1"],
+            "headline_1": headline_1[:38].upper() or copy_data.get("headline_white", ""),
+            "headline_2": headline_2[:38].upper() or copy_data.get("headline_yellow_1", ""),
             "subheadline": str(payload.get("subheadline") or "").strip()[:40].upper(),
+            "contradiction_banner": contra_val or copy_data.get("contradiction_banner", "NORMAL ≠ HEALTHY"),
+            "urgency_badge": urgency_val or copy_data.get("urgency_badge", "WATCH BEFORE YOUR NEXT APPT"),
+            "visual_concept": visual_concept or copy_data.get("visual_concept", "general_studio"),
             "generation_source": (
                 payload.get("copy_source")
                 or ("custom" if headline_1 or headline_2 else copy_data.get("generation_source", "ollama"))

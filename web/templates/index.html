@@ -8,18 +8,17 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Inter:wght@300;400;600&family=Archivo+Black&family=Anton&family=Poppins:wght@700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/css/style.css?v=4.5">
+<link rel="stylesheet" href="/static/css/style.css?v=4.27">
 </head>
 <body>
 <div class="app" id="app">
-  <!-- Left Espresso Dark Navigation Rail (240px) -->
+  <!-- Compact left navigation rail -->
   <aside class="side" aria-label="Sidebar">
     <div class="side-head">
       <a href="/" class="logo-wrap" data-act="go" data-v="overview">
-        <span class="logo-icon">⚡</span>
+        <img class="logo-icon" src="/brand/favicon.svg" alt="">
         <span class="logo-text">ClipForge <span>AI</span></span>
       </a>
-      <img class="mark" src="/brand/favicon.svg" alt="ClipForge">
       <button class="icon-btn collapse" data-act="collapse" id="collapseBtn" aria-label="Collapse sidebar" title="Collapse sidebar"></button>
     </div>
     <nav class="nav" id="nav" aria-label="Main Navigation"></nav>
@@ -51,6 +50,9 @@
 <!-- PeakCut Two-Column Clip Editor Dialog -->
 <dialog id="clipdlg"></dialog>
 
+<!-- TikTok-Style Ready Clip Preview -->
+<dialog id="clipPreviewDlg" class="clip-preview-dialog"></dialog>
+
 <!-- Interactive Episode Multi-Clip Timeline Studio Dialog -->
 <dialog id="timelinedlg" class="timeline-studio-dialog"></dialog>
 
@@ -75,6 +77,6 @@
 <!-- Gradient ASCII Background Engine -->
 <script src="/static/gradient-ascii.js"></script>
 <!-- PeakCut + ClipForge Reactive Application Engine -->
-<script src="/static/js/app.js?v=4.5"></script>
+<script src="/static/js/app.js?v=4.25"></script>
 </body>
 </html>

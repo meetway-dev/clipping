@@ -19,11 +19,12 @@ class FakeOllamaClient:
         self.calls = []
         self.unloaded = []
         self.embedded = []
+        self.loaded = []
 
     def set_base_url(self, _base_url):
         return None
 
-    def list_models(self):
+    def list_models(self, **_kwargs):
         if self.offline:
             raise AIEngineError("Ollama is offline.")
         return self.models
@@ -62,6 +63,9 @@ class FakeOllamaClient:
 
     def unload(self, model):
         self.unloaded.append(model)
+
+    def load(self, model, **_kwargs):
+        self.loaded.append(model)
 
 
 class EmptyPrimaryOllamaClient(FakeOllamaClient):
@@ -109,6 +113,73 @@ def test_settings_are_persisted_and_loaded(tmp_path):
 
     assert restored.get_settings()["processing_mode"] == "maximum_quality"
     assert restored.get_settings()["model_assignments"] == assignments
+
+
+def test_default_processing_mode_is_maximum_quality(tmp_path):
+    engine = make_engine(tmp_path)
+
+    assert engine.get_settings()["processing_mode"] == "maximum_quality"
+
+
+def test_startup_selects_and_loads_largest_installed_chat_model(tmp_path):
+    client = FakeOllamaClient()
+    client.models = [
+        {"name": "qwen3.5:4b", "size": 4},
+        {"name": "qwen2.5:7b", "size": 7},
+        {"name": "nomic-embed-text:latest", "size": 100},
+    ]
+    engine = make_engine(tmp_path, client)
+
+    selected = engine.initialize_primary_model()
+
+    assert selected == "qwen2.5:7b"
+    assert engine.get_settings()["model_assignments"]["primary"] == selected
+    assert client.loaded == [selected]
+
+
+def test_startup_fails_when_only_embedding_models_are_installed(tmp_path):
+    client = FakeOllamaClient(names=["nomic-embed-text:latest"])
+    engine = make_engine(tmp_path, client)
+
+    with pytest.raises(AIEngineError, match="No installed chat models"):
+        engine.initialize_primary_model()
+
+    assert client.loaded == []
+
+
+def test_ensure_ollama_running_starts_local_service(monkeypatch, tmp_path):
+    client = FakeOllamaClient(offline=True)
+    engine = make_engine(tmp_path, client)
+    started = []
+
+    class FakeProcess:
+        pass
+
+    def fake_popen(args, **_kwargs):
+        started.append(args)
+        client.offline = False
+        return FakeProcess()
+
+    monkeypatch.setattr("core.ai_engine.shutil.which", lambda _name: "ollama.exe")
+    monkeypatch.setattr("core.ai_engine.subprocess.Popen", fake_popen)
+
+    engine.ensure_ollama_running(timeout=1)
+
+    assert started == [["ollama.exe", "serve"]]
+    assert client.list_models()
+
+
+def test_ensure_ollama_running_does_not_start_service_for_remote_host(monkeypatch, tmp_path):
+    client = FakeOllamaClient(offline=True)
+    engine = make_engine(tmp_path, client)
+    engine.update_settings({"base_url": "http://ollama.example:11434"})
+    monkeypatch.setattr(
+        "core.ai_engine.subprocess.Popen",
+        lambda *_args, **_kwargs: pytest.fail("Must not start a local service for a remote host"),
+    )
+
+    with pytest.raises(AIEngineError, match="Could not connect to Ollama"):
+        engine.ensure_ollama_running(timeout=1)
 
 
 def test_unknown_explicit_model_fails_instead_of_substituting(tmp_path):

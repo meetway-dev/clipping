@@ -13,6 +13,8 @@ class SubtitleGenerator:
     4. Opus Clip-style Top Topic Headline Banners with series part badges.
     """
 
+    CAPTION_BASELINE_LIFT_PX = 60
+
     STYLES = {
         "hormozi": {
             "name": "Hormozi",
@@ -259,10 +261,14 @@ class SubtitleGenerator:
             actual_top_space = top_pad_px if has_padding else max(80, min(950, top_space))
             bottom_space = max(160, 1920 - (actual_top_space + video_h))
             active_margin_v = max(120, int(bottom_space / 2))
+            if bottom_pad_px > 0:
+                fit_video_h = min(max(1, video_h), available_h)
+                video_bottom_px = top_pad_px + (available_h + fit_video_h) / 2
+                active_margin_v = max(0, int(round(1920 - video_bottom_px)))
             header_margin_v = max(35, int((actual_top_space - est_banner_h) / 2))
         elif layout_mode == "split_screen":
-            if bottom_pad_px >= 280:
-                active_margin_v = max(120, int(bottom_pad_px / 2))
+            if bottom_pad_px > 0:
+                active_margin_v = bottom_pad_px
             else:
                 split_h = available_h // 2
                 active_margin_v = max(240, bottom_pad_px + split_h - 70)
@@ -272,10 +278,8 @@ class SubtitleGenerator:
             else:
                 header_margin_v = 120
         else:
-            if bottom_pad_px >= 280:
-                active_margin_v = max(140, int(bottom_pad_px / 2))
-            elif bottom_pad_px > 0:
-                active_margin_v = max(style.get("margin_v", 340), bottom_pad_px + 120)
+            if bottom_pad_px > 0:
+                active_margin_v = bottom_pad_px
             else:
                 active_margin_v = style.get("margin_v", 340)
 
@@ -283,6 +287,12 @@ class SubtitleGenerator:
                 header_margin_v = max(35, int((top_pad_px - est_banner_h) / 2))
             else:
                 header_margin_v = 120
+
+        if top_pad_px > 0:
+            header_margin_v += 10
+        if bottom_pad_px > 0:
+            active_margin_v += 10
+        active_margin_v += cls.CAPTION_BASELINE_LIFT_PX
 
         header = f"""[Script Info]
 Title: ClipForge Viral Subtitles

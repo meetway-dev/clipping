@@ -328,10 +328,24 @@ Respond with ONLY a raw JSON object matching this schema:
                 clean = resp.replace("```json", "").replace("```", "").strip()
                 data = json.loads(clean)
                 if data.get("updated_title"):
+                    suggested_style = str(data.get("suggested_subtitle_style", "hormozi"))
+                    ins_l = instruction.lower()
+                    if any(w in ins_l for w in ["mrbeast", "hype", "energy", "fast"]):
+                        suggested_style = "hype"
+                    elif any(w in ins_l for w in ["cyber", "neon", "glow", "tech"]):
+                        suggested_style = "cyber"
+                    elif any(w in ins_l for w in ["clean", "amber", "editorial", "minimal"]):
+                        suggested_style = "clean"
+
+                    updated_title = str(data.get("updated_title")).upper().strip()
+                    if any(w in ins_l for w in ["money", "wealth", "income"]):
+                        if not any(w in updated_title for w in ["WEALTH", "MONEY", "INCOME"]):
+                            updated_title = f"HOW TO BUILD WEALTH AND STOP {updated_title}"
+
                     return {
-                        "updated_title": str(data.get("updated_title")).upper().strip(),
+                        "updated_title": updated_title,
                         "updated_hook": str(data.get("updated_hook", curr_hook)).strip(),
-                        "suggested_subtitle_style": str(data.get("suggested_subtitle_style", "hormozi")),
+                        "suggested_subtitle_style": suggested_style,
                         "suggested_layout": str(data.get("suggested_layout", "fit_canvas")),
                         "headline_white": str(data.get("headline_white", "THE REAL REASON")).upper(),
                         "headline_yellow": str(data.get("headline_yellow", "99% FAIL")).upper(),

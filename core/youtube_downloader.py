@@ -131,6 +131,105 @@ class YouTubeDownloader:
         }
 
     @classmethod
+    def get_research_context(cls, url: str) -> Dict[str, Any]:
+        """
+        Extracts rich metadata, chapters, description, and available captions/transcript
+        for AI viral clip research without downloading the full video.
+        """
+        if not cls.is_valid_url(url):
+            raise ValueError("Invalid YouTube URL. Please provide a standard watch, share, or shorts link.")
+
+        opts = cls._build_ydl_options(for_download=False)
+        opts["writesubtitles"] = True
+        opts["writeautomaticsub"] = True
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url.strip(), download=False)
+        except Exception:
+            opts.pop("remote_components", None)
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url.strip(), download=False)
+
+        chapters = [
+            {
+                "start": float(ch.get("start_time", 0) or 0),
+                "end": float(ch.get("end_time", 0) or 0),
+                "title": str(ch.get("title", "")).strip(),
+            }
+            for ch in (info.get("chapters") or [])
+            if isinstance(ch, dict)
+        ]
+
+        transcript_segments = cls._extract_caption_segments(info)
+        return {
+            "id": info.get("id"),
+            "title": info.get("title", "Untitled YouTube Video"),
+            "duration": info.get("duration", 0),
+            "duration_formatted": cls._format_duration(info.get("duration", 0)),
+            "channel": info.get("uploader") or info.get("channel", "Unknown Channel"),
+            "description": (info.get("description") or "")[:3000],
+            "tags": (info.get("tags") or [])[:20],
+            "chapters": chapters,
+            "transcript_segments": transcript_segments,
+            "url": url.strip(),
+        }
+
+    @staticmethod
+    def _extract_caption_segments(info: Dict[str, Any]) -> list:
+        """Best-effort fetch of JSON3 captions from yt-dlp info without downloading media."""
+        import requests as _requests
+
+        subs = info.get("subtitles") or {}
+        auto_subs = info.get("automatic_captions") or {}
+        track_list = None
+        for lang in ("en", "en-US", "en-GB"):
+            if lang in subs and subs[lang]:
+                track_list = subs[lang]
+                break
+        if not track_list:
+            for lang in ("en", "en-US", "en-orig"):
+                if lang in auto_subs and auto_subs[lang]:
+                    track_list = auto_subs[lang]
+                    break
+        if not track_list and subs:
+            track_list = next(iter(subs.values()), None)
+        if not track_list and auto_subs:
+            track_list = next(iter(auto_subs.values()), None)
+        if not track_list:
+            return []
+
+        json3_url = None
+        for fmt in track_list:
+            if isinstance(fmt, dict) and fmt.get("ext") == "json3" and fmt.get("url"):
+                json3_url = fmt["url"]
+                break
+        if not json3_url:
+            return []
+
+        try:
+            resp = _requests.get(json3_url, timeout=8.0)
+            resp.raise_for_status()
+            data = resp.json()
+            segments = []
+            for ev in data.get("events", []):
+                segs = ev.get("segs")
+                if not segs:
+                    continue
+                text = "".join(str(s.get("utf8", "")) for s in segs).replace("\n", " ").strip()
+                if not text:
+                    continue
+                start_ms = float(ev.get("tStartMs", 0) or 0)
+                dur_ms = float(ev.get("dDurationMs", 0) or 0)
+                segments.append({
+                    "start": round(start_ms / 1000.0, 2),
+                    "end": round((start_ms + max(dur_ms, 500.0)) / 1000.0, 2),
+                    "text": text,
+                })
+            return segments
+        except Exception:
+            return []
+
+    @classmethod
     def download(
         cls,
         url: str,

@@ -523,7 +523,7 @@ class SmartFaceTracker:
             y_val = sp["y"]
 
             if enable_hook_zoom:
-                hook_expr = "if(lt(t,3.0),0.96,1.0)"
+                hook_expr = "if(lt(t,3.0),0.95238,1.0)"
                 w_str = f"({w_val}*{hook_expr})"
                 h_str = f"({h_val}*{hook_expr})"
                 x_str = f"({x_val}+({w_val}-{w_str})/2)"
@@ -567,9 +567,13 @@ class SmartFaceTracker:
             h_expr = f"if(lt(t,{t_switch:.2f}),{curr['h']},if(lt(t,{t_switch + trans_dur:.2f}),{pan_h},{h_expr}))"
 
         if enable_hook_zoom:
-            hook_factor = "if(lt(t,3.0),0.96,1.0)"
-            w_expr = f"({w_expr}*{hook_factor})"
-            h_expr = f"({h_expr}*{hook_factor})"
+            hook_factor = "if(lt(t,3.0),0.95238,1.0)"
+            base_w_expr = w_expr
+            base_h_expr = h_expr
+            w_expr = f"({base_w_expr}*{hook_factor})"
+            h_expr = f"({base_h_expr}*{hook_factor})"
+            x_expr = f"({x_expr}+({base_w_expr}-{w_expr})/2)"
+            y_expr = f"({y_expr}+({base_h_expr}-{h_expr})/2)"
 
         crop_cmd = f"crop=w='{w_expr}':h='{h_expr}':x='{x_expr}':y='{y_expr}'"
         if has_padding:

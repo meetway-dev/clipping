@@ -113,7 +113,7 @@ class ViralDetector:
         if clip_mode == "highlights" and sentences[-1]["end"] >= min_seconds:
             try:
                 if progress_cb:
-                    progress_cb("Checking assigned Ollama models before AI story analysis...", 32.5)
+                    progress_cb("Checking active AI engine (Free API / Offline Ollama) before story analysis...", 32.5)
                 llm_clips = self._detect_with_llm(
                     sentences,
                     min_seconds,
@@ -270,20 +270,24 @@ class ViralDetector:
                 key=lambda i: abs(sentences[i]["end"] - requested_end)
             )
 
+            max_clip_duration = max_seconds + 10.0
+
             # Questions must include the complete answer/punchline, not only the question.
             if sentences[start_idx]["text"].strip().endswith("?"):
+                last_complete_idx = None
                 for i in range(start_idx + 1, len(sentences)):
-                    end_idx = i
                     candidate_duration = sentences[i]["end"] - sentences[start_idx]["start"]
-                    if sentences[i].get("is_conclusion") or sentences[i]["text"].strip().endswith((".", "!")):
-                        if candidate_duration >= min_seconds * 0.90:
-                            # If we hit the 60-90s sweet spot, break at this complete sentence
-                            if min_seconds >= 50.0 and 60.0 <= candidate_duration <= 95.0:
-                                break
-                            elif candidate_duration >= min_seconds:
-                                break
-                    if candidate_duration >= max_seconds:
+                    if candidate_duration + 0.4 > max_clip_duration:
                         break
+                    if not sentences[i].get("is_hanging_end"):
+                        last_complete_idx = i
+                    if sentences[i].get("is_conclusion") and candidate_duration >= min_seconds:
+                        end_idx = i
+                        break
+                else:
+                    end_idx = last_complete_idx if last_complete_idx is not None else end_idx
+                if last_complete_idx is not None and not sentences[end_idx].get("is_conclusion"):
+                    end_idx = last_complete_idx
 
             # Snap backwards across dependent sentence starts.
             while start_idx > 0 and sentences[start_idx].get("is_dependent_start"):
@@ -296,7 +300,7 @@ class ViralDetector:
             start = sentences[start_idx]["start"]
             end = sentences[end_idx]["end"]
             duration = end - start
-            if duration < min_seconds * 0.90 or duration > max_seconds * 1.10:
+            if duration < min_seconds * 0.90 or duration + 0.4 > max_clip_duration:
                 continue
 
             clip_sentences = sentences[start_idx:end_idx + 1]
@@ -376,45 +380,48 @@ class ViralDetector:
             while start_idx > 0 and sentences[start_idx].get("is_dependent_start"):
                 start_idx -= 1
 
+            last_complete_idx = None
+            conclusion_idx = None
             for j in range(q_idx + 1, n):
                 answer = sentences[j]
                 dur = answer["end"] - sentences[start_idx]["start"]
-                if dur > max_seconds + 4.0:
+                if dur + 0.4 > max_seconds + 10.0:
                     break
 
+                if answer.get("is_hanging_end"):
+                    continue
+                last_complete_idx = j
+                if dur >= min_seconds and answer.get("is_conclusion"):
+                    conclusion_idx = j
+                    break
+
+            end_idx = conclusion_idx if conclusion_idx is not None else last_complete_idx
+            if end_idx is not None:
+                last_answer = sentences[end_idx]
+                dur = last_answer["end"] - sentences[start_idx]["start"]
                 if dur >= min_seconds:
-                    if answer.get("is_conclusion") or answer["text"].strip().endswith((".", "!")):
-                        if not answer.get("is_hanging_end"):
-                            clip_sentences = sentences[start_idx : j + 1]
-                            clip_text = " ".join(s["text"] for s in clip_sentences)
-                            topic_title = self._extract_topic_headline(clip_text, question["text"])
-
-                            # Duration sweet-spot bonus (favoring 60-90s)
-                            if min_seconds >= 50.0:
-                                len_bonus = 25 if (60.0 <= dur <= 95.0) else (18 if dur <= 130.0 else 12)
-                            else:
-                                len_bonus = 20 if (30.0 <= dur <= 60.0) else (16 if dur <= 90.0 else 10)
-
-                            candidates.append({
-                                "start": round(max(0.0, clip_sentences[0]["start"] - 0.15), 2),
-                                "end": round(clip_sentences[-1]["end"] + 0.25, 2),
-                                "duration": round((clip_sentences[-1]["end"] + 0.25) - max(0.0, clip_sentences[0]["start"] - 0.15), 2),
-                                "title": topic_title,
-                                "hook": clip_sentences[0]["text"],
-                                "virality_score": min(99, max(60, 72 + len_bonus)),
-                                "narrative_breakdown": {
-                                    "hook_score": 99,
-                                    "story_score": 94,
-                                    "conclusion_score": 96
-                                },
-                                "full_transcript": clip_text,
-                                "part_info": "",
-                                "series_id": "",
-                                "reason": f"Complete Q&A narrative ({len(clip_sentences)} sentences) with question and conclusive answer."
-                            })
-                            # If we hit an ideal sweet-spot length, break to avoid over-expanding
-                            if 60.0 <= dur <= 95.0:
-                                break
+                    clip_sentences = sentences[start_idx : end_idx + 1]
+                    clip_text = " ".join(s["text"] for s in clip_sentences)
+                    topic_title = self._extract_topic_headline(clip_text, question["text"])
+                    has_conclusion = conclusion_idx is not None
+                    len_bonus = 25 if 60.0 <= dur <= 95.0 else (18 if dur <= 130.0 else 12)
+                    candidates.append({
+                        "start": round(max(0.0, clip_sentences[0]["start"] - 0.15), 2),
+                        "end": round(clip_sentences[-1]["end"] + 0.25, 2),
+                        "duration": round((clip_sentences[-1]["end"] + 0.25) - max(0.0, clip_sentences[0]["start"] - 0.15), 2),
+                        "title": topic_title,
+                        "hook": clip_sentences[0]["text"],
+                        "virality_score": 99 if has_conclusion else min(90, max(60, 72 + len_bonus)),
+                        "narrative_breakdown": {
+                            "hook_score": 99,
+                            "story_score": 94,
+                            "conclusion_score": 96 if has_conclusion else 70
+                        },
+                        "full_transcript": clip_text,
+                        "part_info": "",
+                        "series_id": "",
+                        "reason": f"Complete Q&A narrative ({len(clip_sentences)} sentences) with question and conclusive answer."
+                    })
 
         for i in range(n):
             start_sentence = sentences[i]
@@ -436,7 +443,7 @@ class ViralDetector:
             for j in range(actual_start_idx, n):
                 end_sentence = sentences[j]
                 dur_so_far = end_sentence["end"] - start_time
-                if dur_so_far > max_seconds + 5.0:
+                if dur_so_far + 0.4 > max_seconds + 10.0:
                     break
 
                 # Snap hanging ends forward to resolution
@@ -451,7 +458,7 @@ class ViralDetector:
                 end_time = last_sent["end"]
                 dur = end_time - start_time
 
-                if dur >= min_seconds and dur <= max_seconds:
+                if dur >= min_seconds and dur + 0.4 <= max_seconds + 10.0:
                     clip_sentences = sentences[actual_start_idx : actual_end_idx + 1]
                     clip_text = " ".join(s["text"] for s in clip_sentences)
 
@@ -535,6 +542,19 @@ class ViralDetector:
 
         selected = list(initial_clips or [])
 
+        # Keep a question with its answer intact instead of replacing it with a
+        # shorter overlapping window that only lands in the duration sweet spot.
+        question_candidates = [
+            c for c in candidates
+            if c["reason"].startswith("Complete Q&A narrative")
+        ]
+        question_candidates.sort(key=lambda x: x["virality_score"], reverse=True)
+        for cand in question_candidates:
+            if not any(is_overlapping(cand, s) for s in selected):
+                selected.append(cand)
+            if len(selected) >= top_k:
+                return selected[:top_k]
+
         # If user allowed long clips (max_seconds >= 120s) and requested multiple clips (top_k >= 3),
         # allocate a balanced portfolio: mostly 60-90s sweet-spot clips, plus 1 or 2 top complete long stories!
         target_long = 1 if (max_seconds >= 120.0 and top_k >= 3 and long_candidates) else 0
@@ -613,7 +633,7 @@ class ViralDetector:
                             if not any(is_overlapping(new_clip, s, max_overlap_ratio=0.45) for s in selected):
                                 selected.append(new_clip)
                             break
-                    if curr_dur > max_seconds:
+                    if curr_dur + 0.4 > max_seconds + 10.0:
                         break
                 if len(selected) >= top_k:
                     break
@@ -961,10 +981,11 @@ class ViralDetector:
         if not sentences:
             return []
 
-        # 1. If Ollama is active, query the assigned model for semantic narrative retrieval.
+        # 1. If Free API (e.g. Gemini) or local Ollama is active, query the AI routing engine.
         ai_status = self.ai_engine.get_status(refresh=True)
+        free_api_ready = bool((ai_status.get("decision") or {}).get("free_api_working"))
         fallback_reason = ai_status.get("error") or "No model-backed research result was available."
-        if ai_status.get("connected") and (query or archetype != "all"):
+        if (ai_status.get("connected") or free_api_ready) and (query or archetype != "all"):
             try:
                 llm_matches = self._query_ollama_research_clips(
                     sentences=sentences,
@@ -1055,7 +1076,7 @@ class ViralDetector:
                 if candidate:
                     candidate["archetype"] = str(entry.get("archetype", archetype)).strip()
                     candidate["model_provenance"] = {
-                        "source": "ollama",
+                        "source": result.get("source", "ollama"),
                         "models": list(dict.fromkeys(models_used)),
                     }
                     clips.append(candidate)

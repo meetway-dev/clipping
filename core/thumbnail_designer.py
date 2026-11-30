@@ -9,7 +9,7 @@ from typing import Dict, Any, List, Optional, Tuple
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 from .ai_engine import AIEngineError, MultiModelAIEngine
 from .config import FFMPEG_PATH, TEMP_DIR
@@ -498,6 +498,119 @@ class TikTokThumbnailDesigner:
         return "PODCAST HIGHLIGHT"
 
     @classmethod
+    def detect_visual_concept(
+        cls,
+        topic: str = "",
+        title: str = "",
+        hook: str = "",
+        transcript: str = ""
+    ) -> Dict[str, Any]:
+        """
+        Analyzes the clip context and detects the exact visual scene & graphic overlays
+        matching top viral podcast thumbnails (Attia / Huberman / Bartlett):
+        - glucose_spike (CGM phone graph + red spike + glowing red arrow)
+        - artery_plaque (3D artery cross-section + ApoB/LDL particles + red pointer)
+        - zone2_cardio (Holographic Zone 2 gauge meter + 132 BPM + treadmill/bike)
+        - fasting_plate (Dinner plate with red glowing X + cellular hourglass)
+        - muscle_loss (Muscle MRI scan cross-section + red loss arrows + protein plate)
+        - brain_sleep (Split glowing brain scan + sleep hypnogram EEG wave)
+        - longevity_strength (80+ fitness senior kettlebell strength)
+        - finance_wealth (Upward exponential growth chart + money multiplier)
+        """
+        ctx = f"{topic} {title} {hook} {transcript}".lower()
+
+        if any(w in ctx for w in ["glucose", "insulin", "sugar", "cgm", "spike", "diabetes", "hba1c", "carb"]):
+            return {
+                "concept": "glucose_spike",
+                "pill_badge": "INSULIN SPIKE",
+                "has_arrow": True,
+                "accent_color": "#FFE600",
+                "default_hl1": "THIS SPIKES YOUR",
+                "default_hl2": "INSULIN!",
+                "contra": "NORMAL ≠ OPTIMAL"
+            }
+        elif any(w in ctx for w in ["cholesterol", "ldl", "apob", "apo-b", "statin", "artery", "plaque", "heart attack", "cardiovascular"]):
+            return {
+                "concept": "artery_plaque",
+                "pill_badge": "APO-B vs CHOLESTEROL",
+                "has_arrow": True,
+                "accent_color": "#FFE600",
+                "default_hl1": "LDL ISN'T",
+                "default_hl2": "WHAT YOU THINK",
+                "contra": "COMMON ≠ SAFE"
+            }
+        elif any(w in ctx for w in ["zone 2", "cardio", "vo2", "vo2 max", "treadmill", "bpm", "endurance", "running", "heart rate"]):
+            return {
+                "concept": "zone2_cardio",
+                "pill_badge": "ZONE 2",
+                "has_arrow": True,
+                "accent_color": "#FFE600",
+                "default_hl1": "THE ONLY",
+                "default_hl2": "CARDIO YOU NEED!",
+                "contra": "MORE CARDIO ≠ FAT LOSS"
+            }
+        elif any(w in ctx for w in ["fasting", "intermittent", "autophagy", "eating window", "skip breakfast", "meal"]):
+            return {
+                "concept": "fasting_plate",
+                "pill_badge": "FASTING MISTAKE",
+                "has_arrow": False,
+                "accent_color": "#FFE600",
+                "default_hl1": "FASTING:",
+                "default_hl2": "BIG MISTAKE?",
+                "contra": "FASTING ≠ STARVING"
+            }
+        elif any(w in ctx for w in ["muscle", "sarcopenia", "protein", "loss", "atrophy", "hypertrophy", "lifting", "mass"]):
+            return {
+                "concept": "muscle_loss",
+                "pill_badge": "MUSCLE LOSS ⚠️",
+                "has_arrow": True,
+                "accent_color": "#FFE600",
+                "default_hl1": "YOU'RE LOSING",
+                "default_hl2": "MUSCLE!",
+                "contra": "WEIGHT LOSS ≠ FAT LOSS"
+            }
+        elif any(w in ctx for w in ["sleep", "night", "8 pm", "8pm", "bedtime", "circadian", "melatonin", "rem", "brain", "deep sleep"]):
+            return {
+                "concept": "brain_sleep",
+                "pill_badge": "8 PM ROUTINE",
+                "has_arrow": True,
+                "accent_color": "#FFE600",
+                "default_hl1": "STOP DOING THIS",
+                "default_hl2": "AT 8 PM!",
+                "contra": "SLEEPING ≠ RESTING"
+            }
+        elif any(w in ctx for w in ["80+", "80 years", "aging", "lifespan", "longevity", "senior", "centenarian", "kettlebell"]):
+            return {
+                "concept": "longevity_strength",
+                "pill_badge": "80+ FITNESS",
+                "has_arrow": False,
+                "accent_color": "#FFE600",
+                "default_hl1": "TRAIN FOR",
+                "default_hl2": "80+ YEARS OLD",
+                "contra": "AGE ≠ WEAKNESS"
+            }
+        elif any(w in ctx for w in ["money", "wealth", "invest", "finance", "rich", "income", "millionaire", "cash flow"]):
+            return {
+                "concept": "finance_wealth",
+                "pill_badge": "WEALTH MULTIPLIER",
+                "has_arrow": True,
+                "accent_color": "#FFE600",
+                "default_hl1": "HOW THE TOP 1%",
+                "default_hl2": "BUILD WEALTH",
+                "contra": "INCOME ≠ WEALTH"
+            }
+        else:
+            return {
+                "concept": "general_studio",
+                "pill_badge": "EXCLUSIVE",
+                "has_arrow": True,
+                "accent_color": "#FFE600",
+                "default_hl1": "THE REAL REASON",
+                "default_hl2": "NOBODY TALKS ABOUT",
+                "contra": "NORMAL ≠ HEALTHY"
+            }
+
+    @classmethod
     def generate_ai_copy(
         cls,
         topic: str = "",
@@ -558,17 +671,24 @@ class TikTokThumbnailDesigner:
                 "headline_white": "natural opening phrase, up to 4 words",
                 "headline_yellow_1": "clearest supported idea, up to 4 words",
                 "headline_yellow_2": "useful supporting phrase, up to 4 words or empty",
+                "contradiction_banner": "paradigm shift formula (e.g., 'NORMAL ≠ HEALTHY'), 2-4 words",
+                "urgency_badge": "high-stakes urgency badge (e.g., 'WATCH BEFORE YOUR NEXT APPT'), 3-5 words",
             }
             for arch in requested
         }
         prompt = (
-            "Write short TikTok cover copy using only facts and meaning supported by this clip. "
+            "You are a master viral video cover designer and cognitive psychologist. "
+            "Write short, high-CTR TikTok and YouTube Shorts cover copy using only facts and meaning supported by this clip. "
+            "Use psychological triggers: cognitive dissonance ('YOUR LABS ARE LYING'), loss aversion ('WRONG TESTS?'), "
+            "contradiction formulas ('NORMAL ≠ HEALTHY'), and urgency ('WATCH BEFORE YOUR NEXT APPT'). "
             "Return one JSON object with exactly these top-level keys and no list:\n"
             f"{json.dumps(response_shape, ensure_ascii=False)}\n"
             "Keep topic_phrase specific to the actual subject, not a hook or question. Make the opening and main "
             "idea sound natural when read aloud. Keep each headline phrase to 4 words or fewer. "
             "Prefer exact words or short direct paraphrases from the title and transcript. Never reverse a point "
             "or pair opposite descriptions (for example, do not call easy days hard unless the speaker does). "
+            "contradiction_banner must be a punchy contradiction formula (e.g., 'NORMAL ≠ HEALTHY', 'BUSY ≠ PRODUCTIVE', 'DIET ≠ CURE'). "
+            "urgency_badge must be a concise, grounded action warning (e.g., 'WATCH BEFORE YOUR NEXT APPT', 'BEFORE YOU START'). "
             "Use curiosity for a specific open loop, warning only for a risk actually discussed, formula only for "
             "steps or a framework present in the clip, and callout only for an audience supported by the context. "
             "Avoid generic slogans (including 'unlock your potential'), fake statistics, credentials, promises, "
@@ -689,6 +809,15 @@ class TikTokThumbnailDesigner:
                 "formula": "#00E5FF",
                 "callout": "#22C55E",
             }[arch]
+            contradiction_banner = (
+                cls._clean_copy_field(data.get("contradiction_banner"), 5, 34)
+                or fallback.get("contradiction_banner", "NORMAL ≠ HEALTHY")
+            )
+            urgency_badge = (
+                cls._clean_copy_field(data.get("urgency_badge"), 6, 38)
+                or fallback.get("urgency_badge", "WATCH BEFORE YOUR NEXT APPT")
+            )
+            provider_source = ai_result.get("provider") if (ai_result and ai_result.get("provider") in ("gemini", "groq", "openrouter")) else "ollama"
             result[arch] = {
                 "archetype": arch,
                 "exact_topic": exact_topic,
@@ -698,6 +827,8 @@ class TikTokThumbnailDesigner:
                 "headline_yellow_2": headline_yellow_2,
                 "headline_1": headline_white,
                 "headline_2": headline_yellow_1,
+                "contradiction_banner": contradiction_banner,
+                "urgency_badge": urgency_badge,
                 "speaker_name": speaker_name,
                 "speaker_tag": speaker_tag,
                 "category": badge,
@@ -706,7 +837,7 @@ class TikTokThumbnailDesigner:
                 "tag_badge": badge,
                 "stat_badge": "",
                 "accent_color": accent,
-                "generation_source": "ollama",
+                "generation_source": provider_source,
                 "model": ai_result.get("model", "") if ai_result else "",
                 "generation_warning": "; ".join(copy_warnings) or None,
             }
@@ -807,6 +938,40 @@ class TikTokThumbnailDesigner:
                 speaker = name
                 break
 
+        # Derive grounded psychological contradiction formula & urgency badge
+        contradiction = "NORMAL ≠ HEALTHY"
+        urgency = "WATCH BEFORE YOUR NEXT APPT"
+        ctx_lower = f"{topic} {title} {hook} {transcript}".lower()
+        if any(w in ctx_lower for w in ("lab", "test", "blood", "doctor", "medical", "clinic")):
+            contradiction = "NORMAL ≠ HEALTHY"
+            urgency = "WATCH BEFORE YOUR NEXT APPT"
+        elif any(w in ctx_lower for w in ("statin", "cholesterol", "heart", "cardio")):
+            contradiction = "COMMON ≠ SAFE"
+            urgency = "WATCH BEFORE YOU TAKE STATINS"
+        elif any(w in ctx_lower for w in ("diet", "food", "sugar", "fasting", "metabol", "insulin")):
+            contradiction = "CALORIES ≠ METABOLISM"
+            urgency = "WATCH BEFORE YOUR NEXT MEAL"
+        elif any(w in ctx_lower for w in ("workout", "fitness", "muscle", "exercise", "training", "running", "marathon")):
+            contradiction = "EXERCISE ≠ FAT LOSS" if "fat" in ctx_lower else "CONSISTENCY ≠ COMFORT"
+            urgency = "WATCH BEFORE YOUR NEXT WORKOUT"
+        elif any(w in ctx_lower for w in ("money", "invest", "wealth", "rich", "passive income")):
+            contradiction = "INCOME ≠ WEALTH"
+            urgency = "WATCH BEFORE YOU INVEST"
+        elif any(w in ctx_lower for w in ("work", "focus", "productiv", "busy", "time")):
+            contradiction = "BUSY ≠ PRODUCTIVE"
+            urgency = "WATCH BEFORE YOU START WORK"
+        elif any(w in ctx_lower for w in ("sleep", "dopamine", "brain", "neuro")):
+            contradiction = "TIRED ≠ BROKEN"
+            urgency = "WATCH BEFORE YOU SLEEP"
+        else:
+            contradiction = {
+                "curiosity": "COMMON ≠ OPTIMAL",
+                "warning": "POPULAR ≠ TRUE",
+                "formula": "SIMPLE ≠ EASY",
+                "callout": "NORMAL ≠ HEALTHY",
+            }.get(archetype, "NORMAL ≠ HEALTHY")
+            urgency = "DO NOT IGNORE THIS"
+
         return {
             "archetype": archetype,
             "exact_topic": exact_topic,
@@ -816,6 +981,8 @@ class TikTokThumbnailDesigner:
             "headline_yellow_2": headline_yellow_2,
             "headline_1": headline_white,
             "headline_2": exact_topic,
+            "contradiction_banner": contradiction,
+            "urgency_badge": urgency,
             "speaker_name": speaker,
             "speaker_tag": "PODCAST CLIP",
             "category": badge,
@@ -919,15 +1086,50 @@ class TikTokThumbnailDesigner:
         # 3. Detect Genre for Procedural Scientific / Technical Backdrop
         genre = TopicAwareBackdrop.detect_topic_genre(topic=topic, transcript=transcript)
 
-        # 4. Render Universal Editorial Master Composition
-        cls._render_editorial_master_composition(
-            base_frame_path=str(temp_speaker_frame) if temp_speaker_frame.exists() else str(video_path),
-            output_path=str(out_p),
-            copy_data=copy_data,
-            genre=genre,
-            frame_meta=frame_meta,
-            accent_color=accent_color
-        )
+        # Detect visual concept if not already present in copy_data
+        if not copy_data.get("visual_concept"):
+            concept_info = cls.detect_visual_concept(
+                topic=topic,
+                title=title,
+                hook=hook,
+                transcript=transcript
+            )
+            copy_data["visual_concept"] = concept_info.get("concept", "general_studio")
+            if not copy_data.get("contradiction_banner"):
+                copy_data["contradiction_banner"] = concept_info.get("contra", "NORMAL ≠ HEALTHY")
+            if not copy_data.get("pill_badge"):
+                copy_data["pill_badge"] = concept_info.get("pill_badge", "ATTENTION")
+
+        # 4. Render Master Composition (Top Infographic vs Viral Split vs Editorial Master)
+        if style in ("editorial_premium", "editorial_dark", "classic_editorial"):
+            cls._render_editorial_master_composition(
+                base_frame_path=str(temp_speaker_frame) if temp_speaker_frame.exists() else str(video_path),
+                output_path=str(out_p),
+                copy_data=copy_data,
+                genre=genre,
+                frame_meta=frame_meta,
+                accent_color=accent_color
+            )
+        elif style in ("viral_split", "evidence_split", "split_hook"):
+            cls._render_diagonal_split_composition(
+                base_frame_path=str(temp_speaker_frame) if temp_speaker_frame.exists() else str(video_path),
+                output_path=str(out_p),
+                copy_data=copy_data,
+                genre=genre,
+                frame_meta=frame_meta,
+                accent_color=accent_color,
+                style=style
+            )
+        else:
+            cls._render_top_infographic_composition(
+                base_frame_path=str(temp_speaker_frame) if temp_speaker_frame.exists() else str(video_path),
+                output_path=str(out_p),
+                copy_data=copy_data,
+                genre=genre,
+                frame_meta=frame_meta,
+                accent_color=accent_color,
+                style=style
+            )
 
         # Cleanup temporary frame
         if temp_speaker_frame.exists():
@@ -937,6 +1139,364 @@ class TikTokThumbnailDesigner:
                 pass
 
         return out_p
+
+    @classmethod
+    def _draw_heavy_stroked_text(
+        cls,
+        draw: ImageDraw.ImageDraw,
+        x: int,
+        y: int,
+        text: str,
+        font: ImageFont.FreeTypeFont,
+        fill_color: tuple,
+        stroke_color: tuple = (0, 0, 0, 255),
+        stroke_width: int = 9,
+        shadow_offset: tuple = (8, 8)
+    ) -> None:
+        """Draws ultra-high-contrast typography with 3D drop shadow and circular outline."""
+        sx, sy = shadow_offset
+        # 1. Soft blurred drop shadow passes
+        for dx in range(-3, 4):
+            for dy in range(-3, 4):
+                draw.text((x + sx + dx, y + sy + dy), text, font=font, fill=(0, 0, 0, 190))
+        # 2. Multi-point circular stroke
+        sw2 = stroke_width * stroke_width
+        for dx in range(-stroke_width, stroke_width + 1):
+            for dy in range(-stroke_width, stroke_width + 1):
+                if dx * dx + dy * dy <= sw2:
+                    draw.text((x + dx, y + dy), text, font=font, fill=stroke_color)
+        # 3. Crisp interior text fill
+        draw.text((x, y), text, font=font, fill=fill_color)
+
+    @classmethod
+    def _render_evidence_doc_prop(
+        cls,
+        canvas: Image.Image,
+        genre: str,
+        copy_data: Dict[str, Any]
+    ) -> None:
+        """Renders tilted physical evidence document prop with green checkmarks and stamped distressed Red X."""
+        W_doc, H_doc = 340, 440
+        doc = Image.new("RGBA", (W_doc + 20, H_doc + 20), (0, 0, 0, 0))
+        d = ImageDraw.Draw(doc)
+
+        # Multi-sheet paper stack for realistic physical depth
+        for off in (8, 4, 0):
+            bg_col = (238, 241, 245, 230) if off > 0 else (255, 255, 255, 255)
+            d.rounded_rectangle(
+                [off, off, W_doc - 10 + off, H_doc - 10 + off],
+                radius=8,
+                fill=bg_col,
+                outline=(210, 216, 225, 255),
+                width=2
+            )
+
+        f_hdr = get_font(FONT_ARIAL_BOLD, 15)
+        f_norm = get_font(FONT_IMPACT, 29)
+        spk = str(copy_data.get("speaker_name") or "LAB REPORT").strip()
+        doc_title = "CLINICAL PROTOCOL" if genre == "health" else ("SYSTEM AUDIT" if genre == "finance" else "OFFICIAL LABS")
+
+        d.text((22, 22), doc_title, fill=(65, 75, 90, 255), font=f_hdr)
+        d.text((185, 22), "LAB RESULTS", fill=(65, 75, 90, 255), font=f_hdr)
+        d.line([(22, 48), (305, 48)], fill=(220, 225, 232, 255), width=2)
+
+        # 2 Diagnostic rows with green checkmarks and NORMAL badges
+        for row_y in (105, 190):
+            d.ellipse([30, row_y, 68, row_y + 38], outline=(34, 197, 94, 255), width=3)
+            d.line([(38, row_y + 19), (48, row_y + 28), (60, row_y + 13)], fill=(34, 197, 94, 255), width=4)
+            d.text((82, row_y + 5), "NORMAL", fill=(34, 197, 94, 255), font=f_norm)
+            # Simulated test parameter lines
+            d.line([(82, row_y + 44), (280, row_y + 44)], fill=(230, 234, 240, 255), width=2)
+
+        # Stamped distressed RED X across the entire report
+        red_x_col = (220, 38, 38, 240)
+        d.line([(28, 55), (295, 395)], fill=red_x_col, width=17)
+        d.line([(295, 55), (28, 395)], fill=red_x_col, width=17)
+        # Texture lines to create ink stamp feel
+        d.line([(30, 56), (297, 396)], fill=(190, 28, 28, 160), width=5)
+        d.line([(297, 56), (30, 396)], fill=(190, 28, 28, 160), width=5)
+
+        # Rotate doc slightly (+4 deg counterclockwise / natural tilt) and paste
+        rot_doc = doc.rotate(4, resample=Image.BICUBIC, expand=True)
+        canvas.paste(rot_doc, (595, 205), rot_doc)
+
+    @classmethod
+    def _render_urgency_badge(
+        cls,
+        draw: ImageDraw.ImageDraw,
+        text: str,
+        W: int
+    ) -> None:
+        """Renders top-right urgency anchor badge."""
+        f_urg = get_font(FONT_IMPACT, 29)
+        words = text.split()
+        if len(words) > 3:
+            mid = (len(words) + 1) // 2
+            line1 = " ".join(words[:mid])
+            line2 = " ".join(words[mid:])
+            lines = [line1, line2]
+        else:
+            lines = [text]
+
+        curr_y = 145
+        for ln in lines:
+            bbox = f_urg.getbbox(ln)
+            lw = bbox[2] - bbox[0]
+            # Center on the light section (approx X=600 to 1020)
+            lx = 590 + (430 - lw) // 2
+            draw.text((lx, curr_y), ln, fill=(14, 16, 20, 255), font=f_urg)
+            curr_y += 34
+
+    @classmethod
+    def _render_contradiction_banner(
+        cls,
+        draw: ImageDraw.ImageDraw,
+        W: int,
+        H: int,
+        text: str,
+        accent_rgb: Tuple[int, int, int],
+        style: str
+    ) -> None:
+        """Renders bottom paradigm-shift contradiction pill banner above TikTok safe zone."""
+        bw, bh = 900, 98
+        bx = (W - bw) // 2
+        by = 1445
+
+        # 3D Drop shadow
+        draw.rounded_rectangle([bx, by + 6, bx + bw, by + bh + 6], radius=16, fill=(0, 0, 0, 110))
+
+        is_red = style == "red_alert" or accent_rgb in ((239, 68, 68), (255, 59, 48), (255, 42, 58))
+        if is_red:
+            fill_c = (255, 255, 255, 255)
+            outline_c = (210, 215, 222, 255)
+            text_c = (12, 14, 18, 255)
+        else:
+            fill_c = (*accent_rgb, 255) if accent_rgb != (255, 255, 255) else (255, 230, 0, 255)
+            outline_c = None
+            text_c = (10, 12, 16, 255)
+
+        draw.rounded_rectangle(
+            [bx, by, bx + bw, by + bh],
+            radius=16,
+            fill=fill_c,
+            outline=outline_c,
+            width=2 if outline_c else 0
+        )
+
+        f_ban = get_font(FONT_SEGOE_BOLD, 52)
+        # Ensure text fits inside banner
+        bbox = f_ban.getbbox(text)
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        if tw > bw - 40:
+            f_ban = get_font(FONT_SEGOE_BOLD, max(36, int(52 * ((bw - 40) / float(tw)))))
+            bbox = f_ban.getbbox(text)
+            tw = bbox[2] - bbox[0]
+            th = bbox[3] - bbox[1]
+
+        tx = bx + (bw - tw) // 2
+        ty = by + (bh - th) // 2 - 4
+        draw.text((tx, ty), text, fill=text_c, font=f_ban)
+
+    @classmethod
+    def _render_diagonal_headline(
+        cls,
+        draw: ImageDraw.ImageDraw,
+        canvas: Image.Image,
+        W: int,
+        H: int,
+        copy_data: Dict[str, Any],
+        accent_rgb: Tuple[int, int, int],
+        style: str
+    ) -> None:
+        """Renders massive commanding center headline with psychological color contrast."""
+        hw = str(copy_data.get("headline_white") or copy_data.get("headline_1") or "YOUR LABS").strip().upper()
+        hy1 = str(copy_data.get("headline_yellow_1") or copy_data.get("headline_2") or "ARE LYING.").strip().upper()
+
+        combined_words = f"{hw} {hy1}".split()
+        is_question = "?" in hy1 or style in ("question_pill", "translucent_card") or len(combined_words) >= 5
+
+        if is_question and len(combined_words) >= 4:
+            # Multi-line stacked question hook (Image 3 design)
+            # Break words into 3 or 4 balanced lines
+            if len(combined_words) == 4:
+                lines = [combined_words[0] + " " + combined_words[1], combined_words[2], combined_words[3]]
+            elif len(combined_words) >= 6:
+                lines = [
+                    " ".join(combined_words[:3]),
+                    " ".join(combined_words[3:5]),
+                    " ".join(combined_words[5:])
+                ]
+            else:
+                lines = [" ".join(combined_words[:2]), " ".join(combined_words[2:4]), " ".join(combined_words[4:])]
+
+            # Sleek translucent dark card panel behind text for extreme legibility
+            card_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            d_card = ImageDraw.Draw(card_layer)
+            card_w = 920
+            card_h = len(lines) * 115 + 60
+            card_x = (W - card_w) // 2
+            card_y = 1410 - card_h
+            d_card.rounded_rectangle(
+                [card_x, card_y, card_x + card_w, card_y + card_h],
+                radius=24,
+                fill=(14, 16, 20, 210),
+                outline=(255, 255, 255, 35),
+                width=2
+            )
+            canvas.alpha_composite(card_layer)
+
+            font = get_font(FONT_IMPACT, 105)
+            curr_y = card_y + 35
+            for ln in lines:
+                bbox = font.getbbox(ln)
+                lw = bbox[2] - bbox[0]
+                lx = card_x + (card_w - lw) // 2
+                cls._draw_heavy_stroked_text(draw, lx, curr_y, ln, font, fill_color=(*accent_rgb, 255), stroke_width=8)
+                curr_y += 115
+        else:
+            # Shock / Cognitive Dissonance 2-line layout (Images 1 & 2 design)
+            line1 = hw
+            line2 = hy1
+
+            f1 = get_font(FONT_IMPACT, 145)
+            f2 = get_font(FONT_IMPACT, 155)
+
+            # Check sizing
+            b1 = f1.getbbox(line1)
+            b2 = f2.getbbox(line2)
+            w1 = b1[2] - b1[0]
+            w2 = b2[2] - b2[0]
+
+            if w1 > 920:
+                f1 = get_font(FONT_IMPACT, max(85, int(145 * (920.0 / float(w1)))))
+                b1 = f1.getbbox(line1)
+                w1 = b1[2] - b1[0]
+            if w2 > 920:
+                f2 = get_font(FONT_IMPACT, max(85, int(155 * (920.0 / float(w2)))))
+                b2 = f2.getbbox(line2)
+                w2 = b2[2] - b2[0]
+
+            # Color assignment
+            is_red = style == "red_alert" or accent_rgb in ((239, 68, 68), (255, 59, 48), (255, 42, 58))
+            if is_red:
+                c1 = (255, 255, 255, 255)
+                c2 = (255, 42, 58, 255)  # Punchy alarm crimson red
+            elif style == "curiosity" or accent_rgb == (255, 230, 0):
+                c1 = (255, 230, 0, 255)
+                c2 = (255, 230, 0, 255)  # Electric neon yellow
+            else:
+                c1 = (255, 255, 255, 255)
+                c2 = (*accent_rgb, 255)
+
+            y1 = 920
+            y2 = y1 + 155
+            x1 = 120
+            x2 = 120
+
+            cls._draw_heavy_stroked_text(draw, x1, y1, line1, f1, fill_color=c1, stroke_width=9)
+            cls._draw_heavy_stroked_text(draw, x2, y2, line2, f2, fill_color=c2, stroke_width=9)
+
+    @classmethod
+    def _render_diagonal_split_composition(
+        cls,
+        base_frame_path: str,
+        output_path: str,
+        copy_data: Dict[str, Any],
+        genre: str,
+        frame_meta: Dict[str, Any],
+        accent_color: str = "#FFE600",
+        style: str = "viral_split",
+    ) -> None:
+        """
+        Renders the Flagship High-CTR Diagonal Split Thumbnail (1080x1920):
+        - Left: Real speaker in moody dark studio with mic and acoustic foam.
+        - Angle: Sharp diagonal slice dividing the dark left and light right side.
+        - Right: Clean high-contrast studio off-white (#F5F6F8).
+        - Prop overlay: Authentic stacked report sheet with green checkmarks and stamped distressed RED X.
+        - Top-Right: High-urgency action badge ("WATCH BEFORE YOUR NEXT APPT").
+        - Center: Massive, commanding 3D-stroked Impact typography.
+        - Lower: High-contrast Contradiction Pill Banner ("NORMAL ≠ HEALTHY") safely above TikTok UI safe zone.
+        """
+        W, H = 1080, 1920
+        accent_rgb = parse_color(accent_color, default_rgb=(255, 230, 0))
+
+        # 1. Load Speaker Frame & Enhance
+        speaker_img = None
+        if base_frame_path and Path(base_frame_path).exists():
+            try:
+                raw_bgr = cv2.imread(str(base_frame_path))
+                if raw_bgr is not None:
+                    # Subtle contrast and sharpness boost for social media pop
+                    raw_bgr = cv2.convertScaleAbs(raw_bgr, alpha=1.08, beta=3)
+                    speaker_img = Image.fromarray(cv2.cvtColor(raw_bgr, cv2.COLOR_BGR2RGB))
+            except Exception as e:
+                print(f"[ThumbnailDesigner] Speaker load error: {e}")
+
+        if speaker_img is None:
+            speaker_img = Image.new("RGB", (W, H), (18, 20, 26))
+
+        # Fit speaker into 1080x1920
+        iw, ih = speaker_img.size
+        scale = max(W / float(iw), H / float(ih))
+        nw, nh = int(round(iw * scale)), int(round(ih * scale))
+        speaker_img = speaker_img.resize((nw, nh), Image.Resampling.LANCZOS)
+        cx = (nw - W) // 2
+        cy = (nh - H) // 2
+        speaker_img = speaker_img.crop((cx, cy, cx + W, cy + H))
+
+        # Base canvas with speaker on the left
+        canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+        canvas.paste(speaker_img, (0, 0))
+
+        # 2. Diagonal Split Layer (Right Side Light Studio)
+        split_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw_split = ImageDraw.Draw(split_layer)
+
+        split_top_x = 870
+        split_bot_y = 1680
+        split_polygon = [(split_top_x, 0), (W, 0), (W, H), (0, H), (0, split_bot_y)]
+
+        # Soft shadow along the diagonal boundary to create depth
+        for s_off in range(14, 0, -2):
+            alpha = int(45 * (1.0 - s_off / 14.0))
+            shadow_poly = [(split_top_x - s_off, 0), (W, 0), (W, H), (0, H), (0, split_bot_y + s_off)]
+            draw_split.polygon(shadow_poly, fill=(0, 0, 0, alpha))
+
+        # Crisp clean light studio background on the right (#F5F6F8)
+        draw_split.polygon(split_polygon, fill=(245, 246, 248, 255))
+        # Razor-sharp diagonal border line
+        draw_split.line([(split_top_x, 0), (0, split_bot_y)], fill=(222, 226, 233, 255), width=3)
+
+        canvas = Image.alpha_composite(canvas, split_layer)
+
+        # 3. Evidence Document Prop with Stamped Red X (Right Side)
+        cls._render_evidence_doc_prop(canvas, genre=genre, copy_data=copy_data)
+
+        # 4. Top-Right Urgency Action Badge
+        draw_text = ImageDraw.Draw(canvas)
+        urgency_text = str(copy_data.get("urgency_badge") or "WATCH BEFORE YOUR NEXT APPT").strip().upper()
+        if urgency_text:
+            cls._render_urgency_badge(draw_text, urgency_text, W)
+
+        # 5. Center Headline Typography (Hero Element)
+        cls._render_diagonal_headline(
+            draw=draw_text,
+            canvas=canvas,
+            W=W,
+            H=H,
+            copy_data=copy_data,
+            accent_rgb=accent_rgb,
+            style=style,
+        )
+
+        # 6. Lower Contradiction Banner ("NORMAL ≠ HEALTHY")
+        contra_text = str(copy_data.get("contradiction_banner") or "NORMAL ≠ HEALTHY").strip().upper()
+        cls._render_contradiction_banner(draw_text, W, H, contra_text, accent_rgb=accent_rgb, style=style)
+
+        # Save high quality JPEG
+        final_im = canvas.convert("RGB")
+        final_im.save(output_path, "JPEG", quality=95)
 
     @classmethod
     def _render_editorial_master_composition(
@@ -1395,3 +1955,643 @@ class TikTokThumbnailDesigner:
 
         # Authority Tag / Subtitle
         draw.text((nx, ny + 48), tag_str, font=font_tag, fill=(210, 210, 210, 240))
+
+    @classmethod
+    def _draw_curved_red_arrow(
+        cls,
+        canvas: Image.Image,
+        start: Tuple[int, int],
+        end: Tuple[int, int],
+        control: Tuple[int, int],
+        width: int = 18,
+        color: Tuple[int, int, int, int] = (245, 34, 45, 255)
+    ) -> None:
+        """
+        Renders an organic glowing curved red callout arrow (Quadratic Bezier)
+        with a drop shadow and a sharp directional arrowhead pointing to the focal metric.
+        """
+        W, H = canvas.size
+        arrow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw_arrow = ImageDraw.Draw(arrow_layer)
+
+        # 1. Sample quadratic Bezier points
+        steps = 60
+        pts = []
+        for i in range(steps + 1):
+            t = i / float(steps)
+            bx = (1 - t) ** 2 * start[0] + 2 * (1 - t) * t * control[0] + (t ** 2) * end[0]
+            by = (1 - t) ** 2 * start[1] + 2 * (1 - t) * t * control[1] + (t ** 2) * end[1]
+            pts.append((bx, by))
+
+        # 2. Draw thick stroke along curve with gentle taper
+        for i in range(len(pts) - 1):
+            t = i / float(steps)
+            seg_w = max(8, int(width * (1.1 - 0.25 * t)))
+            p_a = pts[i]
+            p_b = pts[i + 1]
+            draw_arrow.line([p_a, p_b], fill=color, width=seg_w)
+            draw_arrow.ellipse(
+                [p_a[0] - seg_w // 2, p_a[1] - seg_w // 2, p_a[0] + seg_w // 2, p_a[1] + seg_w // 2],
+                fill=color
+            )
+
+        # 3. Arrowhead at tip (end point)
+        dx = end[0] - control[0]
+        dy = end[1] - control[1]
+        angle = math.atan2(dy, dx)
+
+        head_len = max(34, int(width * 2.2))
+        head_w = max(24, int(width * 1.6))
+
+        tip = (end[0], end[1])
+        barb1 = (
+            end[0] - head_len * math.cos(angle) + head_w * math.sin(angle),
+            end[1] - head_len * math.sin(angle) - head_w * math.cos(angle)
+        )
+        barb2 = (
+            end[0] - head_len * math.cos(angle) - head_w * math.sin(angle),
+            end[1] - head_len * math.sin(angle) + head_w * math.cos(angle)
+        )
+        notch = (
+            end[0] - (head_len * 0.72) * math.cos(angle),
+            end[1] - (head_len * 0.72) * math.sin(angle)
+        )
+        draw_arrow.polygon([tip, barb1, notch, barb2], fill=color)
+
+        # 4. Soft glow & shadow
+        shadow_layer = arrow_layer.filter(ImageFilter.GaussianBlur(radius=8))
+        canvas.paste(shadow_layer, (4, 6), shadow_layer)
+        canvas.alpha_composite(arrow_layer)
+
+    @classmethod
+    def _render_cgm_phone_graphic(
+        cls,
+        canvas: Image.Image,
+        px: int = 560,
+        py: int = 680,
+        pw: int = 440,
+        ph: int = 660
+    ) -> None:
+        """
+        Renders a realistic dark smartphone screen running a continuous glucose monitor (CGM) app,
+        showing baseline glucose suddenly spiking to 215 mg/dL with a glowing red highlight.
+        """
+        W, H = canvas.size
+        cgm_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(cgm_layer)
+
+        # 1. Phone Body (Dark Slate Glass with drop shadow)
+        draw.rounded_rectangle([px + 12, py + 16, px + pw + 12, py + ph + 16], radius=44, fill=(0, 0, 0, 160))
+        draw.rounded_rectangle([px, py, px + pw, py + ph], radius=44, fill=(24, 28, 36, 255), outline=(65, 75, 95, 255), width=4)
+
+        # Inner OLED Screen
+        screen_margin = 14
+        sx, sy, sw, sh = px + screen_margin, py + screen_margin, pw - 2 * screen_margin, ph - 2 * screen_margin
+        draw.rounded_rectangle([sx, sy, sx + sw, sy + sh], radius=32, fill=(10, 14, 20, 255))
+
+        # Top Status Bar
+        font_small = get_font(FONT_SEGOE_BOLD, 18)
+        font_tiny = get_font(FONT_SEGOE_REG, 15)
+        draw.text((sx + 24, sy + 18), "09:41", font=font_small, fill=(180, 190, 205, 240))
+        draw.text((sx + sw - 85, sy + 18), "●●● 5G", font=font_tiny, fill=(150, 165, 185, 220))
+
+        # App Header: SENSOR LIVE
+        font_med = get_font(FONT_SEGOE_BOLD, 22)
+        draw.text((sx + 24, sy + 58), "CGM SENSOR", font=font_med, fill=(0, 240, 255, 255))
+        draw.rounded_rectangle([sx + sw - 95, sy + 58, sx + sw - 20, sy + 84], radius=6, fill=(0, 240, 255, 40), outline=(0, 240, 255, 180), width=1)
+        draw.text((sx + sw - 85, sy + 62), "LIVE", font=get_font(FONT_SEGOE_BOLD, 14), fill=(0, 240, 255, 255))
+
+        # Big Number Readout: 215 mg/dL
+        font_giant = get_font(FONT_IMPACT, 72)
+        draw.text((sx + 24, sy + 95), "215", font=font_giant, fill=(255, 59, 48, 255))
+        draw.text((sx + 150, sy + 120), "mg/dL", font=font_med, fill=(220, 220, 225, 220))
+        draw.rounded_rectangle([sx + 150, sy + 150, sx + 290, sy + 180], radius=8, fill=(255, 59, 48, 60), outline=(255, 59, 48, 200), width=1)
+        draw.text((sx + 160, sy + 154), "▲ HIGH SPIKE", font=get_font(FONT_SEGOE_BOLD, 16), fill=(255, 80, 70, 255))
+
+        # Grid Lines inside chart area
+        chart_x = sx + 20
+        chart_y = sy + 210
+        chart_w = sw - 40
+        chart_h = sh - 250
+
+        levels = [(240, "240"), (180, "180"), (120, "120"), (70, "70")]
+        for val, lbl in levels:
+            rel_y = chart_y + int(chart_h * (1.0 - (val - 50) / 200.0))
+            for dx in range(0, chart_w, 12):
+                draw.line([(chart_x + dx, rel_y), (chart_x + dx + 6, rel_y)], fill=(45, 55, 75, 180), width=1)
+            draw.text((chart_x + chart_w - 36, rel_y - 12), lbl, font=get_font(FONT_SEGOE_REG, 13), fill=(100, 115, 140, 200))
+
+        # Glucose Curve Data (Spike shape)
+        curve_pts = []
+        num_pts = 40
+        for i in range(num_pts):
+            prog = i / float(num_pts - 1)
+            cx = chart_x + int(prog * (chart_w - 45))
+            if prog < 0.35:
+                glucose = 92 + math.sin(prog * 20) * 4
+            elif prog < 0.72:
+                sp_prog = (prog - 0.35) / 0.37
+                glucose = 95 + (215 - 95) * (math.sin(sp_prog * math.pi * 0.5) ** 1.8)
+            else:
+                pl_prog = (prog - 0.72) / 0.28
+                glucose = 215 - 35 * pl_prog
+            cy = chart_y + int(chart_h * (1.0 - (glucose - 50) / 200.0))
+            curve_pts.append((cx, cy))
+
+        # Fill under curve
+        base_y = chart_y + chart_h
+        poly = [(curve_pts[0][0], base_y)] + curve_pts + [(curve_pts[-1][0], base_y)]
+        draw.polygon(poly, fill=(255, 59, 48, 45))
+
+        # Draw neon curve line
+        for i in range(len(curve_pts) - 1):
+            prog = i / float(len(curve_pts) - 1)
+            c = (52, 199, 89, 255) if prog < 0.35 else ((255, 204, 0, 255) if prog < 0.5 else (255, 59, 48, 255))
+            draw.line([curve_pts[i], curve_pts[i + 1]], fill=c, width=5)
+
+        # Highlight peak dot
+        peak_x, peak_y = curve_pts[int(num_pts * 0.72)]
+        draw.ellipse([peak_x - 18, peak_y - 18, peak_x + 18, peak_y + 18], outline=(255, 59, 48, 120), width=3)
+        draw.ellipse([peak_x - 9, peak_y - 9, peak_x + 9, peak_y + 9], fill=(255, 255, 255, 255), outline=(255, 59, 48, 255), width=3)
+
+        canvas.alpha_composite(cgm_layer)
+
+        # Glowing curved red callout arrow pointing to peak
+        arrow_start = (px - 60, py + 120)
+        arrow_control = (px + 40, py + 220)
+        arrow_end = (peak_x - 12, peak_y - 12)
+        cls._draw_curved_red_arrow(canvas, start=arrow_start, end=arrow_end, control=arrow_control, width=18)
+
+    @classmethod
+    def _render_artery_plaque_graphic(
+        cls,
+        canvas: Image.Image,
+        cx: int = 740,
+        cy: int = 940,
+        r: int = 185
+    ) -> None:
+        """
+        Renders an authentic 3D biological artery cross-section showing severe plaque blockage,
+        Apo-B/LDL circulating particles, and a glowing red callout arrow.
+        """
+        W, H = canvas.size
+        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(layer)
+
+        # Drop shadow
+        draw.ellipse([cx - r + 10, cy - r + 14, cx + r + 10, cy + r + 14], fill=(0, 0, 0, 170))
+
+        # Outer Artery Wall (Tunica Adventitia / Media - Dark Crimson / Pink Muscular Ring)
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(168, 28, 46, 255), outline=(220, 50, 70, 255), width=6)
+        r_med = int(r * 0.86)
+        draw.ellipse([cx - r_med, cy - r_med, cx + r_med, cy + r_med], fill=(215, 45, 65, 255), outline=(140, 20, 35, 255), width=3)
+        # Endothelium Inner Circle (Normal Lumen channel)
+        r_lum = int(r * 0.72)
+        draw.ellipse([cx - r_lum, cy - r_lum, cx + r_lum, cy + r_lum], fill=(20, 22, 30, 255))
+
+        # Atherosclerotic Plaque Lesion (Large fatty yellow dome intruding into lumen)
+        plaque_pts = []
+        start_ang = math.radians(20)
+        end_ang = math.radians(190)
+        for a in np.linspace(start_ang, end_ang, 30):
+            px = cx + int(r_lum * math.cos(a))
+            py = cy + int(r_lum * math.sin(a))
+            plaque_pts.append((px, py))
+        apex_x = cx - int(r_lum * 0.25)
+        apex_y = cy - int(r_lum * 0.15)
+        for t in np.linspace(0, 1, 20):
+            bx = (1 - t) ** 2 * plaque_pts[-1][0] + 2 * (1 - t) * t * apex_x + (t ** 2) * plaque_pts[0][0]
+            by = (1 - t) ** 2 * plaque_pts[-1][1] + 2 * (1 - t) * t * apex_y + (t ** 2) * plaque_pts[0][1]
+            plaque_pts.append((bx, by))
+
+        draw.polygon(plaque_pts, fill=(245, 195, 35, 255), outline=(215, 160, 20, 255))
+        # Fatty Lipid Core streak
+        draw.ellipse([cx - 40, cy + 20, cx + 80, cy + 90], fill=(255, 235, 120, 220))
+
+        # Circulating Apo-B / LDL Cyan Particle Spheres
+        particles = [
+            (cx - int(r_lum * 0.45), cy - int(r_lum * 0.35), 11),
+            (cx - int(r_lum * 0.15), cy - int(r_lum * 0.45), 9),
+            (cx + int(r_lum * 0.25), cy - int(r_lum * 0.30), 12),
+            (cx - int(r_lum * 0.20), cy - int(r_lum * 0.10), 10),
+        ]
+        for px, py, pr in particles:
+            draw.ellipse([px - pr - 3, py - pr - 3, px + pr + 3, py + pr + 3], fill=(0, 240, 255, 90))
+            draw.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(0, 240, 255, 255))
+            draw.ellipse([px - pr // 2, py - pr // 2, px, py], fill=(255, 255, 255, 240))
+
+        # Floating Callout Badge: APO-B PLAQUE
+        font_badge = get_font(FONT_SEGOE_BOLD, 20)
+        bx, by, bw, bh = cx - 110, cy + r + 18, 220, 42
+        draw.rounded_rectangle([bx + 4, by + 4, bx + bw + 4, by + bh + 4], radius=10, fill=(0, 0, 0, 160))
+        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=10, fill=(24, 28, 36, 250), outline=(245, 195, 35, 240), width=2)
+        draw.text((bx + 20, by + 9), "⚠️ APO-B PLAQUE", font=font_badge, fill=(255, 230, 0, 255))
+
+        canvas.alpha_composite(layer)
+
+        # Curved red callout arrow pointing right into the plaque lesion
+        arrow_start = (cx + r + 80, cy - 60)
+        arrow_control = (cx + r + 20, cy + 40)
+        arrow_end = (cx + 35, cy + 50)
+        cls._draw_curved_red_arrow(canvas, start=arrow_start, end=arrow_end, control=arrow_control, width=18)
+
+    @classmethod
+    def _render_zone2_gauge_graphic(
+        cls,
+        canvas: Image.Image,
+        cx: int = 740,
+        cy: int = 940,
+        radius: int = 195
+    ) -> None:
+        """
+        Renders the Zone 2 Speedometer HUD Arc Gauge (Zones 1-5, neon cyan Zone 2 illuminated, 132 BPM).
+        """
+        W, H = canvas.size
+        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(layer)
+
+        # Dark background plate
+        draw.ellipse([cx - radius - 20, cy - radius - 20, cx + radius + 20, cy + radius + 20], fill=(16, 20, 28, 240), outline=(45, 55, 75, 220), width=3)
+
+        # 5 Arc Segments from angle 140° to 400° (span 260°)
+        zones = [
+            ("Z1", 140, 190, (80, 95, 120, 255), "RECOVERY"),
+            ("Z2", 192, 246, (0, 240, 255, 255), "FAT BURN"),   # HERO ZONE
+            ("Z3", 248, 298, (52, 199, 89, 255), "AEROBIC"),
+            ("Z4", 300, 350, (255, 149, 0, 255), "THRESHOLD"),
+            ("Z5", 352, 400, (255, 59, 48, 255), "VO2 MAX"),
+        ]
+
+        for z_name, a_start, a_end, color, label in zones:
+            thick = 26 if z_name == "Z2" else 16
+            bbox = [cx - radius, cy - radius, cx + radius, cy + radius]
+            draw.arc(bbox, start=a_start, end=a_end, fill=color, width=thick)
+
+        # Big Readout in center: 132 BPM
+        font_bpm_num = get_font(FONT_IMPACT, 78)
+        font_bpm_lbl = get_font(FONT_SEGOE_BOLD, 24)
+        draw.text((cx - 70, cy - 65), "132", font=font_bpm_num, fill=(255, 255, 255, 255))
+        draw.text((cx - 28, cy + 18), "BPM", font=font_bpm_lbl, fill=(0, 240, 255, 255))
+
+        # Zone 2 Status Pill
+        font_status = get_font(FONT_SEGOE_BOLD, 18)
+        bx, by, bw, bh = cx - 110, cy + 62, 220, 38
+        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=8, fill=(0, 240, 255, 45), outline=(0, 240, 255, 240), width=2)
+        draw.text((cx - 82, by + 7), "★ ZONE 2 ACTIVE", font=font_status, fill=(0, 240, 255, 255))
+
+        canvas.alpha_composite(layer)
+
+        # Curved red pointer arrow pointing to Zone 2 arc segment
+        ang = math.radians(219)
+        target_x = cx + int(radius * math.cos(ang))
+        target_y = cy + int(radius * math.sin(ang))
+        cls._draw_curved_red_arrow(canvas, start=(target_x - 120, target_y - 120), end=(target_x - 10, target_y - 10), control=(target_x - 100, target_y - 30), width=18)
+
+    @classmethod
+    def _render_fasting_plate_graphic(
+        cls,
+        canvas: Image.Image,
+        cx: int = 740,
+        cy: int = 940,
+        r: int = 180
+    ) -> None:
+        """Renders dinner plate with stamped distressed red X and 16:8 fasting window badge."""
+        W, H = canvas.size
+        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(layer)
+
+        draw.ellipse([cx - r + 8, cy - r + 12, cx + r + 8, cy + r + 12], fill=(0, 0, 0, 160))
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(235, 238, 245, 255), outline=(195, 202, 215, 255), width=6)
+        r_in = int(r * 0.78)
+        draw.ellipse([cx - r_in, cy - r_in, cx + r_in, cy + r_in], fill=(255, 255, 255, 255), outline=(210, 218, 230, 255), width=2)
+
+        x_col = (235, 35, 45, 245)
+        w_bar = 28
+        draw.line([(cx - r_in + 20, cy - r_in + 20), (cx + r_in - 20, cy + r_in - 20)], fill=x_col, width=w_bar)
+        draw.line([(cx + r_in - 20, cy - r_in + 20), (cx - r_in + 20, cy + r_in - 20)], fill=x_col, width=w_bar)
+
+        bx, by, bw, bh = cx - 110, cy + r + 16, 220, 42
+        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=10, fill=(24, 28, 36, 250), outline=(235, 35, 45, 240), width=2)
+        draw.text((bx + 28, by + 9), "⏳ 16 : 8 WINDOW", font=get_font(FONT_SEGOE_BOLD, 20), fill=(255, 255, 255, 255))
+
+        canvas.alpha_composite(layer)
+
+    @classmethod
+    def _render_muscle_loss_graphic(
+        cls,
+        canvas: Image.Image,
+        cx: int = 740,
+        cy: int = 940,
+        r: int = 180
+    ) -> None:
+        """Renders muscle cross-section MRI showing fatty marbling infiltration and downward loss arrow."""
+        W, H = canvas.size
+        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(layer)
+
+        draw.ellipse([cx - r + 8, cy - r + 12, cx + r + 8, cy + r + 12], fill=(0, 0, 0, 160))
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(60, 65, 80, 255), outline=(120, 130, 155, 255), width=4)
+        r_m = int(r * 0.82)
+        draw.ellipse([cx - r_m, cy - r_m, cx + r_m, cy + r_m], fill=(130, 32, 45, 255))
+
+        for a in np.linspace(0.4, 2.7, 7):
+            mx = cx + int(r_m * 0.55 * math.cos(a))
+            my = cy + int(r_m * 0.55 * math.sin(a))
+            draw.ellipse([mx - 18, my - 8, mx + 18, my + 8], fill=(245, 210, 80, 220))
+
+        r_bone = int(r * 0.28)
+        draw.ellipse([cx - r_bone, cy - r_bone, cx + r_bone, cy + r_bone], fill=(235, 240, 250, 255), outline=(180, 190, 205, 255), width=3)
+
+        bx, by, bw, bh = cx - 110, cy + r + 16, 220, 42
+        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=10, fill=(24, 28, 36, 250), outline=(255, 59, 48, 240), width=2)
+        draw.text((bx + 16, by + 9), "⚠️ MUSCLE LOSS", font=get_font(FONT_SEGOE_BOLD, 20), fill=(255, 75, 65, 255))
+
+        canvas.alpha_composite(layer)
+        cls._draw_curved_red_arrow(canvas, start=(cx + r + 60, cy - 80), end=(cx + 35, cy + 45), control=(cx + r + 10, cy + 10), width=18)
+
+    @classmethod
+    def _render_brain_sleep_graphic(
+        cls,
+        canvas: Image.Image,
+        cx: int = 740,
+        cy: int = 940,
+        r: int = 180
+    ) -> None:
+        """Renders Sleep EEG monitor with red circled spike at 8 PM bedtime."""
+        W, H = canvas.size
+        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(layer)
+
+        mw, mh = int(r * 2.2), int(r * 1.8)
+        mx, my = cx - mw // 2, cy - mh // 2
+        draw.rounded_rectangle([mx + 8, my + 10, mx + mw + 8, my + mh + 10], radius=24, fill=(0, 0, 0, 160))
+        draw.rounded_rectangle([mx, my, mx + mw, my + mh], radius=24, fill=(18, 24, 34, 255), outline=(45, 65, 95, 255), width=3)
+
+        draw.text((mx + 20, my + 16), "SLEEP EEG • REM/DEEP", font=get_font(FONT_SEGOE_BOLD, 17), fill=(0, 240, 255, 255))
+        draw.text((mx + mw - 95, my + 16), "🌙 8:00 PM", font=get_font(FONT_SEGOE_BOLD, 16), fill=(255, 230, 0, 255))
+
+        chart_y = my + 80
+        eeg_pts = []
+        num_pts = 35
+        for i in range(num_pts):
+            prog = i / float(num_pts - 1)
+            px = mx + 20 + int(prog * (mw - 40))
+            if 0.45 < prog < 0.65:
+                amp = math.sin((prog - 0.45) * math.pi / 0.2) * 55
+            else:
+                amp = math.sin(prog * 18) * 16
+            py = chart_y + 40 - int(amp)
+            eeg_pts.append((px, py))
+
+        for i in range(len(eeg_pts) - 1):
+            c = (255, 59, 48, 255) if (0.42 < i / float(num_pts) < 0.68) else (0, 240, 255, 220)
+            draw.line([eeg_pts[i], eeg_pts[i + 1]], fill=c, width=4)
+
+        sp_x, sp_y = eeg_pts[int(num_pts * 0.55)]
+        draw.ellipse([sp_x - 24, sp_y - 24, sp_x + 24, sp_y + 24], outline=(255, 59, 48, 255), width=4)
+
+        bx, by, bw, bh = cx - 110, my + mh + 14, 220, 42
+        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=10, fill=(24, 28, 36, 250), outline=(255, 230, 0, 240), width=2)
+        draw.text((bx + 26, by + 9), "🛑 STOP AT 8 PM", font=get_font(FONT_SEGOE_BOLD, 20), fill=(255, 230, 0, 255))
+
+        canvas.alpha_composite(layer)
+        cls._draw_curved_red_arrow(canvas, start=(sp_x - 120, sp_y - 120), end=(sp_x - 18, sp_y - 18), control=(sp_x - 100, sp_y - 30), width=18)
+
+    @classmethod
+    def _render_longevity_strength_graphic(
+        cls,
+        canvas: Image.Image,
+        cx: int = 740,
+        cy: int = 940,
+        r: int = 180
+    ) -> None:
+        """Renders senior fitness kettlebell meter & biological age readout."""
+        W, H = canvas.size
+        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(layer)
+
+        draw.ellipse([cx - r + 8, cy - r + 12, cx + r + 8, cy + r + 12], fill=(0, 0, 0, 160))
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(18, 24, 34, 255), outline=(52, 199, 89, 240), width=4)
+
+        font_giant = get_font(FONT_IMPACT, 68)
+        font_med = get_font(FONT_SEGOE_BOLD, 20)
+        draw.text((cx - 75, cy - 60), "80+", font=font_giant, fill=(255, 230, 0, 255))
+        draw.text((cx - 65, cy + 18), "STRENGTH", font=font_med, fill=(52, 199, 89, 255))
+
+        bx, by, bw, bh = cx - 110, cy + r + 14, 220, 42
+        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=10, fill=(24, 28, 36, 250), outline=(52, 199, 89, 240), width=2)
+        draw.text((bx + 18, by + 9), "💪 CENTENARIAN", font=font_med, fill=(255, 255, 255, 255))
+
+        canvas.alpha_composite(layer)
+        cls._draw_curved_red_arrow(canvas, start=(cx + r + 50, cy - 80), end=(cx + 40, cy + 30), control=(cx + r + 10, cy + 5), width=18)
+
+    @classmethod
+    def _render_finance_wealth_graphic(
+        cls,
+        canvas: Image.Image,
+        cx: int = 740,
+        cy: int = 940,
+        r: int = 180
+    ) -> None:
+        """Renders financial exponential breakout chart HUD."""
+        W, H = canvas.size
+        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(layer)
+
+        mw, mh = int(r * 2.2), int(r * 1.8)
+        mx, my = cx - mw // 2, cy - mh // 2
+        draw.rounded_rectangle([mx + 8, my + 10, mx + mw + 8, my + mh + 10], radius=24, fill=(0, 0, 0, 160))
+        draw.rounded_rectangle([mx, my, mx + mw, my + mh], radius=24, fill=(18, 24, 34, 255), outline=(52, 199, 89, 240), width=3)
+
+        draw.text((mx + 20, my + 16), "PROFIT BREAKOUT", font=get_font(FONT_SEGOE_BOLD, 18), fill=(52, 199, 89, 255))
+        draw.text((mx + mw - 85, my + 16), "▲ +340%", font=get_font(FONT_SEGOE_BOLD, 17), fill=(52, 199, 89, 255))
+
+        chart_pts = []
+        for i in range(25):
+            prog = i / 24.0
+            px = mx + 25 + int(prog * (mw - 50))
+            py = my + mh - 35 - int((prog ** 2.4) * (mh - 80))
+            chart_pts.append((px, py))
+
+        for i in range(len(chart_pts) - 1):
+            draw.line([chart_pts[i], chart_pts[i + 1]], fill=(52, 199, 89, 255), width=5)
+
+        bx, by, bw, bh = cx - 110, my + mh + 14, 220, 42
+        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=10, fill=(24, 28, 36, 250), outline=(52, 199, 89, 240), width=2)
+        draw.text((bx + 26, by + 9), "🚀 10X LEVERAGE", font=get_font(FONT_SEGOE_BOLD, 20), fill=(52, 199, 89, 255))
+
+        canvas.alpha_composite(layer)
+        cls._draw_curved_red_arrow(canvas, start=(chart_pts[-1][0] - 110, chart_pts[-1][1] - 80), end=(chart_pts[-1][0] - 10, chart_pts[-1][1] - 10), control=(chart_pts[-1][0] - 80, chart_pts[-1][1] - 20), width=18)
+
+    @classmethod
+    def _render_general_studio_graphic(
+        cls,
+        canvas: Image.Image,
+        cx: int = 740,
+        cy: int = 940
+    ) -> None:
+        """Renders dynamic camera HUD focus reticle with curved red pointer."""
+        W, H = canvas.size
+        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(layer)
+
+        r = 130
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(0, 240, 255, 140), width=2)
+        draw.line([(cx - r - 20, cy), (cx - r + 15, cy)], fill=(0, 240, 255, 220), width=3)
+        draw.line([(cx + r - 15, cy), (cx + r + 20, cy)], fill=(0, 240, 255, 220), width=3)
+        draw.line([(cx, cy - r - 20), (cx, cy - r + 15)], fill=(0, 240, 255, 220), width=3)
+        draw.line([(cx, cy + r - 15), (cx, cy + r + 20)], fill=(0, 240, 255, 220), width=3)
+
+        canvas.alpha_composite(layer)
+        cls._draw_curved_red_arrow(canvas, start=(cx - 140, cy - 140), end=(cx - 20, cy - 20), control=(cx - 120, cy - 40), width=18)
+
+    @classmethod
+    def _render_top_infographic_composition(
+        cls,
+        base_frame_path: str,
+        output_path: str,
+        copy_data: Dict[str, Any],
+        genre: str,
+        frame_meta: Dict[str, Any],
+        accent_color: str = "#FFE600",
+        style: str = "top_hook_infographic"
+    ) -> None:
+        """
+        Renders the Flagship Top Viral Hook + Procedural Infographic Thumbnail (1080x1920):
+        1. Top-mounted massive punchy viral headlines (neon yellow #FFE600 / white Impact font with 3D black outline & shadow).
+        2. Real speaker frame in dark moody studio with vignette gradient.
+        3. Topic-aware procedural infographic graphic (CGM phone spike, 3D artery plaque, Zone 2 gauge HUD, Fasting plate, etc.).
+        4. Curved glowing red callout arrow pointing directly to the focal data spike.
+        5. Lower contradiction pill banner (NORMAL ≠ HEALTHY, etc.) positioned above TikTok UI safe zones.
+        """
+        W, H = 1080, 1920
+        accent_rgb = parse_color(accent_color, default_rgb=(255, 230, 0))
+
+        # 1. Load Speaker Frame & Enhance
+        speaker_img = None
+        if base_frame_path and Path(base_frame_path).exists():
+            try:
+                raw_bgr = cv2.imread(str(base_frame_path))
+                if raw_bgr is not None:
+                    raw_bgr = cv2.convertScaleAbs(raw_bgr, alpha=1.08, beta=3)
+                    speaker_img = Image.fromarray(cv2.cvtColor(raw_bgr, cv2.COLOR_BGR2RGB))
+            except Exception as e:
+                print(f"[ThumbnailDesigner] Speaker load error: {e}")
+
+        if speaker_img is None:
+            speaker_img = Image.new("RGB", (W, H), (18, 22, 30))
+
+        # Fit speaker into 1080x1920
+        iw, ih = speaker_img.size
+        scale = max(W / float(iw), H / float(ih))
+        nw, nh = int(round(iw * scale)), int(round(ih * scale))
+        speaker_img = speaker_img.resize((nw, nh), Image.Resampling.LANCZOS)
+        cx = (nw - W) // 2
+        cy = (nh - H) // 2
+        speaker_img = speaker_img.crop((cx, cy, cx + W, cy + H))
+
+        # Canvas with speaker
+        canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+        canvas.paste(speaker_img, (0, 0))
+
+        # Moody Dark Studio Vignette Gradient at the top (Y=0..520) for text legibility
+        grad_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d_grad = ImageDraw.Draw(grad_layer)
+        for y in range(540):
+            alpha = int(165 * (1.0 - (y / 540.0) ** 1.3))
+            d_grad.line([(0, y), (W, y)], fill=(0, 0, 0, alpha))
+        # Subtle bottom vignette
+        for y in range(1400, H):
+            prog = (y - 1400) / float(H - 1400)
+            alpha = int(140 * (prog ** 1.2))
+            d_grad.line([(0, y), (W, y)], fill=(0, 0, 0, alpha))
+        canvas = Image.alpha_composite(canvas, grad_layer)
+
+        # 2. Hero Punchy Headline at the TOP (Y=120..500)
+        draw_text = ImageDraw.Draw(canvas)
+        hw = str(copy_data.get("headline_white") or copy_data.get("headline_1") or "THE ONLY").strip().upper()
+        hy1 = str(copy_data.get("headline_yellow_1") or copy_data.get("headline_2") or "CARDIO YOU NEED!").strip().upper()
+
+        combined = f"{hw} {hy1}".split()
+        if len(combined) <= 3:
+            lines = [hw, hy1]
+        elif len(combined) == 4:
+            lines = [f"{combined[0]} {combined[1]}", f"{combined[2]} {combined[3]}"]
+        elif len(combined) == 5:
+            lines = [f"{combined[0]} {combined[1]}", combined[2], f"{combined[3]} {combined[4]}"]
+        else:
+            lines = [" ".join(combined[:3]), " ".join(combined[3:])]
+
+        font_size = 145 if len(lines) <= 2 else 125
+        font_hl = get_font(FONT_IMPACT, font_size)
+
+        # Check line widths
+        max_lw = max(font_hl.getbbox(ln)[2] - font_hl.getbbox(ln)[0] for ln in lines)
+        if max_lw > 940:
+            font_size = max(85, int(font_size * (940.0 / float(max_lw))))
+            font_hl = get_font(FONT_IMPACT, font_size)
+
+        y_cursor = 135
+        line_spacing = int(font_size * 1.05)
+        for idx, line in enumerate(lines):
+            bbox = font_hl.getbbox(line)
+            lw = bbox[2] - bbox[0]
+            lx = (W - lw) // 2
+
+            # Color assignment: Line 1 white, Line 2 electric yellow/accent, Line 3 yellow/white
+            if idx == 0:
+                col = (255, 255, 255, 255)
+            elif idx == 1:
+                col = (*accent_rgb, 255) if accent_rgb != (255, 255, 255) else (255, 230, 0, 255)
+            else:
+                col = (*accent_rgb, 255)
+
+            cls._draw_heavy_stroked_text(
+                draw=draw_text,
+                x=lx,
+                y=y_cursor,
+                text=line,
+                font=font_hl,
+                fill_color=col,
+                stroke_color=(0, 0, 0, 255),
+                stroke_width=11,
+                shadow_offset=(8, 8)
+            )
+            y_cursor += line_spacing
+
+        # 3. Procedural Infographic Graphic Overlay (Middle Section)
+        concept = str(copy_data.get("visual_concept") or "general_studio").strip().lower()
+        if concept == "glucose_spike":
+            cls._render_cgm_phone_graphic(canvas, px=560, py=680, pw=440, ph=660)
+        elif concept == "artery_plaque":
+            cls._render_artery_plaque_graphic(canvas, cx=740, cy=940, r=185)
+        elif concept == "zone2_cardio":
+            cls._render_zone2_gauge_graphic(canvas, cx=740, cy=940, radius=195)
+        elif concept == "fasting_plate":
+            cls._render_fasting_plate_graphic(canvas, cx=740, cy=940, r=180)
+        elif concept == "muscle_loss":
+            cls._render_muscle_loss_graphic(canvas, cx=740, cy=940, r=180)
+        elif concept == "brain_sleep":
+            cls._render_brain_sleep_graphic(canvas, cx=740, cy=940, r=180)
+        elif concept == "longevity_strength":
+            cls._render_longevity_strength_graphic(canvas, cx=740, cy=940, r=180)
+        elif concept == "finance_wealth":
+            cls._render_finance_wealth_graphic(canvas, cx=740, cy=940, r=180)
+        else:
+            cls._render_general_studio_graphic(canvas, cx=740, cy=940)
+
+        # 4. Lower Contradiction Banner (Safe above TikTok UI at Y=1450)
+        draw_contra = ImageDraw.Draw(canvas)
+        contra_text = str(copy_data.get("contradiction_banner") or "NORMAL ≠ HEALTHY").strip().upper()
+        cls._render_contradiction_banner(draw_contra, W, H, contra_text, accent_rgb=accent_rgb, style=style)
+
+        # 5. Optional Authority Tag
+        spk_name = str(copy_data.get("speaker_name") or "").strip()
+        spk_tag = str(copy_data.get("speaker_tag") or "").strip()
+        if spk_name:
+            cls._render_authority_nameplate(draw_contra, W, H, spk_name, spk_tag or "AUTHORITY", accent_rgb)
+
+        # Save final JPEG
+        final_im = canvas.convert("RGB")
+        final_im.save(output_path, "JPEG", quality=95)
+
