@@ -56,6 +56,36 @@ class TestRendererOptions(unittest.TestCase):
         )
         self.assertNotIn("-af", unprocessed_command)
 
+    def test_voice_pitch_anti_copyright_presets(self):
+        # Test subtle shield (+3% pitch)
+        cmd_shield = self.render_command(
+            enable_voice_clarifier=False,
+            enable_loudnorm=False,
+            pitch_preset="shield_subtle_up"
+        )
+        audio_filter = cmd_shield[cmd_shield.index("-af") + 1]
+        self.assertIn("rubberband=pitch=1.0300", audio_filter)
+        self.assertIn("formant=preserved", audio_filter)
+
+        # Test stealth cloak (+4% pitch, 1.02x tempo)
+        cmd_stealth = self.render_command(
+            enable_voice_clarifier=False,
+            enable_loudnorm=False,
+            pitch_preset="stealth_cloak"
+        )
+        audio_filter_stealth = cmd_stealth[cmd_stealth.index("-af") + 1]
+        self.assertIn("pitch=1.0400", audio_filter_stealth)
+        self.assertIn("tempo=1.0200", audio_filter_stealth)
+
+        # Test custom pitch
+        cmd_custom = self.render_command(
+            enable_voice_clarifier=False,
+            enable_loudnorm=False,
+            custom_pitch=1.05
+        )
+        audio_filter_custom = cmd_custom[cmd_custom.index("-af") + 1]
+        self.assertIn("pitch=1.0500", audio_filter_custom)
+
 
 if __name__ == "__main__":
     unittest.main()

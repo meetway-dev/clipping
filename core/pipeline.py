@@ -67,6 +67,9 @@ class ClipForgePipeline:
         watermark_text: Optional[str] = None,
         watermark_position: str = "top_right",
         enable_voice_clarifier: bool = True,
+        pitch_preset: Optional[str] = "none",
+        custom_pitch: Optional[float] = None,
+        custom_tempo: Optional[float] = None,
         enable_hook_zoom: bool = True,
         custom_headline: Optional[str] = None,
         top_padding: float = 0.0,
@@ -413,7 +416,10 @@ class ClipForgePipeline:
                 watermark_text=watermark_text,
                 watermark_position=watermark_position,
                 enable_voice_clarifier=enable_voice_clarifier,
-                enable_loudnorm=enable_voice_clarifier
+                enable_loudnorm=enable_voice_clarifier,
+                pitch_preset=pitch_preset,
+                custom_pitch=custom_pitch,
+                custom_tempo=custom_tempo
             )
 
             # Create dedicated topic folder for this clip

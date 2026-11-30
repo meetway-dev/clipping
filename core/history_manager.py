@@ -8,7 +8,7 @@ from typing import List, Dict, Any, Optional
 
 from .config import BASE_DIR, STORAGE_DIR, OUTPUTS_DIR
 
-DB_PATH = STORAGE_DIR / "clipforge.db"
+DB_PATH = STORAGE_DIR / "clipforge_v2.db"
 
 class HistoryManager:
     """
@@ -19,8 +19,9 @@ class HistoryManager:
 
     @classmethod
     def _get_connection(cls) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(DB_PATH))
+        conn = sqlite3.connect(str(DB_PATH), timeout=10.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 10000;")
         return conn
 
     @classmethod

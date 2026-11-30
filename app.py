@@ -739,6 +739,9 @@ async def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
     watermark_text = payload.get("watermark", payload.get("watermark_text"))
     watermark_pos = payload.get("watermark_pos", payload.get("watermark_position", "top_right"))
     enable_voice_clarifier = bool(payload.get("voice_clarifier", True))
+    pitch_preset = payload.get("pitch_preset", "none")
+    custom_pitch = payload.get("custom_pitch")
+    custom_tempo = payload.get("custom_tempo")
     edited_words = payload.get("words")
     
     proj = HistoryManager.get_project_by_id(jid)
@@ -830,7 +833,10 @@ async def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
         watermark_text=watermark_text,
         watermark_position=watermark_pos,
         enable_voice_clarifier=enable_voice_clarifier,
-        enable_loudnorm=enable_voice_clarifier
+        enable_loudnorm=enable_voice_clarifier,
+        pitch_preset=pitch_preset,
+        custom_pitch=float(custom_pitch) if custom_pitch is not None else None,
+        custom_tempo=float(custom_tempo) if custom_tempo is not None else None
     )
     
     # Generate matching AI TikTok cover thumbnail
@@ -1870,6 +1876,9 @@ def run_pipeline_task(job_id: str, video_path: Optional[str], youtube_url: Optio
             watermark_text=options.get("watermark_text"),
             watermark_position=options.get("watermark_position", "top_right"),
             enable_voice_clarifier=bool(options.get("enable_voice_clarifier", True)),
+            pitch_preset=options.get("pitch_preset", "none"),
+            custom_pitch=float(options["custom_pitch"]) if options.get("custom_pitch") is not None else None,
+            custom_tempo=float(options["custom_tempo"]) if options.get("custom_tempo") is not None else None,
             enable_hook_zoom=options.get("enable_hook_zoom", True),
             custom_headline=options.get("custom_headline"),
             top_padding=float(options.get("top_padding", options.get("pad_top", 0.0))),
@@ -1952,6 +1961,9 @@ async def create_clips(
     watermark_text: Optional[str] = Form(None),
     watermark_position: str = Form("top_right"),
     enable_voice_clarifier: bool = Form(True),
+    pitch_preset: str = Form("none"),
+    custom_pitch: Optional[float] = Form(None),
+    custom_tempo: Optional[float] = Form(None),
     enable_hook_zoom: bool = Form(True),
     top_padding: float = Form(0.0),
     bottom_padding: float = Form(0.0),
@@ -2025,6 +2037,9 @@ async def create_clips(
         "watermark_text": watermark_text,
         "watermark_position": watermark_position,
         "enable_voice_clarifier": enable_voice_clarifier,
+        "pitch_preset": pitch_preset,
+        "custom_pitch": custom_pitch,
+        "custom_tempo": custom_tempo,
         "enable_hook_zoom": enable_hook_zoom,
         "ai_processing_mode": ai_processing_mode
     }
@@ -2244,6 +2259,9 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
         color_preset = c_in.get("color_preset", "none")
         watermark_text = c_in.get("watermark", c_in.get("watermark_text"))
         voice_clarifier = bool(c_in.get("voice_clarifier", True))
+        pitch_preset = c_in.get("pitch_preset", "none")
+        custom_pitch = c_in.get("custom_pitch")
+        custom_tempo = c_in.get("custom_tempo")
 
         # Word alignment for subtitles
         words = []
@@ -2349,6 +2367,9 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
             watermark_text=watermark_text,
             enable_voice_clarifier=voice_clarifier,
             enable_loudnorm=voice_clarifier,
+            pitch_preset=pitch_preset,
+            custom_pitch=float(custom_pitch) if custom_pitch is not None else None,
+            custom_tempo=float(custom_tempo) if custom_tempo is not None else None,
             progress_cb=on_render_progress if progress_job_id else None
         )
         if rendered_path.exists() and folder_video_path.resolve() != rendered_path.resolve():

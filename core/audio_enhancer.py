@@ -33,6 +33,39 @@ class MediaEnhancer:
         }
     }
 
+    PITCH_PRESETS = {
+        "none": {
+            "name": "Natural (Original Pitch)",
+            "pitch": 1.0,
+            "tempo": 1.0,
+            "description": "Original audio pitch and speed."
+        },
+        "shield_subtle_up": {
+            "name": "Subtle Shield (+3% Pitch)",
+            "pitch": 1.03,
+            "tempo": 1.0,
+            "description": "Subtle pitch raise (+0.5 semitone) to bypass acoustic fingerprinting while keeping voice completely natural."
+        },
+        "shield_subtle_down": {
+            "name": "Deeper Voice (-3% Pitch)",
+            "pitch": 0.97,
+            "tempo": 1.0,
+            "description": "Subtle pitch lower (-0.5 semitone) for a deeper, authoritative podcast voice that bypasses fingerprinting."
+        },
+        "stealth_cloak": {
+            "name": "Stealth Cloak (+4% Pitch & 1.02x Tempo)",
+            "pitch": 1.04,
+            "tempo": 1.02,
+            "description": "Dual pitch & micro-tempo time-stretch: breaks fixed-tempo and frequency constellation matchers without noticeable distortion."
+        },
+        "deep_radio": {
+            "name": "Deep Radio Host (-6% Pitch)",
+            "pitch": 0.94,
+            "tempo": 1.0,
+            "description": "Pronounced deeper broadcast voice."
+        }
+    }
+
     @classmethod
     def get_color_filter(cls, preset_key: Optional[str]) -> Optional[str]:
         """Returns the FFmpeg video filter for the selected color grading preset."""
@@ -44,15 +77,21 @@ class MediaEnhancer:
     def get_audio_filter_chain(
         cls,
         enable_clarifier: bool = True,
-        enable_loudnorm: bool = True
+        enable_loudnorm: bool = True,
+        pitch_preset: Optional[str] = "none",
+        custom_pitch: Optional[float] = None,
+        custom_tempo: Optional[float] = None
     ) -> Optional[str]:
         """
         Builds a multi-stage studio audio filter chain:
         1. Highpass 80Hz: Removes microphone table thumps, AC rumble, and wind puffing.
         2. Lowpass 12000Hz: Eliminates harsh digital sizzle/hiss.
         3. afftdn: Fast FFT spectral noise suppressor to strip ambient fan and background room noise.
-        4. acompressor: Smooth voice compression to balance whisper-to-shout speech levels.
-        5. loudnorm: Broadcast standard EBU R128 (-14 LUFS) for optimal loudness on TikTok, Reels & Shorts.
+        4. equalizer: Vocal presence boost at 3000Hz for crisp speech clarity.
+        5. acompressor: Smooth voice compression to balance whisper-to-shout speech levels.
+        6. rubberband: Studio-grade pitch shifting and micro-tempo stretch with preserved formants
+           for anti-copyright acoustic fingerprint evasion.
+        7. loudnorm: Broadcast standard EBU R128 (-14 LUFS) for optimal loudness on TikTok, Reels & Shorts.
         """
         parts = []
         if enable_clarifier:
@@ -60,11 +99,29 @@ class MediaEnhancer:
             parts.append("highpass=f=80,lowpass=f=12000")
             # Stage 2: FFT spectral noise suppression (subtle & artifact-free)
             parts.append("afftdn=nr=10:nf=-30")
-            # Stage 3: Smooth voice leveling compression
+            # Stage 3: Vocal clarity & presence boost (3kHz)
+            parts.append("equalizer=f=3000:width_type=o:width=1.5:g=2.5")
+            # Stage 4: Smooth voice leveling compression
             parts.append("acompressor=threshold=-18dB:ratio=3:attack=20:release=250")
 
+        # Stage 5: Pitch shift & anti-copyright fingerprint evasion
+        pitch = 1.0
+        tempo = 1.0
+        if pitch_preset and pitch_preset in cls.PITCH_PRESETS:
+            preset = cls.PITCH_PRESETS[pitch_preset]
+            pitch = preset.get("pitch", 1.0)
+            tempo = preset.get("tempo", 1.0)
+
+        if custom_pitch is not None and 0.8 <= custom_pitch <= 1.25:
+            pitch = custom_pitch
+        if custom_tempo is not None and 0.8 <= custom_tempo <= 1.25:
+            tempo = custom_tempo
+
+        if abs(pitch - 1.0) > 0.001 or abs(tempo - 1.0) > 0.001:
+            parts.append(f"rubberband=pitch={pitch:.4f}:tempo={tempo:.4f}:formant=preserved")
+
         if enable_loudnorm:
-            # Stage 4: Broadcast standard EBU R128 loudness target (-14 LUFS, LRA 7, True Peak -1.5)
+            # Stage 6: Broadcast standard EBU R128 loudness target (-14 LUFS, LRA 7, True Peak -1.5)
             parts.append("loudnorm=I=-14:LRA=7:tp=-1.5")
 
         if not parts:

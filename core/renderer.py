@@ -59,11 +59,15 @@ class VideoRenderer:
         watermark_position: str = "top_right",
         enable_voice_clarifier: bool = False,
         enable_loudnorm: bool = True,
+        pitch_preset: Optional[str] = "none",
+        custom_pitch: Optional[float] = None,
+        custom_tempo: Optional[float] = None,
         progress_cb: Optional[Callable[[float], None]] = None
     ) -> Path:
         """
         Renders a finished 9:16 viral video clip with burned animated subtitles,
         creator watermark, cinematic color grading, studio voice clarifier,
+        anti-copyright pitch shifting & micro-tempo time-stretch,
         retention progress bar, and smart auto-ducked background music.
         Uses NVIDIA NVENC hardware acceleration when available.
         """
@@ -112,10 +116,13 @@ class VideoRenderer:
             dur_val = max(1.0, duration)
             post_vf_parts.append(f"drawbox=x=0:y=1912:w=1080*(t/{dur_val:.2f}):h=8:color={progress_bar_color}@0.95:t=fill")
 
-        # Audio Enhancements
+        # Audio Enhancements & Anti-Copyright Voice Shifting
         audio_chain = MediaEnhancer.get_audio_filter_chain(
             enable_clarifier=enable_voice_clarifier,
-            enable_loudnorm=enable_loudnorm
+            enable_loudnorm=enable_loudnorm,
+            pitch_preset=pitch_preset,
+            custom_pitch=custom_pitch,
+            custom_tempo=custom_tempo
         )
 
         # Build filtergraph

@@ -90,12 +90,13 @@ class TestTimelineEditor(unittest.TestCase):
 
     def test_03_source_directory_falls_back_to_real_file(self):
         """A directory stored as source_video must not be passed to FileResponse."""
-        db_path = root_dir / "storage" / "clipforge.db"
-        with sqlite3.connect(db_path) as conn:
+        db_path = root_dir / "storage" / "clipforge_v2.db"
+        with sqlite3.connect(db_path, timeout=10.0) as conn:
             conn.execute(
                 "UPDATE projects SET source_video = ? WHERE id = ?",
                 (str(OUTPUTS_DIR), self.project_id)
             )
+            conn.commit()
 
         try:
             resp = client.get(
@@ -106,11 +107,12 @@ class TestTimelineEditor(unittest.TestCase):
             self.assertEqual(resp.headers.get("content-type"), "video/mp4")
             self.assertTrue(len(resp.content) > 0)
         finally:
-            with sqlite3.connect(db_path) as conn:
+            with sqlite3.connect(db_path, timeout=10.0) as conn:
                 conn.execute(
                     "UPDATE projects SET source_video = ? WHERE id = ?",
                     (str(self.test_vid), self.project_id)
                 )
+                conn.commit()
 
     def test_04_apply_timeline_edits(self):
         """

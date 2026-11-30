@@ -848,6 +848,18 @@ function drawAdd(variant) {
             <small class="setting-help">Burn your creator handle into every exported frame at the selected corner.</small>
           </div>
 
+          <div class="ob">
+            <div class="ot">Voice Pitch (Anti-Copyright Shield)</div>
+            <select id="o_pitch">
+              <option value="none" selected>Natural (Original Voice Pitch)</option>
+              <option value="shield_subtle_up">Subtle Shield (+3% Pitch) — Anti-Copyright (Natural Voice)</option>
+              <option value="shield_subtle_down">Deeper Voice (-3% Pitch) — Warm Authority</option>
+              <option value="stealth_cloak">Stealth Cloak (+4% Pitch & 1.02x Tempo) — Max Bypass</option>
+              <option value="deep_radio">Deep Radio Host (-6% Pitch)</option>
+            </select>
+            <small class="setting-help">Shifts vocal pitch and micro-tempo with formant preservation to bypass platform acoustic fingerprinting.</small>
+          </div>
+
           <div class="ob wide option-toggle-grid">
             <div class="option-toggle-item">
               <label class="sw"><input type="checkbox" id="o_clarifier" checked aria-describedby="o_clarifier_help"><span>Studio Voice Clarifier</span></label>
@@ -1844,6 +1856,18 @@ function openClip(jid, cid) {
 
           <div style="margin-bottom:8px">
             <label class="sw"><input type="checkbox" id="ed_clarifier" checked><span style="color:#EDE4DE">Studio Voice Clarifier (FFT Denoising & Broadcast Normalizer)</span></label>
+          </div>
+
+          <div style="margin-bottom:12px">
+            <label class="f">Voice Pitch (Anti-Copyright Shield)
+              <select id="ed_pitch">
+                <option value="none" selected>Natural (Original Voice Pitch)</option>
+                <option value="shield_subtle_up">Subtle Shield (+3% Pitch) — Anti-Copyright</option>
+                <option value="shield_subtle_down">Deeper Voice (-3% Pitch) — Warm Authority</option>
+                <option value="stealth_cloak">Stealth Cloak (+4% Pitch & 1.02x Tempo) — Max Bypass</option>
+                <option value="deep_radio">Deep Radio Host (-6% Pitch)</option>
+              </select>
+            </label>
           </div>
 
           <div class="two">
@@ -2968,6 +2992,16 @@ function renderSubInspector(tab) {
     <div class="cc-insp-section">
       <div class="cc-insp-label">🎙 Voice Clarifier</div>
       <label class="cc-toggle"><input type="checkbox" id="ccVoiceClarify"> <span>Enhance speech clarity</span></label>
+    </div>
+    <div class="cc-insp-section">
+      <div class="cc-insp-label">🛡️ Voice Pitch (Anti-Copyright)</div>
+      <select class="cc-select" id="ccVoicePitch" style="width:100%;padding:5px 8px;background:#201F1F;color:#F8F3EF;border:1px solid #444;border-radius:6px;font-size:12px;">
+        <option value="none">Natural (Original Pitch)</option>
+        <option value="shield_subtle_up">Subtle Shield (+3% Pitch)</option>
+        <option value="shield_subtle_down">Deeper Voice (-3% Pitch)</option>
+        <option value="stealth_cloak">Stealth Cloak (+4% Pitch & 1.02x Tempo)</option>
+        <option value="deep_radio">Deep Radio Host (-6% Pitch)</option>
+      </select>
     </div>
     <div class="cc-insp-section">
       <div class="cc-insp-label">🎵 Background Music</div>
@@ -4862,6 +4896,7 @@ document.addEventListener("click", async e => {
         color_preset: $("#ed_color")?.value || "none",
         watermark: $("#ed_watermark")?.value?.trim() || "",
         voice_clarifier: $("#ed_clarifier") ? $("#ed_clarifier").checked : true,
+        pitch_preset: $("#ed_pitch")?.value || "none",
         words: D.activeWords || []
       });
       toast("✨ Clip re-burn complete and ready to export!", "ok", "Render Ready");
@@ -5402,6 +5437,7 @@ document.addEventListener("submit", async e => {
       fd.append("watermark_text", $("#o_watermark")?.value?.trim() || "");
       fd.append("watermark_position", $("#o_watermark_pos")?.value || "top_right");
       fd.append("enable_voice_clarifier", $("#o_clarifier")?.checked ? "true" : "false");
+      fd.append("pitch_preset", $("#o_pitch")?.value || "none");
       fd.append("enable_hook_zoom", $("#o_hookzoom")?.checked ? "true" : "false");
 
       toast("Starting ClipForge pipeline...", "ok");
