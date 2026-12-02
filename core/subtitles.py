@@ -13,62 +13,62 @@ class SubtitleGenerator:
     4. Opus Clip-style Top Topic Headline Banners with series part badges.
     """
 
-    CAPTION_BASELINE_LIFT_PX = 60
+    CAPTION_BASELINE_LIFT_PX = 120  # Lifts bottom captions further above the bottom edge
 
     STYLES = {
         "hormozi": {
             "name": "Hormozi",
             "fontname": "Impact",
-            "fontsize": 64,
+            "fontsize": 76,
             "primary_color": "&H00FFFFFF",     # White (inactive words)
             "secondary_color": "&H0000E5FF",   # Vivid Amber/Gold Yellow (active word)
             "outline_color": "&H00000000",     # Deep Black Outline
             "back_color": "&H60000000",        # Subtle shadow
             "bold": 1,
-            "outline": 5.0,
-            "shadow": 3.0,
+            "outline": 5.5,
+            "shadow": 3.5,
             "margin_v": 340,                   # Lower third (chest level in 1080x1920)
             "uppercase": True
         },
         "beast": {
             "name": "Beast Green",
             "fontname": "Arial Black",
-            "fontsize": 60,
+            "fontsize": 72,
             "primary_color": "&H00FFFFFF",
             "secondary_color": "&H0000FF55",   # Neon Toxic Green
             "outline_color": "&H00000000",
             "back_color": "&H80000000",
             "bold": 1,
-            "outline": 5.0,
-            "shadow": 3.0,
+            "outline": 5.5,
+            "shadow": 3.5,
             "margin_v": 340,
             "uppercase": True
         },
         "cyber": {
             "name": "Cyber Neon",
             "fontname": "Trebuchet MS",
-            "fontsize": 58,
+            "fontsize": 70,
             "primary_color": "&H00F0F0F0",
             "secondary_color": "&H00FFFF00",   # Electric Cyan
             "outline_color": "&H00200020",
             "back_color": "&H00FF0077",
             "bold": 1,
-            "outline": 4.5,
-            "shadow": 3.5,
+            "outline": 5.0,
+            "shadow": 4.0,
             "margin_v": 340,
             "uppercase": True
         },
         "clean": {
             "name": "Clean Modern",
             "fontname": "Arial",
-            "fontsize": 56,
+            "fontsize": 68,
             "primary_color": "&H00FFFFFF",
             "secondary_color": "&H001EB7FF",   # Warm Coral/Gold
             "outline_color": "&H00111111",
             "back_color": "&H40000000",
             "bold": 1,
-            "outline": 3.0,
-            "shadow": 2.0,
+            "outline": 3.5,
+            "shadow": 2.5,
             "margin_v": 330,
             "uppercase": False
         }
@@ -187,7 +187,10 @@ class SubtitleGenerator:
         top_space: int = 450,
         video_h: int = 608,
         top_padding: float = 0.0,
-        bottom_padding: float = 0.0
+        bottom_padding: float = 0.0,
+        caption_font_size: Optional[int] = None,
+        caption_bottom_margin: Optional[int] = None,
+        headline_top_margin: Optional[int] = None
     ) -> Path:
         """
         Creates an animated .ass subtitle file with:
@@ -200,7 +203,8 @@ class SubtitleGenerator:
            - In split-screen mode: Captions positioned at center dividing line or dedicated bottom padding.
            - In speaker focus / face center / crop mode: Dedicated safe zones or cinematic lower third.
         """
-        style = cls.STYLES.get(style_key, cls.STYLES["hormozi"])
+        normalized_style_key = "beast" if style_key == "hype" else style_key
+        style = cls.STYLES.get(normalized_style_key, cls.STYLES["hormozi"])
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -250,12 +254,12 @@ class SubtitleGenerator:
 
         # Adaptive header font size based on line count and canvas space
         if line_count >= 3:
-            header_font_size = 46
+            header_font_size = 52
         elif line_count == 2:
-            header_font_size = 50
+            header_font_size = 56
         else:
-            header_font_size = 54
-        est_banner_h = line_count * (header_font_size + 12)
+            header_font_size = 60
+        est_banner_h = line_count * (header_font_size + 14)
 
         if is_fit_canvas:
             actual_top_space = top_pad_px if has_padding else max(80, min(950, top_space))
@@ -276,7 +280,7 @@ class SubtitleGenerator:
             if top_pad_px > 0:
                 header_margin_v = max(35, int((top_pad_px - est_banner_h) / 2))
             else:
-                header_margin_v = 120
+                header_margin_v = 140
         else:
             if bottom_pad_px > 0:
                 active_margin_v = bottom_pad_px
@@ -286,13 +290,30 @@ class SubtitleGenerator:
             if top_pad_px >= 180:
                 header_margin_v = max(35, int((top_pad_px - est_banner_h) / 2))
             else:
-                header_margin_v = 120
+                header_margin_v = 140
 
         if top_pad_px > 0:
-            header_margin_v += 10
+            header_margin_v += 20   # Extra breathing room below top safe-area edge
         if bottom_pad_px > 0:
             active_margin_v += 10
         active_margin_v += cls.CAPTION_BASELINE_LIFT_PX
+
+        if caption_font_size is not None:
+            caption_font_size = max(56, min(96, int(caption_font_size)))
+        else:
+            caption_font_size = style["fontsize"]
+        if caption_bottom_margin is not None:
+            active_margin_v = max(
+                0,
+                min(1000, int(caption_bottom_margin)),
+                bottom_pad_px + 10
+            )
+        if headline_top_margin is not None:
+            header_margin_v = max(
+                0,
+                min(800, int(headline_top_margin)),
+                top_pad_px + 20
+            )
 
         header = f"""[Script Info]
 Title: ClipForge Viral Subtitles
@@ -305,7 +326,7 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{style['fontname']},{style['fontsize']},{style['primary_color']},{style['secondary_color']},{style['outline_color']},{style['back_color']},{style['bold']},0,0,0,100,100,2,0,1,{style['outline']},{style['shadow']},2,50,50,{active_margin_v},1
+Style: Default,{style['fontname']},{caption_font_size},{style['primary_color']},{style['secondary_color']},{style['outline_color']},{style['back_color']},{style['bold']},0,0,0,100,100,2,0,1,{style['outline']},{style['shadow']},2,50,50,{active_margin_v},1
 Style: TopicHeader,Impact,{header_font_size},&H0000E5FF,&H0000FFFF,&H00000000,&H80000000,1,0,0,0,100,100,2,0,1,4.5,2.0,8,40,40,{header_margin_v},1
 
 [Events]

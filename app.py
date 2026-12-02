@@ -36,9 +36,11 @@ from starlette.concurrency import run_in_threadpool
 
 from core.config import BASE_DIR, UPLOADS_DIR, OUTPUTS_DIR, TEMP_DIR, FFMPEG_PATH, DEFAULT_CONFIG
 from core.pipeline import ClipForgePipeline, sanitize_topic_filename
+from core.transcriber import AudioTranscriber
 from core.viral_detector import ViralDetector
 from core.youtube_downloader import YouTubeDownloader
 from core.history_manager import HistoryManager
+from core.editor_project import normalize_editor_project
 from core.bgm_manager import BGMManager
 from core.subtitles import SubtitleGenerator
 from core.renderer import VideoRenderer
@@ -96,6 +98,117 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 JOBS: Dict[str, Dict[str, Any]] = {}
 EDITOR_RENDER_JOBS: Dict[str, Dict[str, Any]] = {}
 EDITOR_RENDER_JOBS_LOCK = threading.Lock()
+SOURCE_FETCH_JOBS: Dict[str, Dict[str, Any]] = {}
+SOURCE_FETCH_JOBS_LOCK = threading.Lock()
+
+
+def _set_source_fetch_job(job_id: str, **updates):
+    with SOURCE_FETCH_JOBS_LOCK:
+        job = SOURCE_FETCH_JOBS.get(job_id)
+        if job:
+            job.update(updates)
+
+
+def _run_source_fetch_job(
+    job_id: str,
+    youtube_url: Optional[str],
+    uploaded_path: Optional[str],
+    source_identifier: str,
+    source_title: str,
+    thumbnail_url: str = "",
+    studio_settings: Optional[Dict[str, Any]] = None
+):
+    working_dir = None
+    try:
+        _set_source_fetch_job(
+            job_id, status="running", progress=2, stage="Preparing source",
+            detail="Validating the video before adding it to Studio."
+        )
+        video_path = uploaded_path
+        title = source_title
+        if youtube_url:
+            info = {}
+            if not title or not thumbnail_url:
+                _set_source_fetch_job(
+                    job_id, progress=3, stage="Checking video",
+                    detail="Reading the YouTube title and video details."
+                )
+                info = YouTubeDownloader.get_info(youtube_url)
+            title = title or info.get("title") or "YouTube video"
+            thumbnail_url = thumbnail_url or info.get("thumbnail") or ""
+            working_dir = UPLOADS_DIR / f"source_{job_id}"
+            working_dir.mkdir(parents=True, exist_ok=True)
+
+            def on_download_progress(detail: str, progress: float):
+                _set_source_fetch_job(
+                    job_id,
+                    progress=round(8 + max(0, min(100, progress)) * 0.82, 1),
+                    stage="Downloading video",
+                    detail=detail
+                )
+
+            video_path = str(YouTubeDownloader.download(
+                youtube_url, output_dir=working_dir, progress_cb=on_download_progress
+            ))
+        if not video_path or not Path(video_path).is_file():
+            raise FileNotFoundError("The fetched video could not be found.")
+
+        _set_source_fetch_job(
+            job_id, progress=92, stage="Reading video",
+            detail="Checking duration and preparing your custom-edit project."
+        )
+        capture = cv2.VideoCapture(str(video_path))
+        try:
+            fps = capture.get(cv2.CAP_PROP_FPS) or 0
+            frame_count = capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0
+            duration = round(frame_count / fps, 2) if fps > 0 else 0
+            is_open = capture.isOpened()
+        finally:
+            capture.release()
+        if not is_open or duration <= 0:
+            raise ValueError("This file does not contain a readable video track.")
+
+        HistoryManager.save_project_with_clips(
+            project_id=job_id,
+            title=title or Path(video_path).stem,
+            source_type="youtube" if youtube_url else "upload",
+            source_identifier=youtube_url or source_identifier,
+            thumbnail_url=thumbnail_url,
+            duration=duration,
+            clips=[],
+            source_video=video_path,
+            transcript_segments=[]
+        )
+        if studio_settings:
+            editor_project = normalize_editor_project({
+                "schemaVersion": 2,
+                "mode": "individual",
+                "fps": 30,
+                "settings": studio_settings,
+                "clips": []
+            }, duration)
+            if not HistoryManager.save_editor_project(job_id, editor_project, title):
+                raise RuntimeError("The source was fetched, but its Studio Settings could not be saved.")
+        _set_source_fetch_job(
+            job_id, status="completed", progress=100, stage="Video ready",
+            detail="Your source is ready to edit.",
+            result={"project_id": job_id, "title": title or Path(video_path).stem, "duration": duration}
+        )
+    except Exception as exc:
+        failure_detail = str(exc)
+        if uploaded_path and Path(uploaded_path).is_file():
+            try:
+                Path(uploaded_path).unlink()
+            except OSError as cleanup_exc:
+                failure_detail += f" (could not remove incomplete upload: {cleanup_exc})"
+        if working_dir and working_dir.exists():
+            try:
+                shutil.rmtree(working_dir)
+            except OSError as cleanup_exc:
+                failure_detail += f" (could not remove temporary download: {cleanup_exc})"
+        _set_source_fetch_job(
+            job_id, status="failed", stage="Fetch failed", error=failure_detail, detail=failure_detail
+        )
 
 
 def _set_editor_render_progress(job_id: Optional[str], progress: float, stage: str, detail: str = ""):
@@ -122,13 +235,31 @@ def _run_editor_render_job(job_id: str, project_id: str, payload: Dict[str, Any]
                 "progress": 2
             })
         result = asyncio.run(apply_timeline_edits(project_id, payload))
+        output_root = OUTPUTS_DIR.resolve()
+        clip_files = []
+        for clip in result.get("clips", []):
+            output_path = Path(clip.get("output_file") or "").resolve()
+            try:
+                relative_path = output_path.relative_to(output_root).as_posix()
+            except ValueError:
+                raise RuntimeError("A rendered clip is outside the output directory.") from None
+            clip_files.append({
+                "id": clip.get("id"),
+                "title": clip.get("title"),
+                "url": f"/media/{relative_path}"
+            })
+        job_result = {
+            "status": result.get("status"),
+            "clip_files": clip_files,
+            "sequence_url": result.get("sequence_url")
+        }
         with EDITOR_RENDER_JOBS_LOCK:
             EDITOR_RENDER_JOBS[job_id].update({
                 "status": "completed",
                 "progress": 100,
                 "stage": "Complete",
                 "detail": f"Rendered {len(result.get('clips', []))} clips successfully",
-                "result": {"status": result.get("status")}
+                "result": job_result
             })
     except HTTPException as exc:
         error = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail, ensure_ascii=False)
@@ -202,6 +333,61 @@ def _public_editor_render_job(job: Dict[str, Any]) -> Dict[str, Any]:
         "error": job.get("error"),
         "result": result
     }
+
+
+def _concat_editor_sequence(rendered_clips: List[Dict[str, Any]], progress_job_id: Optional[str] = None) -> str:
+    if not rendered_clips:
+        raise RuntimeError("No rendered clips are available to assemble.")
+
+    output_root = OUTPUTS_DIR.resolve()
+    clip_paths = []
+    for clip in rendered_clips:
+        path = Path(clip.get("output_file") or "").resolve()
+        try:
+            path.relative_to(output_root)
+        except ValueError:
+            raise RuntimeError("A rendered clip is outside the output directory.") from None
+        if not path.is_file():
+            raise RuntimeError(f"Rendered clip is missing: {path.name}")
+        clip_paths.append(path)
+
+    token = uuid.uuid4().hex
+    manifest_path = TEMP_DIR / f"{token}_sequence.txt"
+    partial_path = OUTPUTS_DIR / f"{token}_sequence.partial.mp4"
+    output_path = OUTPUTS_DIR / f"{token}_sequence.mp4"
+    try:
+        lines = []
+        for path in clip_paths:
+            escaped = path.as_posix().replace("'", "'\\''")
+            lines.append(f"file '{escaped}'")
+        manifest_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        _set_editor_render_progress(
+            progress_job_id, 96, "Assembling sequence",
+            f"Joining {len(clip_paths)} rendered clips without re-encoding."
+        )
+        result = subprocess.run(
+            [
+                FFMPEG_PATH, "-y", "-f", "concat", "-safe", "0",
+                "-i", str(manifest_path), "-c", "copy", "-movflags", "+faststart",
+                str(partial_path)
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace"
+        )
+        if result.returncode != 0:
+            details = (result.stdout or "").strip()[-1600:]
+            raise RuntimeError(f"FFmpeg could not assemble the sequence: {details}")
+        if not partial_path.is_file() or partial_path.stat().st_size == 0:
+            raise RuntimeError("FFmpeg completed without creating a sequence file.")
+        os.replace(str(partial_path), str(output_path))
+        return output_path.name
+    finally:
+        for temporary_path in (manifest_path, partial_path):
+            if temporary_path.exists():
+                temporary_path.unlink()
 
 class YouTubeInfoRequest(BaseModel):
     url: str
@@ -436,6 +622,83 @@ async def upload_draft_video(file: UploadFile = File(...)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.post("/api/custom-sources/fetch", status_code=202)
+async def fetch_custom_source(
+    file: Optional[UploadFile] = File(None),
+    youtube_url: Optional[str] = Form(None),
+    source_title: Optional[str] = Form(None),
+    thumbnail_url: Optional[str] = Form(None),
+    studio_settings: Optional[str] = Form(None)
+):
+    """Fetches a source video without running the AI clipping pipeline."""
+    has_file = file is not None and bool(file.filename)
+    yt_url = youtube_url.strip() if youtube_url else ""
+    if has_file == bool(yt_url):
+        raise HTTPException(status_code=400, detail="Provide either a video file or a YouTube link.")
+    if yt_url and not YouTubeDownloader.is_valid_url(yt_url):
+        raise HTTPException(status_code=400, detail="Please provide a valid YouTube video link.")
+    parsed_studio_settings: Dict[str, Any] = {}
+    if studio_settings:
+        try:
+            parsed_settings = json.loads(studio_settings)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail="studio_settings must be valid JSON.") from exc
+        if not isinstance(parsed_settings, dict):
+            raise HTTPException(status_code=400, detail="studio_settings must be an object.")
+        parsed_studio_settings = parsed_settings
+
+    job_id = str(uuid.uuid4())
+    uploaded_path = None
+    source_identifier = ""
+    title = (source_title or "").strip()
+    if has_file:
+        suffix = Path(file.filename).suffix.lower()
+        if suffix not in {".mp4", ".mov", ".mkv", ".webm", ".avi", ".flv", ".wmv"}:
+            raise HTTPException(status_code=400, detail=f"Unsupported video format {suffix or '(none)'}")
+        source_identifier = Path(file.filename).name
+        title = Path(title or source_identifier).stem
+        uploaded_path = str(UPLOADS_DIR / f"custom_{job_id}{suffix}")
+        try:
+            with open(uploaded_path, "wb") as buffer:
+                shutil.copyfileobj(file.file, buffer)
+        except Exception as exc:
+            detail = f"Could not save uploaded video: {exc}"
+            if Path(uploaded_path).is_file():
+                try:
+                    Path(uploaded_path).unlink()
+                except OSError as cleanup_exc:
+                    detail += f" (could not remove incomplete upload: {cleanup_exc})"
+            raise HTTPException(status_code=500, detail=detail)
+
+    with SOURCE_FETCH_JOBS_LOCK:
+        SOURCE_FETCH_JOBS[job_id] = {
+            "job_id": job_id,
+            "status": "queued",
+            "progress": 0,
+            "stage": "Queued",
+            "detail": "Waiting for the fetch worker.",
+            "error": None,
+            "result": None
+        }
+
+    threading.Thread(
+        target=_run_source_fetch_job,
+        args=(
+            job_id, yt_url or None, uploaded_path, source_identifier, title,
+            thumbnail_url or "", parsed_studio_settings
+        ),
+        daemon=True
+    ).start()
+    return {"job_id": job_id, "status": "queued"}
+
+@app.get("/api/source-fetch-jobs/{job_id}")
+async def get_source_fetch_job(job_id: str):
+    with SOURCE_FETCH_JOBS_LOCK:
+        job = SOURCE_FETCH_JOBS.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Source fetch job not found")
+        return dict(job)
+
 @app.get("/api/preview/layout_frame")
 async def preview_layout_frame(
     source: Optional[str] = None,
@@ -448,10 +711,13 @@ async def preview_layout_frame(
     show_banner: bool = True,
     subtitle_style: str = "hormozi",
     caption_text: Optional[str] = None,
-    show_caption: bool = True
+    show_caption: bool = True,
+    caption_font_size: Optional[int] = None,
+    caption_bottom_margin: Optional[int] = None,
+    headline_top_margin: Optional[int] = None
 ):
     """
-    Renders an exact, real pixel-perfect 1080x1920 preview frame showing the 9:16 TikTok layout,
+    Renders a 1080x1920 frame showing the TikTok-style 9:16 layout,
     safe area top/bottom padding, active video framing, topic headline banner, and kinetic subtitles.
     """
     v_path = _resolve_video_source(source)
@@ -507,7 +773,10 @@ async def preview_layout_frame(
             enable_auto_emojis=True,
             layout_mode=actual_layout,
             top_padding=top_padding,
-            bottom_padding=bottom_padding
+            bottom_padding=bottom_padding,
+            caption_font_size=caption_font_size,
+            caption_bottom_margin=caption_bottom_margin,
+            headline_top_margin=headline_top_margin
         )
 
         safe_ass = Path(ass_path).resolve().as_posix().replace(":", r"\:")
@@ -1883,6 +2152,9 @@ def run_pipeline_task(job_id: str, video_path: Optional[str], youtube_url: Optio
             custom_headline=options.get("custom_headline"),
             top_padding=float(options.get("top_padding", options.get("pad_top", 0.0))),
             bottom_padding=float(options.get("bottom_padding", options.get("pad_bottom", 0.0))),
+            caption_font_size=options.get("caption_font_size"),
+            caption_bottom_margin=options.get("caption_bottom_margin"),
+            headline_top_margin=options.get("headline_top_margin"),
             language=options.get("language", "en"),
             ai_processing_mode=options.get("ai_processing_mode"),
             progress_cb=on_progress
@@ -1969,6 +2241,9 @@ async def create_clips(
     bottom_padding: float = Form(0.0),
     pad_top: Optional[float] = Form(None),
     pad_bottom: Optional[float] = Form(None),
+    caption_font_size: Optional[int] = Form(None),
+    caption_bottom_margin: Optional[int] = Form(None),
+    headline_top_margin: Optional[int] = Form(None),
     ai_processing_mode: Optional[str] = Form(None)
 ):
     """
@@ -2023,6 +2298,9 @@ async def create_clips(
         "bottom_padding": final_bot_pad,
         "pad_top": final_top_pad,
         "pad_bottom": final_bot_pad,
+        "caption_font_size": caption_font_size,
+        "caption_bottom_margin": caption_bottom_margin,
+        "headline_top_margin": headline_top_margin,
         "max_clips": min(20, max(1, max_clips)),
         "min_clip_seconds": min_clip_seconds,
         "max_clip_seconds": max_clip_seconds,
@@ -2121,6 +2399,11 @@ async def save_editor_state(project_id: str, payload: Dict[str, Any] = Body(...)
     if not isinstance(editor_project, dict):
         raise HTTPException(status_code=400, detail="editor_project must be an object")
 
+    try:
+        editor_project = normalize_editor_project(editor_project, proj.get("duration", 0))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     title = payload.get("title") or editor_project.get("title")
     if not HistoryManager.save_editor_project(project_id, editor_project, title):
         raise HTTPException(status_code=500, detail="Failed to persist editor state")
@@ -2199,37 +2482,74 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
         raise HTTPException(status_code=404, detail="Source video file not found on disk")
 
     editor_project = payload.get("editor_project") or payload.get("project")
-    raw_clips = payload.get("clips", [])
-    if editor_project and isinstance(editor_project, dict):
-        editor_clips = []
-        for track in editor_project.get("tracks", []):
-            for clip in track.get("clips", []):
-                timeline_start = float(clip.get("timelineStartSec", clip.get("timelineStart", 0.0)))
-                duration = float(clip.get("timelineDurationSec", clip.get("durationSec", clip.get("durationFrames", 0.0) / 30.0)))
-                source_in = float(clip.get("sourceInSec", clip.get("sourceInFrames", 0.0) / 30.0))
-                editor_clips.append({
-                    "id": clip.get("id"),
-                    "start": source_in,
-                    "end": source_in + duration,
-                    "title": clip.get("title") or clip.get("name") or "Viral Clip",
-                    "hook": clip.get("hook") or clip.get("title") or "",
-                    "subtitle_style": clip.get("subtitleStyle", "hormozi"),
-                    "layout_mode": clip.get("layoutMode", "speaker_focus"),
-                    "top_padding": clip.get("topPadding", 0),
-                    "bottom_padding": clip.get("bottomPadding", 0),
-                    "canvas_top_space": clip.get("canvasTopSpace", 450),
-                    "watermark": clip.get("watermark"),
-                    "virality_score": clip.get("viralityScore", 92),
-                })
-        if editor_clips:
-            raw_clips = editor_clips
-    if not raw_clips or not isinstance(raw_clips, list):
+    if editor_project is not None and not isinstance(editor_project, dict):
+        raise HTTPException(status_code=400, detail="editor_project must be an object")
+
+    source_duration = proj.get("duration", 0)
+    normalized_editor_project = None
+    try:
+        if isinstance(editor_project, dict):
+            normalized_editor_project = normalize_editor_project(editor_project, source_duration)
+        export_mode = payload.get(
+            "export_mode",
+            normalized_editor_project.get("mode", "individual") if normalized_editor_project else "individual"
+        )
+        if export_mode not in ("individual", "sequence"):
+            raise ValueError("export_mode must be 'individual' or 'sequence'")
+        submitted_clips = payload.get("clips")
+        if submitted_clips is None and normalized_editor_project:
+            submitted_clips = normalized_editor_project.get("clips", [])
+        if not isinstance(submitted_clips, list) or not submitted_clips:
+            raise ValueError("No clips provided to render")
+        render_project = normalize_editor_project({
+            "fps": normalized_editor_project.get("fps", 30) if normalized_editor_project else 30,
+            "mode": export_mode,
+            "clips": submitted_clips
+        }, source_duration)
+        raw_clips = render_project["clips"]
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    for index, clip in enumerate(raw_clips):
+        if clip["end"] - clip["start"] < 3.0:
+            raise HTTPException(status_code=400, detail=f"Clip {index + 1} must be at least 3 seconds long")
+
+    if export_mode == "sequence":
+        raw_clips.sort(key=lambda clip: clip["timelineStartSec"])
+        timeline_cursor = 0.0
+        frame_tolerance = 1.0 / render_project["fps"]
+        for index, clip in enumerate(raw_clips):
+            if abs(clip["timelineStartSec"] - timeline_cursor) > frame_tolerance:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Sequence clips must be arranged contiguously on the timeline."
+                )
+            timeline_cursor += clip["timelineDurationSec"]
+
+    studio_settings = (
+        normalized_editor_project.get("settings", {})
+        if normalized_editor_project else {}
+    )
+    if not isinstance(studio_settings, dict):
+        studio_settings = {}
+
+    if not raw_clips:
         raise HTTPException(status_code=400, detail="No clips provided to render")
+
+    segments = proj.get("transcript_segments", [])
+    if not segments:
+        _set_editor_render_progress(
+            progress_job_id, 7, "Transcribing audio",
+            "Creating word-level captions for your selected clips."
+        )
+        transcript_result = AudioTranscriber(model_size="base", device="auto").transcribe(source_video)
+        segments = transcript_result.get("segments", [])
+        if not HistoryManager.save_project_transcript(project_id, segments):
+            raise HTTPException(status_code=500, detail="Could not save the generated transcript.")
 
     detector = ViralDetector()
     tracker = SmartFaceTracker()
     renderer = VideoRenderer()
-    segments = proj.get("transcript_segments", [])
 
     rendered_clips = []
     total_clips = len(raw_clips)
@@ -2251,17 +2571,47 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
         raw_topic = c_in.get("title") or c_in.get("topic") or f"Viral Clip {idx + 1}"
         safe_topic_name = sanitize_topic_filename(raw_topic)
         hook_text = c_in.get("hook", "") or raw_topic
-        subtitle_style = c_in.get("subtitle_style", "hormozi")
-        layout_mode = c_in.get("layout_mode", "speaker_focus")
-        top_padding = float(c_in.get("top_padding", 0.0))
-        bottom_padding = float(c_in.get("bottom_padding", 0.0))
-        canvas_top_space = int(c_in.get("canvas_top_space", 450))
-        color_preset = c_in.get("color_preset", "none")
-        watermark_text = c_in.get("watermark", c_in.get("watermark_text"))
+        show_headline_banner = bool(c_in.get(
+            "show_headline_banner", studio_settings.get("show_headline_banner", True)
+        ))
+        subtitle_style = c_in.get("subtitle_style", studio_settings.get("subtitle_style", "hormozi"))
+        layout_mode = c_in.get("layout_mode", studio_settings.get("layout_mode", "speaker_focus"))
+        top_padding = float(c_in.get("top_padding", studio_settings.get("top_padding", 0.0)))
+        bottom_padding = float(c_in.get("bottom_padding", studio_settings.get("bottom_padding", 0.0)))
+        canvas_top_space = int(c_in.get("canvas_top_space", studio_settings.get("canvas_top_space", 450)))
+        canvas_bg = c_in.get("canvas_bg", studio_settings.get("canvas_bg", "solid_black"))
+        color_preset = c_in.get("color_preset", studio_settings.get("color_preset", "none"))
+        watermark_text = c_in.get("watermark", c_in.get(
+            "watermark_text", studio_settings.get("watermark", "")
+        ))
+        watermark_position = c_in.get(
+            "watermark_position", studio_settings.get("watermark_position", "top_right")
+        )
+        progress_bar_color = c_in.get(
+            "progress_bar_color", studio_settings.get("progress_bar_color")
+        )
+        enable_hook_zoom = bool(c_in.get(
+            "enable_hook_zoom", studio_settings.get("enable_hook_zoom", False)
+        ))
+        caption_font_size = c_in.get("caption_font_size", studio_settings.get("caption_font_size"))
+        caption_bottom_margin = c_in.get(
+            "caption_bottom_margin", studio_settings.get("caption_bottom_margin")
+        )
+        headline_top_margin = c_in.get(
+            "headline_top_margin", studio_settings.get("headline_top_margin")
+        )
         voice_clarifier = bool(c_in.get("voice_clarifier", True))
         pitch_preset = c_in.get("pitch_preset", "none")
         custom_pitch = c_in.get("custom_pitch")
         custom_tempo = c_in.get("custom_tempo")
+        if isinstance(studio_settings, dict):
+            voice_clarifier = bool(studio_settings.get("voice_clarifier", voice_clarifier))
+            pitch_preset = studio_settings.get("pitch_preset", pitch_preset)
+            bgm_track = studio_settings.get("bgm_track", "none")
+            bgm_volume = float(studio_settings.get("bgm_volume", 0.12))
+        else:
+            bgm_track = "none"
+            bgm_volume = 0.12
 
         # Word alignment for subtitles
         words = []
@@ -2269,21 +2619,40 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
             words = c_in["words"]
         else:
             matching_texts = []
+            matching_words = []
             for s in segments:
                 s_st = float(s.get("start", 0))
                 s_en = float(s.get("end", 0))
                 s_tx = s.get("text", "").strip()
                 if s_st <= end_sec and s_en >= start_sec and s_tx:
                     matching_texts.append(s_tx)
-            full_text = " ".join(matching_texts) or hook_text or raw_topic
-            approx_words = full_text.split()
-            w_dur = duration / max(1, len(approx_words))
-            for i, w in enumerate(approx_words):
-                words.append({
-                    "word": w,
-                    "start": round(start_sec + i * w_dur, 2),
-                    "end": round(start_sec + (i + 0.9) * w_dur, 2)
-                })
+                    for word in s.get("words", []):
+                        word_start = float(word.get("start", 0))
+                        word_end = float(word.get("end", word_start))
+                        if word_end >= start_sec and word_start <= end_sec:
+                            matching_words.append(dict(word))
+            if matching_words:
+                words = matching_words
+            else:
+                full_text = " ".join(matching_texts)
+                approx_words = full_text.split()
+                w_dur = duration / max(1, len(approx_words))
+                for i, w in enumerate(approx_words):
+                    words.append({
+                        "word": w,
+                        "start": round(start_sec + i * w_dur, 2),
+                        "end": round(start_sec + (i + 0.9) * w_dur, 2)
+                    })
+
+        word_case = str(c_in.get("word_case", "upper")).lower()
+        for word in words:
+            text = str(word.get("word", ""))
+            if word_case == "upper":
+                word["word"] = text.upper()
+            elif word_case == "lower":
+                word["word"] = text.lower()
+            elif word_case == "title":
+                word["word"] = text.title()
 
         # Calculate padding and spaces
         top_pct = max(0.0, min(45.0, float(top_padding))) / 100.0
@@ -2306,7 +2675,7 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
             layout_mode=layout_mode,
             top_padding=top_padding,
             bottom_padding=bottom_padding,
-            canvas_bg="solid_black",
+            canvas_bg=canvas_bg,
             target_w=1080,
             target_h=1920,
             enable_hook_zoom=False,
@@ -2326,13 +2695,18 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
             clip_start_offset=start_sec,
             clip_duration=duration,
             topic_headline=hook_text,
-            show_headline_banner=bool(hook_text),
-            enable_auto_emojis=True,
+            show_headline_banner=show_headline_banner and bool(hook_text),
+            enable_auto_emojis=bool(c_in.get(
+                "inject_emojis", studio_settings.get("inject_emojis", True)
+            )),
             layout_mode=actual_layout,
             top_space=fit_top_space,
             video_h=fit_video_h,
             top_padding=top_padding,
-            bottom_padding=bottom_padding
+            bottom_padding=bottom_padding,
+            caption_font_size=int(caption_font_size) if caption_font_size is not None else None,
+            caption_bottom_margin=int(caption_bottom_margin) if caption_bottom_margin is not None else None,
+            headline_top_margin=int(headline_top_margin) if headline_top_margin is not None else None
         )
 
         # Output folder organization
@@ -2365,11 +2739,17 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
             output_filename=out_filename,
             color_preset=color_preset,
             watermark_text=watermark_text,
+            watermark_position=watermark_position,
+            enable_punch_in_zoom=enable_hook_zoom,
+            progress_bar_color=progress_bar_color,
             enable_voice_clarifier=voice_clarifier,
             enable_loudnorm=voice_clarifier,
             pitch_preset=pitch_preset,
             custom_pitch=float(custom_pitch) if custom_pitch is not None else None,
             custom_tempo=float(custom_tempo) if custom_tempo is not None else None,
+            audio_volume=float(c_in.get("audioVolume", 1.0)),
+            bgm_track=bgm_track,
+            bgm_volume=bgm_volume,
             progress_cb=on_render_progress if progress_job_id else None
         )
         if rendered_path.exists() and folder_video_path.resolve() != rendered_path.resolve():
@@ -2492,15 +2872,26 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
             f"{clip_label}: saving generated files"
         )
 
-    # Save to database
-    if payload.get("editor_project") or payload.get("project"):
-        submitted_project = payload.get("editor_project") or payload.get("project")
-        if isinstance(submitted_project, dict):
-            HistoryManager.save_editor_project(project_id, submitted_project, submitted_project.get("title"))
-    HistoryManager.replace_project_clips(project_id, rendered_clips)
+    if normalized_editor_project:
+        if not HistoryManager.save_editor_project(
+            project_id, normalized_editor_project, normalized_editor_project.get("title")
+        ):
+            raise HTTPException(status_code=500, detail="Failed to persist editor state")
+    if payload.get("persist_clips") is not False:
+        HistoryManager.replace_project_clips(project_id, rendered_clips)
+
+    sequence_filename = None
+    if export_mode == "sequence":
+        sequence_filename = _concat_editor_sequence(rendered_clips, progress_job_id)
+
     updated_project = HistoryManager.get_project_by_id(project_id)
     _set_editor_render_progress(progress_job_id, 98, "Saving project", "Updating the project library")
-    return {"status": "success", "project": updated_project, "clips": rendered_clips}
+    return {
+        "status": "success",
+        "project": updated_project,
+        "clips": rendered_clips,
+        "sequence_url": f"/media/{sequence_filename}" if sequence_filename else None
+    }
 
 @app.delete("/api/clips/{clip_id}")
 async def delete_clip(clip_id: str):

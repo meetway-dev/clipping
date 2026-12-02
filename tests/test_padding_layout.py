@@ -161,12 +161,12 @@ class TestPaddingAndCameraLayouts(unittest.TestCase):
             if line.startswith("Style: Default,"):
                 parts = line.split(",")
                 margin_v = int(parts[21])
-                self.assertEqual(margin_v, 454)
+                self.assertEqual(margin_v, 514)
                 found_default_margin = True
             elif line.startswith("Style: TopicHeader,"):
                 parts = line.split(",")
                 margin_v = int(parts[21])
-                self.assertEqual(margin_v, 169)
+                self.assertEqual(margin_v, 175)
                 found_header_margin = True
 
         self.assertTrue(found_default_margin, "Style: Default with custom MarginV not found")
@@ -186,7 +186,7 @@ class TestPaddingAndCameraLayouts(unittest.TestCase):
         )
         fit_content = fit_ass_path.read_text(encoding="utf-8")
         fit_default_style = next(line for line in fit_content.splitlines() if line.startswith("Style: Default,"))
-        self.assertEqual(int(fit_default_style.split(",")[21]), 726)
+        self.assertEqual(int(fit_default_style.split(",")[21]), 786)
         print("[Test OK] Captions stay over active video and the headline remains in the top safe area!")
 
     def test_default_captions_sit_higher_from_the_bottom_edge(self):
@@ -200,7 +200,37 @@ class TestPaddingAndCameraLayouts(unittest.TestCase):
         )
         content = ass_path.read_text(encoding="utf-8")
         default_style = next(line for line in content.splitlines() if line.startswith("Style: Default,"))
-        self.assertEqual(int(default_style.split(",")[21]), 400)
+        self.assertEqual(int(default_style.split(",")[21]), 460)
+
+    def test_custom_caption_and_headline_positions_respect_safe_areas(self):
+        ass_path = TEMP_DIR / "test_custom_caption_positions.ass"
+        SubtitleGenerator.create_ass_file(
+            words=[{"word": "CUSTOM", "start": 0.0, "end": 1.0}],
+            output_path=ass_path,
+            style_key="hormozi",
+            top_padding=10.0,
+            bottom_padding=20.0,
+            caption_font_size=88,
+            caption_bottom_margin=250,
+            headline_top_margin=100
+        )
+        content = ass_path.read_text(encoding="utf-8")
+        caption_style = next(line for line in content.splitlines() if line.startswith("Style: Default,"))
+        headline_style = next(line for line in content.splitlines() if line.startswith("Style: TopicHeader,"))
+        self.assertEqual(int(caption_style.split(",")[2]), 88)
+        self.assertEqual(int(caption_style.split(",")[21]), 394)
+        self.assertEqual(int(headline_style.split(",")[21]), 212)
+
+    def test_hype_style_uses_beast_caption_style(self):
+        ass_path = TEMP_DIR / "test_hype_caption_style.ass"
+        SubtitleGenerator.create_ass_file(
+            words=[{"word": "HYPE", "start": 0.0, "end": 1.0}],
+            output_path=ass_path,
+            style_key="hype"
+        )
+        content = ass_path.read_text(encoding="utf-8")
+        caption_style = next(line for line in content.splitlines() if line.startswith("Style: Default,"))
+        self.assertIn("Arial Black,72,", caption_style)
 
 if __name__ == "__main__":
     unittest.main()

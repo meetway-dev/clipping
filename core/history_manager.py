@@ -577,6 +577,20 @@ class HistoryManager:
             return cursor.rowcount > 0
 
     @classmethod
+    def save_project_transcript(cls, project_id: str, transcript_segments: List[Dict[str, Any]]) -> bool:
+        """Persists word-timed transcript segments for captions in the timeline editor."""
+        cls.init_db()
+        serialized = json.dumps(transcript_segments, ensure_ascii=False)
+        with cls._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE projects SET transcript_json = ? WHERE id = ?",
+                (serialized, project_id)
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    @classmethod
     def replace_project_clips(cls, project_id: str, new_clips: List[Dict[str, Any]]) -> bool:
         """Replaces all clips for a project with newly rendered clips and updates project clip count."""
         cls.init_db()

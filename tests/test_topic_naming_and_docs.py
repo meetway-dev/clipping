@@ -116,6 +116,7 @@ def test_docs_files_generation():
             "end_sec": 30.0,
             "duration": 30.0,
             "hook": "Cash flow pays your bills every month.",
+            "top_caption": "Cash Flow Versus Appreciation: Which Builds Wealth?",
             "social_kit": {
                 "titles": [{"type": "Curiosity", "text": "The Real Estate Myth 🤯"}],
                 "hashtags_string": "#realestate #cashflow #wealth #shorts"
@@ -145,6 +146,9 @@ def test_docs_files_generation():
     assert "REAL ESTATE INVESTING" in txt_content
     assert "#realestate" in txt_content
     assert "Cash Flow vs Appreciation part_1" in txt_content
+    assert "On-Video Top Caption: Cash Flow Versus Appreciation" in txt_content
+    assert "On-Video Top Caption" in md_content
+    assert "Cash Flow Versus Appreciation" in md_content
     assert "REAL ESTATE INVESTING" in md_content
 
     # Verify DOCX zip validity
@@ -155,6 +159,8 @@ def test_docs_files_generation():
         doc_xml = docx_zip.read("word/document.xml").decode("utf-8")
         assert "REAL ESTATE INVESTING" in doc_xml
         assert "Cash Flow vs Appreciation part_1" in doc_xml
+        assert "On-Video Top Caption" in doc_xml
+        assert "Cash Flow Versus Appreciation" in doc_xml
 
     # Verify ZIP injection
     out_zip_buf = io.BytesIO()

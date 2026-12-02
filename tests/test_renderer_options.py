@@ -86,6 +86,16 @@ class TestRendererOptions(unittest.TestCase):
         audio_filter_custom = cmd_custom[cmd_custom.index("-af") + 1]
         self.assertIn("pitch=1.0500", audio_filter_custom)
 
+    def test_clip_audio_volume_is_applied_after_voice_processing(self):
+        command = self.render_command(
+            enable_voice_clarifier=True,
+            enable_loudnorm=True,
+            audio_volume=0.5
+        )
+        audio_filter = command[command.index("-af") + 1]
+        self.assertIn("loudnorm=I=-14", audio_filter)
+        self.assertTrue(audio_filter.endswith("volume=0.500"))
+
 
 if __name__ == "__main__":
     unittest.main()

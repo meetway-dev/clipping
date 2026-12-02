@@ -74,6 +74,9 @@ class ClipForgePipeline:
         custom_headline: Optional[str] = None,
         top_padding: float = 0.0,
         bottom_padding: float = 0.0,
+        caption_font_size: Optional[int] = None,
+        caption_bottom_margin: Optional[int] = None,
+        headline_top_margin: Optional[int] = None,
         language: Optional[str] = "en",
         ai_processing_mode: Optional[str] = None,
         progress_cb: Optional[Callable[[str, float], None]] = None
@@ -358,6 +361,12 @@ class ClipForgePipeline:
 
             if custom_headline:
                 banner_headline = custom_headline
+            elif (
+                copy_data
+                and copy_data.get("generation_source") != "heuristic_fallback"
+                and 5 <= len(str(copy_data.get("video_hook", "")).split()) <= 12
+            ):
+                banner_headline = str(copy_data["video_hook"]).strip()
             elif clip.get("title") and len(str(clip.get("title")).split()) >= 4:
                 # Prefer the rich 6-12 word topic headline designed for the top safe-area banner
                 banner_headline = str(clip.get("title")).strip()
@@ -389,7 +398,10 @@ class ClipForgePipeline:
                 top_space=fit_top_space,
                 video_h=fit_video_h,
                 top_padding=top_padding,
-                bottom_padding=bottom_padding
+                bottom_padding=bottom_padding,
+                caption_font_size=caption_font_size,
+                caption_bottom_margin=caption_bottom_margin,
+                headline_top_margin=headline_top_margin
             )
 
             # Step 5: Render 1080x1920 MP4 via Hardware NVENC / CPU
@@ -504,6 +516,7 @@ class ClipForgePipeline:
                 transcript=clip.get("full_transcript", ""),
                 series_part=part_info
             )
+            social_kit["top_caption"] = banner_headline
 
             # Step 7: Generate Dedicated Clip Document (.docx, .txt, .md) inside folder
             clip_data_for_docs = {
@@ -516,6 +529,7 @@ class ClipForgePipeline:
                 "end_sec": clip_end,
                 "duration": render_dur,
                 "hook": clip.get("hook", ""),
+                "top_caption": banner_headline,
                 "social_kit": social_kit
             }
             try:
@@ -543,6 +557,7 @@ class ClipForgePipeline:
                 "series_id": clip.get("series_id", ""),
                 "subtitle_style": subtitle_style,
                 "layout_mode": current_layout,
+                "top_caption": banner_headline,
                 "top_padding": float(top_padding),
                 "bottom_padding": float(bottom_padding),
                 "social_kit": social_kit,

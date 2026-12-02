@@ -63,6 +63,10 @@ def test_thumbnail_copy_uses_local_ai_and_caps_copy_length(monkeypatch):
     assert variations["curiosity"]["generation_source"] == "ollama"
     assert variations["curiosity"]["model"] == "qwen3.5:4b"
     assert variations["curiosity"]["headline_yellow_1"] == "MARATHON TRAINING"
+    assert variations["curiosity"]["video_hook"] == (
+        "WHY CONSISTENCY MATTERS MARATHON TRAINING EASY DAYS FEEL EASY"
+    )
+    assert len(variations["curiosity"]["video_hook"].split()) <= 12
     assert "Easy days should feel easy" in engine.prompt
     assert "fake statistics" in engine.prompt
 

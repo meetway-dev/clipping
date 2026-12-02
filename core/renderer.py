@@ -54,6 +54,7 @@ class VideoRenderer:
         progress_bar_color: Optional[str] = None,
         bgm_track: Optional[str] = None,
         bgm_volume: float = 0.12,
+        audio_volume: float = 1.0,
         color_preset: Optional[str] = "none",
         watermark_text: Optional[str] = None,
         watermark_position: str = "top_right",
@@ -124,6 +125,10 @@ class VideoRenderer:
             custom_pitch=custom_pitch,
             custom_tempo=custom_tempo
         )
+        audio_volume = max(0.0, min(2.0, float(audio_volume)))
+        if audio_volume != 1.0:
+            audio_chain = f"{audio_chain}," if audio_chain else ""
+            audio_chain += f"volume={audio_volume:.3f}"
 
         # Build filtergraph
         is_complex = ("[" in crop_filter) or ("vstack" in crop_filter) or (";" in crop_filter) or (bgm_path is not None)

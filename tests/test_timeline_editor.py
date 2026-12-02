@@ -13,6 +13,8 @@ import os
 import io
 import json
 import zipfile
+import gc
+import tempfile
 import time
 import unittest
 import sqlite3
@@ -24,6 +26,7 @@ root_dir = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root_dir))
 
 from app import app, OUTPUTS_DIR, TEMP_DIR, UPLOADS_DIR
+import core.history_manager as history_manager
 from core.history_manager import HistoryManager
 
 client = TestClient(app)
@@ -31,12 +34,15 @@ client = TestClient(app)
 class TestTimelineEditor(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.test_vid = root_dir / "storage" / "uploads" / "yt_uslV_dz6APY.mp4"
+        assert cls.test_vid.exists(), f"Source test video not found at {cls.test_vid}"
+
+        cls._original_db_path = history_manager.DB_PATH
+        cls._db_temp_dir = tempfile.TemporaryDirectory()
+        history_manager.DB_PATH = Path(cls._db_temp_dir.name) / "clipforge_v2.db"
         HistoryManager.init_db()
         OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
         TEMP_DIR.mkdir(parents=True, exist_ok=True)
-
-        cls.test_vid = root_dir / "storage" / "uploads" / "yt_uslV_dz6APY.mp4"
-        assert cls.test_vid.exists(), f"Source test video not found at {cls.test_vid}"
 
         cls.project_id = "test_timeline_project_1"
         HistoryManager.delete_project(cls.project_id)
@@ -67,6 +73,15 @@ class TestTimelineEditor(unittest.TestCase):
             ]
         )
 
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            HistoryManager.delete_project(cls.project_id)
+        finally:
+            history_manager.DB_PATH = cls._original_db_path
+            gc.collect()
+            cls._db_temp_dir.cleanup()
+
     def test_01_get_project_details(self):
         """Verify GET /api/projects/{id} returns project with clips and segments."""
         resp = client.get(f"/api/projects/{self.project_id}")
@@ -90,7 +105,7 @@ class TestTimelineEditor(unittest.TestCase):
 
     def test_03_source_directory_falls_back_to_real_file(self):
         """A directory stored as source_video must not be passed to FileResponse."""
-        db_path = root_dir / "storage" / "clipforge_v2.db"
+        db_path = history_manager.DB_PATH
         with sqlite3.connect(db_path, timeout=10.0) as conn:
             conn.execute(
                 "UPDATE projects SET source_video = ? WHERE id = ?",

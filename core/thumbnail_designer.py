@@ -825,6 +825,11 @@ class TikTokThumbnailDesigner:
                 "headline_white": headline_white,
                 "headline_yellow_1": headline_yellow_1,
                 "headline_yellow_2": headline_yellow_2,
+                "video_hook": " ".join(
+                    phrase
+                    for phrase in (headline_white, headline_yellow_1, headline_yellow_2)
+                    if phrase
+                ),
                 "headline_1": headline_white,
                 "headline_2": headline_yellow_1,
                 "contradiction_banner": contradiction_banner,

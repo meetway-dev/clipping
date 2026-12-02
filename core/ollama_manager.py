@@ -1,6 +1,7 @@
 import os
 import json
 import logging
+import re
 import threading
 from typing import Dict, Any, List, Optional
 
@@ -158,22 +159,36 @@ class OllamaManager:
 
     def generate_viral_hooks(self, transcript: str, topic_title: str = "") -> List[Dict[str, str]]:
         """
-        Generates 5 distinct high-retention vertical video hooks for TikTok, Shorts, and Reels.
+        Generates up to 10 transcript-grounded hooks for a vertical video top caption.
         Uses the assigned local Ollama model, with an explicit built-in heuristic fallback.
         """
+        clean_transcript = " ".join(str(transcript or "").split())[:5000]
+        clean_topic = " ".join(str(topic_title or "").split())[:300]
         prompt = (
-            f"You are a viral social media director specializing in TikTok, YouTube Shorts, and Instagram Reels.\n"
-            f"Topic: {topic_title or 'Podcast Highlight'}\n"
-            f"Transcript snippet:\n{transcript[:1500]}\n\n"
-            f"Generate 5 high-converting vertical video hook headlines that stop viewers from scrolling within 2 seconds.\n"
-            f"The headline should be engaging, multi-word (6 to 12 words), and crafted to fit beautifully into 2-3 lines across the spacious top safe-area banner.\n"
-            f"Respond with ONLY a valid JSON array of 5 objects matching this schema:\n"
+            "You write concise, compelling top-of-video captions for short-form clips.\n"
+            "Use the transcript as the source of truth and the title as topic context. Make every option "
+            "specific to the clip's actual idea, mechanism, contrast, or question. Correct an obvious "
+            "speech-to-text spelling error only when the intended term is unambiguous from context.\n"
+            "Create 10 genuinely different options. Keep each to 5-10 words and under 75 characters, "
+            "so it fits in a 2-3 line safe-area banner. Use plain, natural language; the renderer applies "
+            "capitalization and styling.\n"
+            "Do not invent statistics, outcomes, risks, diagnoses, or advice. Avoid generic clickbait "
+            "such as '99%', 'nobody talks about this', 'changes everything', and unsupported urgency. "
+            "Use a warning only when the clip itself supports one. No emojis, quotation marks, or hashtags.\n\n"
+            f"Clip topic: {clean_topic or 'Podcast highlight'}\n"
+            f"Clip transcript:\n{clean_transcript}\n\n"
+            "Return exactly 10 objects with distinct angles. Respond with ONLY a valid JSON array matching this schema:\n"
             f"[\n"
-            f'  {{"type": "Curiosity Gap", "hook": "Engaging curiosity hook (6 to 12 words) 🤯", "style": "curiosity"}},\n'
-            f'  {{"type": "Controversial / Warning", "hook": "High-urgency warning hook (6 to 12 words) ⚠️", "style": "warning"}},\n'
-            f'  {{"type": "Direct Question", "hook": "Thought-provoking question (6 to 12 words) ❓", "style": "question"}},\n'
-            f'  {{"type": "Bold Claim", "hook": "Powerful counter-intuitive claim (6 to 12 words) 💰", "style": "bold"}},\n'
-            f'  {{"type": "Actionable Insight", "hook": "High-value framework or blueprint (6 to 12 words) 🚀", "style": "action"}}\n'
+            f'  {{"type": "Curiosity", "hook": "A specific open-loop question", "style": "curiosity"}},\n'
+            f'  {{"type": "Contrast", "hook": "A supported contrast from the clip", "style": "contrast"}},\n'
+            f'  {{"type": "Question", "hook": "A clear question the clip answers", "style": "question"}},\n'
+            f'  {{"type": "Key Detail", "hook": "A concrete detail worth noticing", "style": "detail"}},\n'
+            f'  {{"type": "Explainer", "hook": "A concise explanation of the core idea", "style": "explainer"}},\n'
+            f'  {{"type": "Mechanism", "hook": "A supported how-it-works angle", "style": "mechanism"}},\n'
+            f'  {{"type": "Misconception", "hook": "A misconception directly addressed in the clip", "style": "misconception"}},\n'
+            f'  {{"type": "Specific Example", "hook": "A concrete example mentioned in the clip", "style": "example"}},\n'
+            f'  {{"type": "Perspective", "hook": "A useful way to reframe the topic", "style": "perspective"}},\n'
+            f'  {{"type": "Takeaway", "hook": "The clearest takeaway supported by the clip", "style": "takeaway"}}\n'
             f"]"
         )
 
@@ -182,34 +197,78 @@ class OllamaManager:
             try:
                 clean = resp.replace("```json", "").replace("```", "").strip()
                 parsed = json.loads(clean)
-                if isinstance(parsed, list) and len(parsed) >= 3:
+                if isinstance(parsed, list):
                     normalized = []
-                    styles = ["curiosity", "warning", "question", "bold", "action"]
-                    types = ["Curiosity Gap", "Controversial / Warning", "Direct Question", "Bold Claim", "Actionable Insight"]
-                    for i, item in enumerate(parsed[:5]):
+                    seen = set()
+                    for item in parsed[:10]:
                         if not isinstance(item, dict):
                             continue
-                        hook = str(item.get("hook", "")).strip()
-                        if hook:
+                        hook = " ".join(str(item.get("hook", "")).split()).strip(" \t\r\n\"'")
+                        word_count = len(hook.split())
+                        normalized_hook = hook.casefold()
+                        if 5 <= word_count <= 10 and len(hook) <= 75 and normalized_hook not in seen:
+                            seen.add(normalized_hook)
                             normalized.append({
-                                "type": str(item.get("type", types[i if i < len(types) else 0])).strip(),
+                                "type": str(item.get("type", "Hook")).strip()[:32],
                                 "hook": hook,
-                                "style": str(item.get("style", styles[i if i < len(styles) else 0])).strip()
+                                "style": str(item.get("style", "curiosity")).strip()[:24]
                             })
-                    if len(normalized) >= 3:
+                    if len(normalized) >= 5:
                         return normalized
             except Exception:
                 pass
 
         self._mark_heuristic_fallback("Model response did not contain valid hook JSON.")
-        # Heuristic fallback based on keywords and topic (6 to 12 words)
-        clean_title = (topic_title or "THIS MOMENT").strip().title()
+        context = f"{clean_topic} {clean_transcript}".casefold()
+        if any(term in context for term in ("heart rate variability", "hrv", "heartbeat", "heart rate", "r wave", "milliseconds")):
+            fallback_hooks = [
+                ("Curiosity", "Your heart rate doesn't tell the whole story", "curiosity"),
+                ("Key Detail", "Why every millisecond between beats matters", "detail"),
+                ("Question", "What happens between each heartbeat?", "question"),
+                ("Contrast", "60 BPM, but what happens between beats?", "contrast"),
+                ("Explainer", "What heart rate variability actually measures", "explainer"),
+                ("Key Detail", "Your heartbeats aren't perfectly evenly spaced", "detail"),
+                ("Curiosity", "The signal hidden between heartbeats", "curiosity"),
+                ("Explainer", "How HRV measures beat-to-beat changes", "explainer"),
+                ("Question", "Can two 60 BPM readings differ?", "question"),
+                ("Key Detail", "What those tiny changes between beats mean", "detail"),
+            ]
+        elif any(term in context for term in ("berberine", "burberine", "burberry")) and any(
+            term in context for term in ("pcsk9", "ldl", "cholesterol")
+        ):
+            fallback_hooks = [
+                ("Question", "Can berberine affect LDL for some people?", "question"),
+                ("Curiosity", "The possible link between berberine and PCSK9", "curiosity"),
+                ("Question", "Why might berberine work differently for some people?", "question"),
+                ("Explainer", "What PCSK9 has to do with LDL", "explainer"),
+                ("Key Detail", "Could PCSK9 help explain an LDL response?", "detail"),
+                ("Curiosity", "Berberine and LDL: what could explain the difference?", "curiosity"),
+                ("Question", "Why do some people respond to berberine?", "question"),
+                ("Explainer", "How PCSK9 relates to LDL receptors", "explainer"),
+                ("Question", "Is berberine's effect tied to PCSK9?", "question"),
+                ("Key Detail", "One possible link between berberine and LDL", "detail"),
+            ]
+        else:
+            title_words = [
+                word for word in re.sub(r"[^\w\s'-]", "", clean_topic).split()
+                if word.casefold() not in {"explained", "overview", "podcast", "clip"}
+            ][:3]
+            topic_phrase = " ".join(title_words) or "this topic"
+            fallback_hooks = [
+                ("Curiosity", f"What {topic_phrase} actually means", "curiosity"),
+                ("Question", f"What can {topic_phrase} tell us?", "question"),
+                ("Key Detail", f"The detail about {topic_phrase} people often miss", "detail"),
+                ("Explainer", f"A closer look at {topic_phrase}", "explainer"),
+                ("Contrast", f"The key question behind {topic_phrase}", "contrast"),
+                ("Curiosity", f"What matters most about {topic_phrase}?", "curiosity"),
+                ("Explainer", f"How to think about {topic_phrase}", "explainer"),
+                ("Key Detail", f"One point about {topic_phrase} worth knowing", "detail"),
+                ("Question", f"Why does {topic_phrase} matter here?", "question"),
+                ("Explainer", f"Let's break down {topic_phrase}", "explainer"),
+            ]
         return [
-            {"type": "Curiosity Gap", "hook": f"The Untold Truth About {clean_title} Nobody Talks About 🤯", "style": "curiosity"},
-            {"type": "Controversial / Warning", "hook": f"Stop Making This Costly {clean_title} Mistake Before It's Too Late ⚠️", "style": "warning"},
-            {"type": "Direct Question", "hook": f"Why Do 99% Of People Get {clean_title} Completely Wrong? ❓", "style": "question"},
-            {"type": "Bold Claim", "hook": f"This Simple 60-Second Shift In {clean_title} Changes Everything 💰", "style": "bold"},
-            {"type": "Actionable Insight", "hook": f"The Exact Step-By-Step Blueprint To Master {clean_title} 🚀", "style": "action"}
+            {"type": hook_type, "hook": hook, "style": style}
+            for hook_type, hook, style in fallback_hooks
         ]
 
     def translate_transcript(self, transcript: str, target_lang: str = "es") -> Dict[str, Any]:

@@ -301,7 +301,7 @@ function drawShell() {
           <span style="color:#007588;font-weight:900">▲</span> <span>Connect Drive</span>
          </button>`;
     act = `${gdPill}
-           <button class="btn primary" data-act="focusurl">${ic("scissors")}Make clips</button>`;
+           <button class="btn primary" data-act="focusurl">${ic("plusc")}Create clips</button>`;
   }
   put($("#actions"), act);
 }
@@ -347,7 +347,11 @@ function go(v, tab) {
 }
 
 /* ============================================================ Composer Add Bar */
-const DRAFT = { link: null, file: null, busy: false, activeTab: "youtube" };
+const DRAFT = {
+  link: null, file: null, busy: false, activeTab: "youtube", workflowMode: "auto",
+  sourceProject: null, fetchingSource: false, fetchProgress: 0,
+  fetchMessage: "", fetchError: ""
+};
 
 function drawAdd(variant) {
   const box = $("#add");
@@ -357,12 +361,46 @@ function drawAdd(variant) {
 
   box.innerHTML = `
     <form class="composer ${variant === "hero" ? "big" : "compact"}" id="addform">
+      <section class="workflow-picker" aria-labelledby="workflowPickerTitle">
+        <div class="workflow-picker-heading">
+          <div>
+            <span class="workflow-kicker">CREATE YOUR CLIPS</span>
+            <h2 id="workflowPickerTitle">Choose a workflow</h2>
+          </div>
+          <span class="workflow-step-hint">You can change this anytime</span>
+        </div>
+        <div class="workflow-options" role="group" aria-label="Clipping workflow">
+          <button type="button" class="workflow-option ${DRAFT.workflowMode === "auto" ? "active" : ""}"
+                  data-act="selectworkflow" data-workflow="auto" aria-pressed="${DRAFT.workflowMode === "auto"}">
+            <span class="workflow-option-icon ai">${ic("sparkles")}</span>
+            <span class="workflow-option-copy">
+              <strong>AI auto-clipping</strong>
+              <small>Find standout moments and build clips for me.</small>
+            </span>
+            <span class="workflow-option-radio" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="workflow-option ${DRAFT.workflowMode === "custom" ? "active" : ""}"
+                  data-act="selectworkflow" data-workflow="custom" aria-pressed="${DRAFT.workflowMode === "custom"}">
+            <span class="workflow-option-icon custom">${ic("scissors")}</span>
+            <span class="workflow-option-copy">
+              <strong>Custom clipping</strong>
+              <small>Choose exact moments yourself on a timeline.</small>
+            </span>
+            <span class="workflow-option-radio" aria-hidden="true"></span>
+          </button>
+        </div>
+      </section>
+
+      <div class="composer-section-label">
+        <span>1</span>
+        <div><strong>Add your video</strong><small>Paste a YouTube link or upload a file.</small></div>
+      </div>
       <!-- Minimalist Source Selector Tabs -->
       <div class="composer-source-tabs" role="tablist">
         <button type="button" class="source-tab ${isYt ? "active" : ""}" data-tab="youtube" role="tab" aria-selected="${isYt}">
           <span class="source-tab-icon">${ic("link")}</span>
           <span class="source-tab-label">YouTube / URL</span>
-          <span class="source-tab-badge">Instant</span>
+          <span class="source-tab-badge">Paste a link</span>
         </button>
         <button type="button" class="source-tab ${!isYt ? "active" : ""}" data-tab="upload" role="tab" aria-selected="${!isYt}">
           <span class="source-tab-icon">${ic("up")}</span>
@@ -407,23 +445,45 @@ function drawAdd(variant) {
         <div class="composer-quick-actions">
           <button type="button" class="chip opts-toggle-chip" data-act="toggleopts" aria-expanded="false" id="btn_toggle_options">
             ${ic("sliders")}
-            <span>Studio Settings</span>
-            <span class="chip-badge">AI Presets</span>
+            <span id="workflowSettingsLabel">${DRAFT.workflowMode === "auto" ? "AI & clip settings" : "Clip appearance & audio"}</span>
           </button>
-          <span class="quick-summary-pill" id="composerQuickSummary">🔍 AI Viral Research Active · 60–90s complete thoughts · 5 clips</span>
+          <span class="quick-summary-pill" id="composerQuickSummary"></span>
         </div>
 
-        <button class="btn primary make-clips-btn" id="goBtn" type="submit">
-          <span class="btn-shine"></span>
-          ${ic("scissors")}
-          <span>Make clips</span>
-        </button>
+        <div class="composer-source-actions">
+          <button class="btn primary make-clips-btn" id="goBtn" type="submit" ${DRAFT.workflowMode === "custom" ? "hidden" : ""}>
+            <span class="btn-shine"></span>
+            ${ic("sparkles")}
+            <span>Find clips with AI</span>
+          </button>
+          <button class="btn primary source-fetch-btn" id="fetchSourceBtn" type="button" data-act="fetch_source"
+                  ${DRAFT.workflowMode !== "custom" || DRAFT.sourceProject ? "hidden" : ""}>
+            ${ic("down")} <span>Fetch video</span>
+          </button>
+          <button class="btn primary source-fetch-btn" id="customClipBtn" type="button" data-act="custom_clip"
+                  ${DRAFT.workflowMode !== "custom" || !DRAFT.sourceProject ? "hidden" : ""}>
+            ${ic("scissors")} <span>Open timeline editor</span>
+          </button>
+        </div>
+      </div>
+      <div class="source-fetch-progress" id="sourceFetchProgress" role="status" aria-live="polite" hidden>
+        <div class="source-fetch-progress-copy">
+          <span id="sourceFetchMessage"></span>
+          <span id="sourceFetchPercent"></span>
+        </div>
+        <div class="source-fetch-progress-track" role="progressbar" aria-label="Video fetch progress" aria-valuemin="0" aria-valuemax="100">
+          <span id="sourceFetchProgressFill"></span>
+        </div>
       </div>
 
       <!-- Expandable PeakCut Options Accordion -->
       <div class="composer-opts" inert>
+        <div class="composer-settings-intro">
+          <strong id="composerSettingsTitle">${DRAFT.workflowMode === "auto" ? "AI clipping settings" : "Clip appearance & audio"}</strong>
+          <span id="composerSettingsDescription"></span>
+        </div>
         <div class="og">
-          <div class="ob">
+          <div class="ob workflow-auto-setting">
             <div class="ot">Spoken language</div>
             <input type="hidden" id="o_lang" value="en">
             <div class="seg" role="group" aria-label="Spoken language" aria-describedby="languageHelp">
@@ -433,7 +493,7 @@ function drawAdd(variant) {
             <p class="language-help" id="languageHelp">ClipForge transcribes your audio first; the transcript and word timings help find clip-worthy moments and keep captions in sync. Choose English when the audio is English, or Auto-Detect when you are unsure of the primary language. Both choices use Faster-Whisper; this setting changes the language hint, not the transcription model.</p>
           </div>
 
-          <div class="ob wide options-compact">
+          <div class="ob wide options-compact workflow-auto-setting">
             <div class="ot">Clips</div>
             <div class="nsteps">
               <div class="nstep">
@@ -474,7 +534,7 @@ function drawAdd(variant) {
             </div>
           </div>
 
-          <div class="ob wide options-compact">
+          <div class="ob wide options-compact workflow-auto-setting">
             <label class="f">AI processing mode
               <select id="o_ai_mode">
                 <option value="fast" ${aiMode === "fast" ? "selected" : ""}>Fast — primary model only</option>
@@ -485,22 +545,15 @@ function drawAdd(variant) {
             </label>
           </div>
 
-          <div class="ob wide options-compact">
-            <label class="f">
-              <span class="ot" style="margin:0">Headline banner text <span style="font-weight:400">(6–12 words recommended for top safe area)</span></span>
-              <input id="o_hook" maxlength="140" autocomplete="off" placeholder="e.g. WHY 99% OF PEOPLE FAIL AT THIS (AND HOW TO FIX IT)">
-            </label>
-          </div>
-
           <!-- Caption Styles Selection -->
           <div class="ob wide options-compact">
             <div class="ot cap-head">
               <span>Caption style</span>
               <label><input type="checkbox" id="o_captions" checked>Generate animated captions</label>
             </div>
-            <input type="hidden" id="o_style" value="hormozi">
+            <input type="hidden" id="o_style" value="clean">
             <div class="tiles3" role="group">
-              <button type="button" class="tile-o" data-seg="o_style" data-v="hormozi" aria-pressed="true">
+              <button type="button" class="tile-o" data-seg="o_style" data-v="hormozi" aria-pressed="false">
                 <span class="cap-prev" style="font-family:'Archivo Black',sans-serif;font-weight:800;letter-spacing:1px">ALEX <b style="color:#FFFF00">&nbsp;HORMOZI</b></span>
                 Hormozi Impact
               </button>
@@ -512,9 +565,9 @@ function drawAdd(variant) {
                 <span class="cap-prev" style="font-family:'Geist',sans-serif;color:#00E5FF;font-weight:700">CYBER <b style="color:#FF007F">&nbsp;NEON</b></span>
                 Cyber Synth
               </button>
-              <button type="button" class="tile-o" data-seg="o_style" data-v="clean" aria-pressed="false">
+              <button type="button" class="tile-o" data-seg="o_style" data-v="clean" aria-pressed="true">
                 <span class="cap-prev" style="font-family:'Poppins',sans-serif;font-weight:700">Clean <b style="color:#FFB800">&nbsp;Modern</b></span>
-                Clean Amber
+                Clean Modern
               </button>
             </div>
           </div>
@@ -525,9 +578,9 @@ function drawAdd(variant) {
               <span>Camera layout & framing</span>
               <span style="font-size:11.5px;font-weight:400;color:var(--frame-dim)">Opus Clip & Submagic Framing</span>
             </div>
-            <input type="hidden" id="o_layout" value="fit_canvas">
+            <input type="hidden" id="o_layout" value="gameplay">
             <div class="tiles-layout" role="group">
-              <button type="button" class="tile-o" data-seg="o_layout" data-v="fit_canvas" aria-pressed="true">
+              <button type="button" class="tile-o" data-seg="o_layout" data-v="fit_canvas" aria-pressed="false">
                 <span class="lay-prev fit"><span class="ph"><i></i></span></span>
                 <b>Fit Full Video</b>
                 <span style="font-size:10.5px;color:var(--frame-dim);margin-top:-2px">Top Hook + Captions (Uncropped)</span>
@@ -537,7 +590,7 @@ function drawAdd(variant) {
                 <b>Smart Face Center</b>
                 <span style="font-size:10.5px;color:var(--frame-dim);margin-top:-2px">Dead-Center Face Lock</span>
               </button>
-              <button type="button" class="tile-o" data-seg="o_layout" data-v="gameplay" aria-pressed="false">
+              <button type="button" class="tile-o" data-seg="o_layout" data-v="gameplay" aria-pressed="true">
                 <span class="lay-prev"><span class="ph"><i style="left:2px;right:2px;height:18px"></i></span></span>
                 <b>Speaker Track</b>
                 <span style="font-size:10.5px;color:var(--frame-dim);margin-top:-2px">YuNet 0.25s Whip Cut</span>
@@ -609,10 +662,10 @@ function drawAdd(variant) {
                   </div>
                   <div>
                     <div style="display:flex;align-items:center;gap:8px">
-                      <span style="font-size:14px;font-weight:800;color:var(--text);letter-spacing:-0.01em">Live TikTok 9:16 Layout & Safe Area Preview</span>
+                      <span style="font-size:14px;font-weight:800;color:var(--text);letter-spacing:-0.01em">TikTok-Style Preview · 1080 × 1920 (9:16)</span>
                       <span class="preview-live-badge"><span class="live-pulse-dot"></span>Real-Time Framing</span>
                     </div>
-                    <div style="font-size:11.5px;color:var(--dim);margin-top:2px">Interact with live safe area padding, viral yellow hook position & TikTok overlay</div>
+                    <div style="font-size:11.5px;color:var(--dim);margin-top:2px">Adjust safe areas and text placement; TikTok interface overlays can vary by device and placement.</div>
                     </div>
                   </div>
                 <div style="display:flex;gap:8px;align-items:center">
@@ -630,12 +683,13 @@ function drawAdd(variant) {
                 <div class="preview-stage-col">
                   <div class="tiktok-phone-mockup" id="composerPhoneMockup">
                     <div class="phone-dynamic-island"><span class="island-lens"></span><span class="island-mic"></span></div>
-                    
-                    <!-- Top Safe Area Overlay with Live Topic Headline Banner -->
+
+                    <div class="preview-banner-wrap" id="composerPreviewBanner">
+                      <span class="preview-banner-viral-pill">THE 'OUTLIVE' METHOD: THE 3 EXERCISES YOU NEED</span>
+                    </div>
+
+                    <!-- Top Safe Area Overlay -->
                     <div class="safe-pad-zone top" id="composerPadTop" style="height:0%;display:none">
-                      <div class="preview-banner-wrap" id="composerPreviewBanner">
-                        <span class="preview-banner-viral-pill">THE 'OUTLIVE' METHOD: THE 3 EXERCISES YOU NEED</span>
-                      </div>
                       <span class="pad-zone-tag" id="composerTagTop"><span class="tag-dot"></span>Top Safe Area: 0%</span>
                     </div>
 
@@ -687,16 +741,12 @@ function drawAdd(variant) {
                 <div class="preview-controls-col">
                   <!-- Quick Padding Presets -->
                   <div class="preset-section">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                    <div class="preset-heading-row">
                       <span class="preset-label">⚡ Quick Safe Area Presets</span>
-                      <span style="font-size:11px;color:var(--brand);font-weight:700">One-Click Optimal Padding</span>
+                      <button type="button" class="btn-pad-reset" data-act="resetcomposerpad">Reset</button>
                     </div>
                     <small class="setting-help preset-help">Keep hooks and captions clear of app UI; width figures estimate crop-to-fill framing.</small>
                     <div class="preset-pills-row">
-                      <button type="button" class="preset-pill on" data-act="setcomposerpad" data-top="0" data-bottom="0">
-                        <span class="preset-title">0% Full 9:16</span>
-                        <small>Full-height crop • 31.6% width kept</small>
-                      </button>
                       <button type="button" class="preset-pill" data-act="setcomposerpad" data-top="10" data-bottom="10">
                         <span class="preset-title">10% + 10%</span>
                         <small>80% canvas • 39.6% width kept</small>
@@ -717,7 +767,7 @@ function drawAdd(variant) {
                   </div>
 
                   <!-- Editable Top & Bottom Padding Sliders -->
-                  <div class="pad-control-grid">
+                  <div class="pad-control-grid composer-padding-grid">
                     <div class="pad-control-row">
                       <div class="pad-label-row">
                         <div class="pad-label-left">
@@ -725,11 +775,11 @@ function drawAdd(variant) {
                           <span class="pad-label">Top Padding (Viral Hook Safe Zone)</span>
                         </div>
                         <div class="pad-val-box">
-                          <input type="number" id="o_pad_top_num" class="pad-num-input" min="0" max="45" step="1" value="0">
+                          <input type="number" id="o_pad_top_num" class="pad-num-input" min="0" max="45" step="1" value="15">
                           <span class="pad-unit">%</span>
                         </div>
                       </div>
-                      <input type="range" id="o_pad_top" class="pad-slider" min="0" max="45" step="1" value="0">
+                      <input type="range" id="o_pad_top" class="pad-slider" min="0" max="45" step="1" value="15">
                       <small class="setting-help">Reserve space above the video for the headline or hook.</small>
                     </div>
 
@@ -740,14 +790,73 @@ function drawAdd(variant) {
                           <span class="pad-label">Bottom Padding (Captions & TikTok UI Safe Zone)</span>
                         </div>
                         <div class="pad-val-box">
-                          <input type="number" id="o_pad_bottom_num" class="pad-num-input" min="0" max="45" step="1" value="0">
+                          <input type="number" id="o_pad_bottom_num" class="pad-num-input" min="0" max="45" step="1" value="15">
                           <span class="pad-unit">%</span>
                         </div>
                       </div>
-                      <input type="range" id="o_pad_bottom" class="pad-slider" min="0" max="45" step="1" value="0">
+                      <input type="range" id="o_pad_bottom" class="pad-slider" min="0" max="45" step="1" value="15">
                       <small class="setting-help">Reserve space below the video for captions and platform controls.</small>
                     </div>
                   </div>
+
+                  <!-- Caption Appearance Controls (Live Preview) -->
+                  <div class="pad-control-grid caption-control-grid">
+                    <div class="caption-control-heading">
+                      <span class="caption-control-title"><span>📝</span> Caption Appearance</span>
+                      <span class="caption-live-badge">Live Preview</span>
+                    </div>
+
+                    <!-- Caption Font Size -->
+                    <div class="pad-control-row caption-size-row">
+                      <div class="pad-label-row">
+                        <div class="pad-label-left">
+                          <span class="pad-icon-dot" style="background:var(--brand)"></span>
+                          <span class="pad-label">Caption Font Size</span>
+                        </div>
+                        <div class="pad-val-box">
+                          <input type="number" id="o_caption_size_num" class="pad-num-input" min="56" max="96" step="2" value="76">
+                          <span class="pad-unit">px</span>
+                        </div>
+                      </div>
+                      <small class="setting-help">Actual render size in the exported video. Default 76px (Hormozi). Range: 56–96px.</small>
+                    </div>
+
+                    <!-- Caption Lift -->
+                    <div class="pad-control-row">
+                      <div class="pad-label-row">
+                        <div class="pad-label-left">
+                          <span class="pad-icon-dot bottom"></span>
+                          <span class="pad-label">Caption Offset from Bottom</span>
+                        </div>
+                        <div class="pad-val-box">
+                          <input type="number" id="o_caption_lift_num" class="pad-num-input" min="80" max="1000" step="10" value="460">
+                          <span class="pad-unit">px</span>
+                        </div>
+                      </div>
+                      <input type="range" id="o_caption_lift" class="pad-slider" min="80" max="1000" step="10" value="460">
+                      <small class="setting-help">Position of the caption baseline in output pixels. It stays above the bottom safe-area boundary.</small>
+                    </div>
+
+                    <!-- Headline Top Margin -->
+                    <div class="pad-control-row">
+                      <div class="pad-label-row">
+                        <div class="pad-label-left">
+                          <span class="pad-icon-dot top"></span>
+                          <span class="pad-label">Headline Margin from Top</span>
+                        </div>
+                        <div class="pad-val-box">
+                          <input type="number" id="o_headline_top_num" class="pad-num-input" min="80" max="240" step="4" value="152">
+                          <span class="pad-unit">px</span>
+                        </div>
+                      </div>
+                      <input type="range" id="o_headline_top" class="pad-slider" min="80" max="240" step="4" value="152">
+                      <small class="setting-help">How far the top hook headline sits below the very top edge of the frame (clears TikTok nav bar).</small>
+                    </div>
+                  </div>
+                  <input type="hidden" id="o_caption_size" value="76">
+                  <input type="hidden" id="o_caption_size_customized" value="0">
+                  <input type="hidden" id="o_caption_lift_customized" value="1">
+                  <input type="hidden" id="o_headline_top_customized" value="1">
 
                   <!-- High-Tech Telemetry HUD Card -->
                   <div class="telemetry-card" id="composerTelemetry">
@@ -866,7 +975,7 @@ function drawAdd(variant) {
               <small class="setting-help" id="o_clarifier_help">Reduces rumble/noise, smooths speech, and targets -14 LUFS; off keeps source voice unprocessed.</small>
             </div>
             <div class="option-toggle-item">
-              <label class="sw"><input type="checkbox" id="o_tightcut" aria-describedby="o_tightcut_help"><span>TightCut</span></label>
+              <label class="sw"><input type="checkbox" id="o_tightcut" checked aria-describedby="o_tightcut_help"><span>TightCut</span></label>
               <small class="setting-help" id="o_tightcut_help">Shortens pauses over 0.65s when word timing is available, while preserving brief breathing gaps.</small>
             </div>
             <div class="option-toggle-item">
@@ -883,10 +992,76 @@ function drawAdd(variant) {
     </form>`;
 
   updateComposerPaddingPreview(
-    Number($("#o_pad_top")?.value || 0),
-    Number($("#o_pad_bottom")?.value || 0)
+    Number($("#o_pad_top")?.value || 15),
+    Number($("#o_pad_bottom")?.value || 15)
   );
+  updateComposerCaptionPreview();
   drawAtt();
+  updateSourceActions();
+}
+
+function updateSourceActions() {
+  const fetchButton = $("#fetchSourceBtn");
+  const customButton = $("#customClipBtn");
+  const makeButton = $("#goBtn");
+  const isCustom = DRAFT.workflowMode === "custom";
+  const progress = $("#sourceFetchProgress");
+  const message = $("#sourceFetchMessage");
+  const percent = $("#sourceFetchPercent");
+  const fill = $("#sourceFetchProgressFill");
+  const track = progress?.querySelector('[role="progressbar"]');
+  $$(".workflow-option").forEach(option => {
+    const active = option.dataset.workflow === DRAFT.workflowMode;
+    option.classList.toggle("active", active);
+    option.setAttribute("aria-pressed", String(active));
+  });
+  $$(".workflow-auto-setting").forEach(setting => {
+    setting.hidden = isCustom;
+  });
+  const summary = $("#composerQuickSummary");
+  const settingsLabel = $("#workflowSettingsLabel");
+  const settingsTitle = $("#composerSettingsTitle");
+  const settingsDescription = $("#composerSettingsDescription");
+  if (summary) {
+    summary.textContent = isCustom
+      ? DRAFT.sourceProject
+        ? "Video ready · Create clips from exact timeline ranges."
+        : "Fetch your video, then choose the moments to clip."
+      : "AI finds complete, high-retention moments and prepares your clips.";
+  }
+  if (settingsLabel) settingsLabel.textContent = isCustom ? "Clip appearance & audio" : "AI & clip settings";
+  if (settingsTitle) settingsTitle.textContent = isCustom ? "Custom clip settings" : "AI clipping settings";
+  if (settingsDescription) {
+    settingsDescription.textContent = isCustom
+      ? "These visual and audio settings are applied when you generate your selected timeline clips."
+      : "Choose how AI finds moments, then customize the look and sound of your clips.";
+  }
+  if (fetchButton) {
+    fetchButton.hidden = !isCustom || Boolean(DRAFT.sourceProject);
+    fetchButton.disabled = DRAFT.fetchingSource;
+    fetchButton.innerHTML = DRAFT.fetchingSource
+      ? `<span class="source-fetch-spinner" aria-hidden="true"></span><span>Fetching…</span>`
+      : `${ic("down")} <span>Fetch video</span>`;
+  }
+  if (makeButton) {
+    makeButton.hidden = isCustom;
+    if (!DRAFT.busy) makeButton.disabled = DRAFT.fetchingSource;
+  }
+  if (customButton) customButton.hidden = !isCustom || !DRAFT.sourceProject;
+  const showProgress = DRAFT.fetchingSource || DRAFT.fetchError || (isCustom && DRAFT.sourceProject);
+  if (progress) progress.hidden = !showProgress;
+  if (message) {
+    message.textContent = DRAFT.fetchError
+      ? `Fetch failed: ${DRAFT.fetchError}`
+      : DRAFT.sourceProject
+        ? `Ready to edit · ${DRAFT.sourceProject.title}`
+        : DRAFT.fetchMessage;
+  }
+  if (percent) percent.textContent = DRAFT.fetchingSource ? `${Math.round(DRAFT.fetchProgress)}%` : "";
+  if (fill) fill.style.width = `${DRAFT.fetchProgress}%`;
+  if (track) track.setAttribute("aria-valuenow", String(Math.round(DRAFT.fetchProgress)));
+  progress?.classList.toggle("is-error", Boolean(DRAFT.fetchError));
+  progress?.classList.toggle("is-ready", Boolean(DRAFT.sourceProject));
 }
 
 function drawAtt() {
@@ -1298,7 +1473,7 @@ function updateComposerPaddingPreview(topVal, bottomVal) {
   const botPx = Math.round(1920 * (bottomVal / 100));
   const activeHPx = Math.round(1920 * (activeVal / 100));
   const centerAR = 1080 / activeHPx;
-  const layoutMode = $("#o_layout")?.value || "fit_canvas";
+  const layoutMode = $("#o_layout")?.value || "gameplay";
   const preservesFullWidth = layoutMode === "fit_canvas" || layoutMode === "blur";
   const splitScreen = layoutMode === "split";
   const fovPct = splitScreen
@@ -1400,20 +1575,97 @@ function updateComposerPaddingPreview(topVal, bottomVal) {
     }
   }
 
-  const bannerEl = $("#composerPreviewBanner");
-  const bannerInput = $("#o_hook");
-  if (bannerEl) {
-    let text = (bannerInput && bannerInput.value.trim()) ? bannerInput.value.trim().toUpperCase() : "THE REAL REASON 99% OF PEOPLE FAIL AT THIS HABIT";
-    text = text.replace(/[\[\]]/g, "").trim();
-    bannerEl.innerHTML = `<span class="preview-banner-viral-pill">${esc(text)}</span>`;
-  }
-
   document.querySelectorAll("[data-act='setcomposerpad']").forEach(pill => {
     const t = Number(pill.getAttribute("data-top"));
     const b = Number(pill.getAttribute("data-bottom"));
     pill.classList.toggle("on", t === topVal && b === bottomVal);
   });
+  updateComposerCaptionPreview();
+  restoreComposerLivePreview();
 }
+/* ============================================================ Caption Appearance Live Preview */
+function restoreComposerLivePreview() {
+  const phone = $("#composerPhoneMockup");
+  if (!phone?.classList.contains("has-exact-frame")) return;
+  phone.classList.remove("has-exact-frame");
+
+  const img = $("#composerImage");
+  if (img?.dataset.previewSrc) {
+    img.src = img.dataset.previewSrc;
+    img.style.display = img.dataset.previewDisplay || "";
+    delete img.dataset.previewSrc;
+    delete img.dataset.previewDisplay;
+  }
+  const video = $("#composerVideo");
+  if (video?.dataset.previewDisplay !== undefined) {
+    video.style.display = video.dataset.previewDisplay;
+    delete video.dataset.previewDisplay;
+  }
+  updateComposerCaptionPreview();
+}
+
+function updateComposerCaptionPreview() {
+  const styleKey = $("#o_style")?.value || "clean";
+  const captionStyles = {
+    hormozi: { fontSize: 76, font: "Impact, 'Arial Black', sans-serif", accent: "#FFE500", color: "#FFFFFF" },
+    hype: { fontSize: 72, font: "Anton, 'Arial Black', sans-serif", accent: "#00FF66", color: "#FFFFFF" },
+    cyber: { fontSize: 70, font: "Geist, sans-serif", accent: "#FF007F", color: "#00E5FF" },
+    clean: { fontSize: 68, font: "Poppins, sans-serif", accent: "#FFB800", color: "#FFFFFF" }
+  };
+  const selectedStyle = captionStyles[styleKey] || captionStyles.hormozi;
+  const sizeCustomized = $("#o_caption_size_customized")?.value === "1";
+  const sizeInput = $("#o_caption_size");
+  const fontSize = sizeCustomized
+    ? Number(sizeInput?.value) || selectedStyle.fontSize
+    : selectedStyle.fontSize;
+  const lift        = Number($("#o_caption_lift")?.value)  || 460;
+  const headlineTop = Number($("#o_headline_top")?.value)  || 152;
+
+  const phone = $("#composerPhoneMockup");
+  const scale = phone ? phone.clientWidth / 1080 : 0.25;
+  const topPad = Number($("#o_pad_top")?.value || 15);
+  const bottomPad = Number($("#o_pad_bottom")?.value || 15);
+  const effectiveCaptionBottom = Math.max(lift, Math.round(1920 * bottomPad / 100) + 10);
+  const effectiveHeadlineTop = Math.max(headlineTop, Math.round(1920 * topPad / 100) + 20);
+
+  // ── Caption chip font-size ──────────────────────────────────
+  const capChip = document.querySelector("#composerPreviewCaptions .preview-caption-chip");
+  if (capChip) {
+    capChip.style.fontSize = Math.round(fontSize * scale) + "px";
+    capChip.style.fontFamily = selectedStyle.font;
+    capChip.style.color = selectedStyle.color;
+    const accent = $("b", capChip);
+    if (accent) accent.style.color = selectedStyle.accent;
+  }
+
+  // ── Caption wrap bottom offset ──────────────────────────────
+  const capWrap = $("#composerPreviewCaptions");
+  if (capWrap) {
+    const activeBottomOffset = effectiveCaptionBottom - Math.round(1920 * bottomPad / 100);
+    capWrap.style.bottom = Math.round(activeBottomOffset * scale) + "px";
+    capWrap.style.display = phone?.classList.contains("has-exact-frame") || $("#o_captions")?.checked === false ? "none" : "";
+  }
+
+  // ── Headline banner top position ────────────────────────────
+  // .preview-banner-wrap is absolute inside .tiktok-phone-mockup
+  // headlineTop is in render-pixels; scale to preview-pixels
+  const bannerWrap = $("#composerPreviewBanner");
+  if (bannerWrap) {
+    bannerWrap.style.top = Math.round(effectiveHeadlineTop * scale) + "px";
+    bannerWrap.style.display = phone?.classList.contains("has-exact-frame") || $("#o_captions")?.checked === false ? "none" : "";
+  }
+
+  // ── Sync number inputs ──────────────────────────────────────
+  const sizeNum = $("#o_caption_size_num");
+  if (!sizeCustomized && sizeInput) sizeInput.value = selectedStyle.fontSize;
+  if (sizeNum && document.activeElement !== sizeNum) sizeNum.value = fontSize;
+  const liftNum = $("#o_caption_lift_num");
+  if (liftNum && document.activeElement !== liftNum) liftNum.value = lift;
+  const topNum  = $("#o_headline_top_num");
+  if (topNum  && document.activeElement !== topNum)  topNum.value  = headlineTop;
+  restoreComposerLivePreview();
+}
+
 /* ============================================================ Clip Editor Dialog */
 function closeClipPreview() {
   const dlg = $("#clipPreviewDlg");
@@ -1569,6 +1821,7 @@ function openClip(jid, cid) {
   const j = S.jobs.find(x => x.id === jid);
   const c = j?.clips.find(x => x.id === cid);
   if (!c) return;
+  const topCaption = c.top_caption || c.hook || c.title || "";
 
   closeClipPreview();
   const dlg = $("#clipdlg");
@@ -1722,10 +1975,24 @@ function openClip(jid, cid) {
         <!-- TAB 1: VIDEO & FRAMING -->
         <div class="modal-tab-pane active" id="pane_modaltab_video">
           <!-- Hook Text & Caption Style -->
-          <div class="modal-field-group">
-            <label class="f">Top Safe-Area Hook Banner (6–12 words recommended)
-              <input id="ed_hook" value="${esc(c.hook || c.title || "")}" maxlength="140" placeholder="e.g. THE REAL REASON 99% OF PEOPLE FAIL AT THIS...">
-            </label>
+          <div class="modal-field-group clip-hook-editor">
+            <div class="clip-hook-editor-head">
+              <div>
+                <label class="clip-hook-label" for="ed_hook">On-video top caption</label>
+                <p class="clip-hook-help">A short, clip-specific hook. Aim for 5–10 words and keep it true to the conversation.</p>
+              </div>
+              <button type="button" class="btn sm clip-hook-generate" data-act="aihooks">
+                ✨ Generate ideas
+              </button>
+            </div>
+            <textarea id="ed_hook" class="clip-hook-input" rows="2" maxlength="90"
+              aria-describedby="ed_hook_help ed_hook_count"
+              placeholder="Write a concise hook for this clip...">${esc(topCaption)}</textarea>
+            <div class="clip-hook-meta">
+              <span id="ed_hook_help">This caption belongs to this clip only.</span>
+              <span id="ed_hook_count">${topCaption.length}/90</span>
+            </div>
+            <div id="ai_hooks_panel" class="clip-hook-suggestions" style="display:none"></div>
           </div>
 
           <div class="two">
@@ -1765,9 +2032,6 @@ function openClip(jid, cid) {
             <div class="preset-section" style="margin-bottom:10px">
               <span class="preset-label">Quick Presets:</span>
               <div class="preset-pills-row">
-                <button type="button" class="preset-pill ${topPad===0&&bottomPad===0?'on':''}" data-act="seteditorpad" data-top="0" data-bottom="0">
-                  <span class="preset-title">0% Full</span><small>Max Zoom</small>
-                </button>
                 <button type="button" class="preset-pill ${topPad===10&&bottomPad===10?'on':''}" data-act="seteditorpad" data-top="10" data-bottom="10">
                   <span class="preset-title">10% + 10%</span><small>80% Area</small>
                 </button>
@@ -2563,15 +2827,18 @@ const TL_STATE = {
   projectId: null,
   project: null,
   duration: 600,
+  timelineDuration: 1,
   fps: 30,
   width: 1080,
   height: 1920,
+  mode: "individual",
   saveStatus: "Saved",
   isDirty: false,
   clipboard: null,
   tracks: [],
   clips: [],
   activeClipIdx: 0,
+  selectedClipIds: [],
   activeTab: "cuts",
   zoom: 1.0,
   isPlaying: false,
@@ -2579,7 +2846,31 @@ const TL_STATE = {
   showTikTokGuides: false,
   volume: 1.0,
   isMuted: false,
+  isCustomProject: false,
+  defaultClipSettings: {
+    subtitle_style: "hormozi",
+    layout_mode: "speaker_focus",
+    top_padding: 0,
+    bottom_padding: 0,
+    canvas_top_space: 450,
+    canvas_bg: "solid_black",
+    color_preset: "none",
+    watermark: "",
+    watermark_position: "top_right",
+    inject_emojis: true
+  },
+  selectionStart: 0,
+  selectionEnd: 10,
+  selectionActive: false,
+  playheadSourceTime: 0,
+  studioSettings: {
+    voice_clarifier: true,
+    pitch_preset: "none",
+    bgm_track: "none",
+    bgm_volume: 0.12
+  },
   dragTarget: null,
+  suppressClickClipId: null,
   _animFrame: null,
   _undoStack: [],
   _redoStack: []
@@ -2591,6 +2882,204 @@ function fmtTimecode(sec) {
   const remSec = (s % 60).toFixed(1);
   const padSec = Number(remSec) < 10 ? "0" + remSec : remSec;
   return `${m}:${padSec}`;
+}
+
+function fmtPreciseTime(sec) {
+  const totalMs = Math.max(0, Math.round((Number(sec) || 0) * 1000));
+  const hours = Math.floor(totalMs / 3600000);
+  const minutes = Math.floor((totalMs % 3600000) / 60000);
+  const seconds = Math.floor((totalMs % 60000) / 1000);
+  const millis = totalMs % 1000;
+  const pad = (value, width = 2) => String(value).padStart(width, "0");
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}.${pad(millis, 3)}`;
+}
+
+function parsePreciseTime(value) {
+  const match = String(value || "").trim().match(/^(\d{1,3}):([0-5]\d):([0-5]\d)(?:\.(\d{1,3}))?$/);
+  if (!match) return null;
+  const millis = Number((match[4] || "").padEnd(3, "0"));
+  return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) + millis / 1000;
+}
+
+function ccSourceStart(clip) {
+  return Math.max(0, Number(clip?.sourceInSec ?? clip?.sourceStartSec ?? clip?.start ?? 0) || 0);
+}
+
+function ccSourceEnd(clip) {
+  return Math.max(ccSourceStart(clip), Number(clip?.sourceOutSec ?? clip?.sourceEndSec ?? clip?.end ?? 0) || 0);
+}
+
+function ccClipDuration(clip) {
+  return Math.max(0, ccSourceEnd(clip) - ccSourceStart(clip));
+}
+
+function ccTimelineStart(clip) {
+  return Math.max(0, Number(clip?.timelineStartSec ?? clip?.timelineStart ?? 0) || 0);
+}
+
+function ccSetSourceRange(clip, start, end) {
+  clip.start = start;
+  clip.end = end;
+  clip.sourceInSec = start;
+  clip.sourceOutSec = end;
+  clip.timelineDurationSec = Math.max(0, end - start);
+}
+
+function ccReflowTimeline() {
+  const activeClipId = TL_STATE.clips[TL_STATE.activeClipIdx]?.id;
+  const selectedIds = new Set(TL_STATE.selectedClipIds || []);
+  let timelineEnd = 0;
+  TL_STATE.clips.forEach(clip => {
+    const start = Math.min(TL_STATE.duration, ccSourceStart(clip));
+    const end = Math.min(TL_STATE.duration, Math.max(start, ccSourceEnd(clip)));
+    const timelineStart = Math.max(0, Number(clip.timelineStartSec ?? clip.timelineStart ?? 0) || 0);
+    ccSetSourceRange(clip, start, end);
+    clip.timelineStartSec = framesToSec(secToFrames(timelineStart));
+  });
+  TL_STATE.clips.sort((a, b) => ccTimelineStart(a) - ccTimelineStart(b));
+  TL_STATE.activeClipIdx = activeClipId
+    ? Math.max(0, TL_STATE.clips.findIndex(clip => clip.id === activeClipId))
+    : Math.min(TL_STATE.activeClipIdx, Math.max(0, TL_STATE.clips.length - 1));
+  TL_STATE.selectedClipIds = TL_STATE.clips
+    .filter(clip => selectedIds.has(clip.id))
+    .map(clip => clip.id);
+  if (!TL_STATE.selectedClipIds.length && TL_STATE.clips[TL_STATE.activeClipIdx]) {
+    TL_STATE.selectedClipIds = [TL_STATE.clips[TL_STATE.activeClipIdx].id];
+  }
+  TL_STATE.clips.forEach(clip => {
+    clip.timelineStartSec = framesToSec(secToFrames(ccSourceStart(clip)));
+  });
+  TL_STATE.timelineDuration = Math.max(
+    TL_STATE.duration + 180,
+    ...TL_STATE.clips.map(clip => ccTimelineStart(clip) + ccClipDuration(clip))
+  );
+}
+
+function ccCompactTimeline(clips) {
+  let cursor = 0;
+  return [...clips]
+    .sort((a, b) => ccTimelineStart(a) - ccTimelineStart(b))
+    .map(clip => {
+      const copy = { ...clip };
+      copy.timelineStartSec = framesToSec(secToFrames(cursor));
+      cursor += ccClipDuration(copy);
+      return copy;
+    });
+}
+
+function ccTimelineToSource(time) {
+  if (!TL_STATE.clips.length) {
+    return { clipIdx: -1, sourceTime: Math.max(0, Math.min(TL_STATE.duration, time)) };
+  }
+  const position = Math.max(0, Number(time) || 0);
+  const containing = TL_STATE.clips.findIndex(clip =>
+    position >= ccTimelineStart(clip) &&
+    position <= ccTimelineStart(clip) + ccClipDuration(clip)
+  );
+  if (containing >= 0) {
+    const clip = TL_STATE.clips[containing];
+    return {
+      clipIdx: containing,
+      sourceTime: ccSourceStart(clip) + position - ccTimelineStart(clip)
+    };
+  }
+  let nearest = null;
+  TL_STATE.clips.forEach((clip, clipIdx) => {
+    const start = ccTimelineStart(clip);
+    const end = start + ccClipDuration(clip);
+    const candidate = position < start
+      ? { clipIdx, timelineTime: start, sourceTime: ccSourceStart(clip) }
+      : { clipIdx, timelineTime: end, sourceTime: ccSourceEnd(clip) };
+    if (!nearest || Math.abs(candidate.timelineTime - position) < Math.abs(nearest.timelineTime - position)) {
+      nearest = candidate;
+    }
+  });
+  return nearest;
+}
+
+function ccSeekTimeline(time, updateSelection = true) {
+  const sourceTime = Math.max(0, Math.min(TL_STATE.duration, Number(time) || 0));
+  TL_STATE.playheadSourceTime = sourceTime;
+  const video = document.getElementById("ccVideo");
+  if (video) video.currentTime = sourceTime;
+  ccUpdatePreviewOverlays();
+  ccRefreshTracks();
+  if (updateSelection) ccRefreshInspector();
+}
+
+function ccSetSelectionAround(time) {
+  const center = framesToSec(secToFrames(Math.max(0, Math.min(TL_STATE.duration, time))));
+  const range = Math.min(10, TL_STATE.duration);
+  let start = center - range / 2;
+  let end = center + range / 2;
+  if (start < 0) { end -= start; start = 0; }
+  if (end > TL_STATE.duration) { start -= end - TL_STATE.duration; end = TL_STATE.duration; }
+  TL_STATE.selectionStart = Math.max(0, framesToSec(secToFrames(start)));
+  TL_STATE.selectionEnd = Math.max(TL_STATE.selectionStart + 3, framesToSec(secToFrames(end)));
+  if (TL_STATE.selectionEnd > TL_STATE.duration) {
+    TL_STATE.selectionEnd = TL_STATE.duration;
+    TL_STATE.selectionStart = Math.max(0, TL_STATE.selectionEnd - range);
+  }
+  TL_STATE.selectionActive = true;
+  ccSeekTimeline(center);
+  ccRefreshTracks();
+}
+
+function ccMakeClipFromSelection() {
+  if (!TL_STATE.selectionActive) {
+    toast("Select a range on the source timeline first", "bad");
+    return;
+  }
+  const start = framesToSec(secToFrames(TL_STATE.selectionStart));
+  const end = framesToSec(secToFrames(TL_STATE.selectionEnd));
+  if (end - start < 3) {
+    toast("Clip duration must be at least 3 seconds", "bad");
+    return;
+  }
+  ccSaveUndo();
+  const clip = {
+    ...TL_STATE.defaultClipSettings,
+    id: ccCreateClipId(),
+    title: `Clip ${TL_STATE.clips.length + 1}`,
+    hook: "",
+    virality_score: 85,
+    audioVolume: 1
+  };
+  ccSetSourceRange(clip, start, end);
+  clip.timelineStartSec = start;
+  TL_STATE.clips.push(clip);
+  TL_STATE.clips.sort((a, b) => ccSourceStart(a) - ccSourceStart(b));
+  TL_STATE.activeClipIdx = TL_STATE.clips.findIndex(item => item.id === clip.id);
+  TL_STATE.selectedClipIds = [clip.id];
+  ccReflowTimeline();
+  ccMarkDirty();
+  toast(`Clip created · ${fmtTimecode(end - start)}`, "ok");
+  ccRefreshTracks();
+  ccRefreshInspector();
+}
+
+function ccCreateClipId() {
+  return globalThis.crypto?.randomUUID
+    ? `clip_${globalThis.crypto.randomUUID()}`
+    : `clip_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function ccCurrentTimelineTime() {
+  const video = document.getElementById("ccVideo");
+  return video ? Math.max(0, Math.min(TL_STATE.duration, video.currentTime || 0)) : TL_STATE.playheadSourceTime;
+}
+
+function ccSnapTimelineTime(value, excludedClipId) {
+  const snapDistance = Math.max(0.08, 8 / (60 * TL_STATE.zoom));
+  const anchors = [0];
+  TL_STATE.clips.forEach(clip => {
+    if (clip.id === excludedClipId) return;
+    anchors.push(ccTimelineStart(clip));
+    anchors.push(ccTimelineStart(clip) + ccClipDuration(clip));
+  });
+  const nearest = anchors.reduce((best, anchor) =>
+    Math.abs(anchor - value) < Math.abs(best - value) ? anchor : best, value);
+  return Math.abs(nearest - value) <= snapDistance ? nearest : value;
 }
 
 function fmtFrameTimecode(frames) {
@@ -2614,18 +3103,27 @@ function framesToSec(frames, fps = TL_STATE.fps) {
 }
 
 function buildEditorProject() {
+  ccReflowTimeline();
   return {
+    schemaVersion: 2,
+    mode: TL_STATE.mode,
     projectId: TL_STATE.projectId,
     title: document.getElementById("ccProjectTitle")?.value || TL_STATE.project?.title || "Untitled Project",
     fps: TL_STATE.fps,
     width: TL_STATE.width,
     height: TL_STATE.height,
-    durationFrames: secToFrames(TL_STATE.duration),
+    durationFrames: secToFrames(TL_STATE.timelineDuration),
+    sourceDurationSec: TL_STATE.duration,
+    timelineDurationSec: TL_STATE.timelineDuration,
     tracks: TL_STATE.tracks,
     clips: TL_STATE.clips,
     settings: {
       aspectRatio: `${TL_STATE.width}:${TL_STATE.height}`,
-      resolution: `${TL_STATE.width}x${TL_STATE.height}`
+      resolution: `${TL_STATE.width}x${TL_STATE.height}`,
+      previewVolume: TL_STATE.volume,
+      previewMuted: TL_STATE.isMuted,
+      ...TL_STATE.defaultClipSettings,
+      ...TL_STATE.studioSettings
     }
   };
 }
@@ -2685,10 +3183,14 @@ async function ccSaveEditorProject(manual = false, force = false) {
 }
 
 function ccSaveUndo() {
-  TL_STATE._undoStack.push(JSON.stringify(TL_STATE.clips));
+  TL_STATE._undoStack.push(JSON.stringify({
+    clips: TL_STATE.clips,
+    tracks: TL_STATE.tracks,
+    mode: TL_STATE.mode,
+    activeClipId: TL_STATE.clips[TL_STATE.activeClipIdx]?.id
+  }));
   if (TL_STATE._undoStack.length > 100) TL_STATE._undoStack.shift();
   TL_STATE._redoStack = [];
-  ccMarkDirty();
 }
 
 function ccSetZoom(zoom, anchorTime) {
@@ -2725,7 +3227,7 @@ function ccZoomToFit() {
   const viewport = document.getElementById("ccTracksViewport");
   if (!viewport) return;
   const availableWidth = Math.max(160, viewport.clientWidth - 48);
-  ccSetZoom(availableWidth / Math.max(1, TL_STATE.duration) / 60);
+  ccSetZoom(availableWidth / Math.max(1, TL_STATE.timelineDuration) / 60);
   viewport.scrollLeft = 0;
 }
 
@@ -2734,8 +3236,8 @@ function ccZoomToSelection() {
   const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
   if (!viewport || !clip) return;
   const availableWidth = Math.max(160, viewport.clientWidth - 48);
-  const selectedDuration = Math.max(1 / TL_STATE.fps, clip.end - clip.start);
-  ccSetZoom(availableWidth / selectedDuration / 60, clip.start);
+  const selectedDuration = Math.max(1 / TL_STATE.fps, ccClipDuration(clip));
+  ccSetZoom(availableWidth / selectedDuration / 60, ccTimelineStart(clip));
 }
 
 function ccUpdatePreviewOverlays() {
@@ -2744,7 +3246,13 @@ function ccUpdatePreviewOverlays() {
   const banner = document.getElementById("ccBannerOverlay");
   const subtitle = document.getElementById("ccSubtitleOverlay");
   const feedCaption = document.getElementById("ccFeedCaption");
-  if (!clip || !video || !banner || !subtitle) return;
+  if (!video || !banner || !subtitle) return;
+  if (!clip) {
+    banner.style.display = "none";
+    subtitle.innerHTML = "";
+    if (feedCaption) feedCaption.textContent = "";
+    return;
+  }
 
   banner.textContent = clip.hook || "";
   banner.style.display = clip.hook ? "" : "none";
@@ -2753,7 +3261,7 @@ function ccUpdatePreviewOverlays() {
   else banner.style.fontWeight = "900";
   if (feedCaption) feedCaption.textContent = clip.title || TL_STATE.project?.title || "Your video caption";
 
-  const currentTime = video.currentTime || clip.start;
+  const currentTime = video.currentTime || ccSourceStart(clip);
   const word = (clip.words || []).find(item =>
     Number(item.start) <= currentTime && Number(item.end) >= currentTime
   );
@@ -2787,8 +3295,30 @@ async function openTimelineEditor(projectId) {
 
     TL_STATE.projectId = projectId;
     TL_STATE.project = proj;
-    TL_STATE.duration = Math.max(10.0, Number(proj.duration || 600));
+    TL_STATE.isCustomProject = !Array.isArray(proj.clips) || proj.clips.length === 0;
+    TL_STATE.duration = Math.max(1.0, Number(proj.duration || 600));
     const saved = proj.editor_project;
+    TL_STATE.defaultClipSettings = {
+      subtitle_style: saved?.settings?.subtitle_style || "hormozi",
+      layout_mode: saved?.settings?.layout_mode || "speaker_focus",
+      top_padding: Number(saved?.settings?.top_padding ?? 0),
+      bottom_padding: Number(saved?.settings?.bottom_padding ?? 0),
+      canvas_top_space: Number(saved?.settings?.canvas_top_space ?? 450),
+      canvas_bg: saved?.settings?.canvas_bg || "solid_black",
+      color_preset: saved?.settings?.color_preset || "none",
+      watermark: saved?.settings?.watermark || "",
+      watermark_position: saved?.settings?.watermark_position || "top_right",
+      inject_emojis: saved?.settings?.inject_emojis !== false
+    };
+    TL_STATE.studioSettings = {
+      voice_clarifier: saved?.settings?.voice_clarifier !== false,
+      pitch_preset: saved?.settings?.pitch_preset || "none",
+      bgm_track: saved?.settings?.bgm_track || "none",
+      bgm_volume: Number(saved?.settings?.bgm_volume ?? 0.12)
+    };
+    TL_STATE.mode = saved?.mode === "sequence" ? "sequence" : "individual";
+    TL_STATE.volume = Math.max(0, Math.min(1, Number(saved?.settings?.previewVolume ?? 1)));
+    TL_STATE.isMuted = saved?.settings?.previewMuted === true;
     TL_STATE.fps = Number(saved?.fps || 30);
     TL_STATE.width = Number(saved?.width || 1080);
     TL_STATE.height = Number(saved?.height || 1920);
@@ -2797,20 +3327,42 @@ async function openTimelineEditor(projectId) {
     TL_STATE.isPlaying = false;
     TL_STATE.isLooping = false;
     TL_STATE.showTikTokGuides = false;
+    TL_STATE.selectionActive = false;
+    TL_STATE.selectionStart = 0;
+    TL_STATE.selectionEnd = Math.min(10, TL_STATE.duration);
+    TL_STATE.playheadSourceTime = 0;
     TL_STATE._undoStack = [];
     TL_STATE._redoStack = [];
 
     if (saved?.tracks) {
-      TL_STATE.tracks = saved.tracks;
+      TL_STATE.tracks = saved.tracks.map((track, i) => ({
+        ...track,
+        id: track.id || `track-${i + 1}`,
+        visible: track.visible !== false,
+        muted: track.muted === true,
+        locked: track.locked === true
+      }));
       const savedClips = saved.clips || [];
-      TL_STATE.clips = savedClips.length ? savedClips.map((c, i) => ({
-        ...c,
-        id: c.id || `clip_${i + 1}`,
-        start: Math.max(0, Number(c.start ?? c.sourceInSec ?? 0)),
-        end: Math.min(TL_STATE.duration, Number(c.end ?? (c.sourceInSec || 0) + (c.durationSec || 30))),
-        title: c.title || c.topic || c.name || `Clip ${i + 1}`,
-        hook: c.hook || c.title || ""
-      })) : [];
+      let timelineCursor = 0;
+      TL_STATE.clips = savedClips.length ? savedClips.map((c, i) => {
+        const sourceStart = Math.max(0, Number(c.sourceInSec ?? c.sourceStartSec ?? c.start ?? 0));
+        const sourceEnd = Math.min(
+          TL_STATE.duration,
+          Number(c.sourceOutSec ?? c.sourceEndSec ?? c.end ?? sourceStart + (c.durationSec || 30))
+        );
+        const duration = Math.max(0, sourceEnd - sourceStart);
+        const timelineStart = Number(c.timelineStartSec ?? c.timelineStart ?? timelineCursor);
+        timelineCursor = timelineStart + duration;
+        const clip = {
+          ...c,
+          id: c.id || `clip_${i + 1}`,
+          title: c.title || c.topic || c.name || `Clip ${i + 1}`,
+          hook: c.hook || c.title || ""
+        };
+        ccSetSourceRange(clip, sourceStart, sourceEnd);
+        clip.timelineStartSec = timelineStart;
+        return clip;
+      }) : [];
     } else {
       TL_STATE.tracks = [
         { id: "video-main", type: "video", name: "Main Video", order: 0, visible: true, muted: false, locked: false, clips: [] },
@@ -2820,33 +3372,42 @@ async function openTimelineEditor(projectId) {
       ];
     }
 
-    if ((!saved?.tracks || !TL_STATE.clips.length) && proj.clips && proj.clips.length > 0) {
-      TL_STATE.clips = proj.clips.map((c, i) => ({
-        id: c.id || `clip_${i + 1}`,
-        start: Math.max(0, Number(c.start !== undefined ? c.start : (c.start_sec !== undefined ? c.start_sec : (i * 60)))),
-        end: Math.min(TL_STATE.duration, Number(c.end !== undefined ? c.end : (c.end_sec !== undefined ? c.end_sec : ((i * 60) + 45)))),
-        title: c.title || c.topic || `Clip ${i + 1}`,
-        hook: c.hook || c.title || "",
-        subtitle_style: c.subtitle_style || "hormozi",
-        layout_mode: c.layout_mode || "speaker_focus",
-        top_padding: Number(c.top_padding || 0),
-        bottom_padding: Number(c.bottom_padding || 0),
-        canvas_top_space: Number(c.canvas_top_space || 450),
-        word_case: c.word_case || "upper",
-        words: Array.isArray(c.words) ? c.words : [],
-        full_transcript: c.full_transcript || "",
-        virality_score: Number(c.virality_score || 92)
-      }));
-    } else {
-      TL_STATE.clips = [{
-        id: "clip_1", start: 0, end: Math.min(60, TL_STATE.duration),
-        title: "Viral Highlight 1", hook: "PODCAST HIGHLIGHT",
-        subtitle_style: "hormozi", layout_mode: "speaker_focus",
-        top_padding: 0, bottom_padding: 0, canvas_top_space: 450, virality_score: 92
-      }];
+    if (!TL_STATE.clips.length && proj.clips && proj.clips.length > 0) {
+      let timelineCursor = 0;
+      TL_STATE.clips = proj.clips.map((c, i) => {
+        const sourceStart = Math.max(0, Number(c.start ?? c.start_sec ?? 0));
+        const sourceEnd = Math.min(
+          TL_STATE.duration,
+          Number(c.end ?? c.end_sec ?? sourceStart + 45)
+        );
+        const duration = Math.max(0, sourceEnd - sourceStart);
+        const clip = {
+          id: c.id || `clip_${i + 1}`,
+          title: c.title || c.topic || `Clip ${i + 1}`,
+          hook: c.hook || c.title || "",
+          subtitle_style: c.subtitle_style || "hormozi",
+          layout_mode: c.layout_mode || "speaker_focus",
+          top_padding: Number(c.top_padding || 0),
+          bottom_padding: Number(c.bottom_padding || 0),
+          canvas_top_space: Number(c.canvas_top_space || 450),
+          word_case: c.word_case || "upper",
+          inject_emojis: c.inject_emojis !== false,
+          words: Array.isArray(c.words) ? c.words : [],
+          full_transcript: c.full_transcript || "",
+          virality_score: Number(c.virality_score || 92),
+          audioVolume: Number(c.audioVolume ?? 1)
+        };
+        ccSetSourceRange(clip, sourceStart, sourceEnd);
+        clip.timelineStartSec = timelineCursor;
+        timelineCursor += duration;
+        return clip;
+      });
     }
 
+    TL_STATE.clips.sort((a, b) => ccTimelineStart(a) - ccTimelineStart(b));
+    ccReflowTimeline();
     TL_STATE.activeClipIdx = 0;
+    TL_STATE.selectedClipIds = TL_STATE.clips[0] ? [TL_STATE.clips[0].id] : [];
     renderCapCutStudio();
 
     const dlg = $("#timelinedlg");
@@ -2860,51 +3421,51 @@ async function openTimelineEditor(projectId) {
 /* ---- Sub-inspector panels ---- */
 function renderSubInspector(tab) {
   const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
-  if (!clip && tab === "cuts") return `<div class="cc-insp-empty">No clips yet. Add a clip below.</div>`;
+  if (!clip) {
+    return `<div class="cc-insp-empty">
+      <strong>No clip selected</strong>
+      <span>Add a source range to start editing.</span>
+      <button class="cc-insp-add-btn" data-act="cc_add_clip">＋ Add clip</button>
+    </div>`;
+  }
 
   if (tab === "cuts") {
-    const dur = Math.max(0, clip.end - clip.start).toFixed(1);
+    const dur = ccClipDuration(clip);
     return `
-    <div class="cc-insp-section">
-      <div class="cc-insp-label">📋 Clip ${TL_STATE.activeClipIdx + 1} of ${TL_STATE.clips.length}</div>
-      <input class="cc-insp-title-input" data-field="title" value="${esc(clip.title)}" placeholder="Clip title…" />
+    <div class="cc-insp-section cc-property-heading">
+      <div class="cc-insp-label">CLIP ${TL_STATE.activeClipIdx + 1} OF ${TL_STATE.clips.length}</div>
+      <input class="cc-insp-title-input" data-field="title" value="${esc(clip.title)}" placeholder="Clip name" aria-label="Clip name" />
     </div>
-    <div class="cc-insp-section">
-      <div class="cc-insp-label">⏱ Start Time</div>
-      <div class="cc-bound-row">
-        <button class="cc-bound-btn" data-act="cc_adj_bound" data-type="start" data-delta="-5">-5s</button>
-        <button class="cc-bound-btn" data-act="cc_adj_bound" data-type="start" data-delta="-1">-1s</button>
-        <span class="cc-timecode-pill">${fmtTimecode(clip.start)}</span>
-        <button class="cc-bound-btn" data-act="cc_adj_bound" data-type="start" data-delta="1">+1s</button>
-        <button class="cc-bound-btn" data-act="cc_adj_bound" data-type="start" data-delta="5">+5s</button>
-      </div>
-      <button class="cc-ph-set-btn" data-act="cc_set_bound_playhead" data-type="start">⏱ Set to Playhead</button>
+    <div class="cc-insp-section cc-timing-fields">
+      <div class="cc-insp-label">SOURCE RANGE <span>HH:MM:SS.mmm</span></div>
+      <label>In
+        <input class="cc-time-input" data-time-field="sourceStart" value="${fmtPreciseTime(ccSourceStart(clip))}" inputmode="numeric" aria-label="Source in time">
+      </label>
+      <label>Out
+        <input class="cc-time-input" data-time-field="sourceEnd" value="${fmtPreciseTime(ccSourceEnd(clip))}" inputmode="numeric" aria-label="Source out time">
+      </label>
+      <label>Duration
+        <input class="cc-time-input" data-time-field="duration" type="number" min="3" max="${Math.max(3, TL_STATE.duration - ccSourceStart(clip))}" step="${(1 / TL_STATE.fps).toFixed(4)}" value="${dur.toFixed(3)}" aria-label="Clip duration in seconds">
+      </label>
+      <label>Timeline position
+        <input class="cc-time-input" data-time-field="timelineStart" value="${fmtPreciseTime(ccTimelineStart(clip))}" inputmode="numeric" aria-label="Timeline position">
+      </label>
     </div>
-    <div class="cc-insp-section">
-      <div class="cc-insp-label">⏱ End Time</div>
-      <div class="cc-bound-row">
-        <button class="cc-bound-btn" data-act="cc_adj_bound" data-type="end" data-delta="-5">-5s</button>
-        <button class="cc-bound-btn" data-act="cc_adj_bound" data-type="end" data-delta="-1">-1s</button>
-        <span class="cc-timecode-pill">${fmtTimecode(clip.end)}</span>
-        <button class="cc-bound-btn" data-act="cc_adj_bound" data-type="end" data-delta="1">+1s</button>
-        <button class="cc-bound-btn" data-act="cc_adj_bound" data-type="end" data-delta="5">+5s</button>
-      </div>
-      <button class="cc-ph-set-btn" data-act="cc_set_bound_playhead" data-type="end">⏱ Set to Playhead</button>
+    <div class="cc-insp-section cc-clip-actions">
+      <button class="cc-insp-add-btn" data-act="cc_add_clip">＋ Add range</button>
+      <button class="cc-tool-btn" data-act="cc_duplicate_clip">Duplicate</button>
+      <button class="cc-insp-del-btn" data-act="cc_del_clip">Delete</button>
     </div>
-    <div class="cc-insp-section">
-      <div class="cc-insp-label">📊 Duration: <strong style="color:var(--brand)">${dur}s</strong>
-        <span class="cc-viral-badge" style="background:${clip.virality_score>=85?'#ff4444':'#f97316'}">${clip.virality_score}% Viral</span>
-      </div>
-    </div>
-    <div class="cc-insp-section" style="margin-top:auto;display:flex;gap:8px">
-      <button class="cc-insp-add-btn" data-act="cc_add_clip">＋ Add Clip</button>
-      <button class="cc-insp-del-btn" data-act="cc_del_clip">🗑 Remove</button>
+    <div class="cc-insp-section cc-clip-meta">
+      <span>Source ${fmtTimecode(ccSourceStart(clip))} – ${fmtTimecode(ccSourceEnd(clip))}</span>
+      ${Number.isFinite(Number(clip.virality_score)) ? `<span class="cc-viral-badge">${Number(clip.virality_score)}% score</span>` : ""}
     </div>`;
   }
 
   if (tab === "captions") {
-    const ss = clip ? clip.subtitle_style : "hormozi";
-    const wordCase = clip ? (clip.word_case || "upper") : "upper";
+    const ss = clip.subtitle_style || "hormozi";
+    const wordCase = clip.word_case || "upper";
+    const injectEmojis = clip.inject_emojis !== false;
     return `
     <div class="cc-insp-section">
       <div class="cc-insp-label">💬 Caption Style</div>
@@ -2924,7 +3485,7 @@ function renderSubInspector(tab) {
     </div>
     <div class="cc-insp-section">
       <div class="cc-insp-label">😄 Inject Emojis</div>
-      <label class="cc-toggle"><input type="checkbox" data-field="inject_emojis"> <span>Auto-add emojis</span></label>
+      <label class="cc-toggle"><input type="checkbox" data-field="inject_emojis" ${injectEmojis ? "checked" : ""}> <span>Auto-add emojis</span></label>
     </div>
     <div class="cc-caption-preview">
       <span style="font-weight:900;font-size:20px;text-transform:uppercase;color:#fff;text-shadow:2px 2px 0 #000">CAPTION PREVIEW</span>
@@ -2932,40 +3493,29 @@ function renderSubInspector(tab) {
   }
 
   if (tab === "hooks") {
-    const hook = clip ? clip.hook : "";
-    const hookStyle = clip ? (clip.hook_style || "yellow") : "yellow";
+    const hook = clip.hook || "";
     return `
     <div class="cc-insp-section">
       <div class="cc-insp-label">🎯 Hook Banner Text</div>
       <textarea class="cc-textarea" data-field="hook" rows="3" placeholder="Enter hook text…">${esc(hook)}</textarea>
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">🎨 Banner Style</div>
-      ${["yellow","red","cyan","minimal"].map(s => `
-        <label class="cc-style-chip hook-style-${s} ${hookStyle===s?'active':''}">
-          <input type="radio" name="hook_style" value="${s}" ${hookStyle===s?'checked':''} data-field="hook_style" style="display:none">
-          ${s.charAt(0).toUpperCase()+s.slice(1)}
-        </label>`).join('')}
-    </div>
-    <div class="cc-insp-section">
-      <div class="cc-insp-label">🔤 Font Weight</div>
-      <label class="cc-toggle"><input type="checkbox" data-field="hook_bold" ${clip&&clip.hook_bold?'checked':''}> <span>Bold text</span></label>
-    </div>
-    <div class="cc-hook-preview" style="background:${hookStyle==='yellow'?'#FFD700':hookStyle==='red'?'#ff4444':hookStyle==='cyan'?'#00e5ff':'rgba(0,0,0,0.6)'};color:${hookStyle==='yellow'||hookStyle==='cyan'?'#000':'#fff'};padding:8px;border-radius:6px;text-align:center;font-weight:900;font-size:14px;margin-top:8px">
-      ${esc(hook || "HOOK BANNER PREVIEW")}
+      <div class="cc-insp-label">PREVIEW</div>
+      <p class="cc-property-note">The hook is burned into the rendered clip using the existing subtitle renderer.</p>
     </div>`;
   }
 
   if (tab === "framing") {
-    const lm = clip ? clip.layout_mode : "speaker_focus";
-    const tp = clip ? clip.top_padding : 0;
-    const bp = clip ? clip.bottom_padding : 0;
-    const cts = clip ? clip.canvas_top_space : 450;
+    const defaults = TL_STATE.defaultClipSettings;
+    const lm = clip?.layout_mode || defaults.layout_mode;
+    const tp = Number(clip?.top_padding ?? defaults.top_padding);
+    const bp = Number(clip?.bottom_padding ?? defaults.bottom_padding);
+    const cts = Number(clip?.canvas_top_space ?? defaults.canvas_top_space);
     return `
     <div class="cc-insp-section">
       <div class="cc-insp-label">🎥 Layout Mode</div>
       <select class="cc-select" data-field="layout_mode">
-        ${["speaker_focus","split_screen","full_frame","talking_head"].map(m =>
+        ${["fit_canvas","face_center","speaker_focus","split_screen","blur","center_crop"].map(m =>
           `<option value="${m}" ${lm===m?'selected':''}>${m.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase())}</option>`).join('')}
       </select>
     </div>
@@ -2980,32 +3530,34 @@ function renderSubInspector(tab) {
     <div class="cc-insp-section">
       <div class="cc-insp-label">📐 Canvas Top Space: <span id="ccCtsNum">${cts}</span>px</div>
       <input type="range" class="cc-slider" data-field="canvas_top_space" min="200" max="700" step="10" value="${cts}">
-    </div>`;
+    </div>
+    <p class="cc-property-note">New clips inherit your Studio Settings. These framing controls apply to the selected clip.</p>`;
   }
 
   if (tab === "audio") {
     return `
     <div class="cc-insp-section">
-      <div class="cc-insp-label">🔊 Volume</div>
-      <input type="range" class="cc-slider" id="ccVolSlider" min="0" max="1" step="0.05" value="${TL_STATE.volume}">
+      <div class="cc-insp-label">🔊 Clip volume</div>
+      <input type="range" class="cc-slider" data-field="audioVolume" min="0" max="2" step="0.05" value="${Number(clip.audioVolume ?? 1)}">
+      <div class="cc-insp-value">${Math.round(Number(clip.audioVolume ?? 1) * 100)}%</div>
     </div>
     <div class="cc-insp-section">
       <div class="cc-insp-label">🎙 Voice Clarifier</div>
-      <label class="cc-toggle"><input type="checkbox" id="ccVoiceClarify"> <span>Enhance speech clarity</span></label>
+      <label class="cc-toggle"><input type="checkbox" id="ccVoiceClarify" ${TL_STATE.studioSettings.voice_clarifier ? "checked" : ""}> <span>Enhance speech clarity</span></label>
     </div>
     <div class="cc-insp-section">
       <div class="cc-insp-label">🛡️ Voice Pitch (Anti-Copyright)</div>
       <select class="cc-select" id="ccVoicePitch" style="width:100%;padding:5px 8px;background:#201F1F;color:#F8F3EF;border:1px solid #444;border-radius:6px;font-size:12px;">
-        <option value="none">Natural (Original Pitch)</option>
-        <option value="shield_subtle_up">Subtle Shield (+3% Pitch)</option>
-        <option value="shield_subtle_down">Deeper Voice (-3% Pitch)</option>
-        <option value="stealth_cloak">Stealth Cloak (+4% Pitch & 1.02x Tempo)</option>
-        <option value="deep_radio">Deep Radio Host (-6% Pitch)</option>
+        <option value="none" ${TL_STATE.studioSettings.pitch_preset === "none" ? "selected" : ""}>Natural (Original Pitch)</option>
+        <option value="shield_subtle_up" ${TL_STATE.studioSettings.pitch_preset === "shield_subtle_up" ? "selected" : ""}>Subtle Shield (+3% Pitch)</option>
+        <option value="shield_subtle_down" ${TL_STATE.studioSettings.pitch_preset === "shield_subtle_down" ? "selected" : ""}>Deeper Voice (-3% Pitch)</option>
+        <option value="stealth_cloak" ${TL_STATE.studioSettings.pitch_preset === "stealth_cloak" ? "selected" : ""}>Stealth Cloak (+4% Pitch & 1.02x Tempo)</option>
+        <option value="deep_radio" ${TL_STATE.studioSettings.pitch_preset === "deep_radio" ? "selected" : ""}>Deep Radio Host (-6% Pitch)</option>
       </select>
     </div>
     <div class="cc-insp-section">
       <div class="cc-insp-label">🎵 Background Music</div>
-      <label class="cc-toggle"><input type="checkbox" id="ccBgMusic"> <span>Add lo-fi background</span></label>
+      <label class="cc-toggle"><input type="checkbox" id="ccBgMusic" ${TL_STATE.studioSettings.bgm_track !== "none" ? "checked" : ""}> <span>Add lo-fi background</span></label>
     </div>
     <div class="cc-insp-section">
       <div class="cc-insp-label">🔇 Mute Preview</div>
@@ -3037,7 +3589,7 @@ function renderSubInspector(tab) {
 
 /* ---- Tracks HTML ---- */
 function buildTracksHtml() {
-  const dur = TL_STATE.duration;
+  const dur = Math.max(TL_STATE.duration + 180, TL_STATE.timelineDuration);
   const zoom = TL_STATE.zoom;
   const pxPerSec = 60 * zoom;
   const totalW = Math.max(800, dur * pxPerSec + 60);
@@ -3060,18 +3612,40 @@ function buildTracksHtml() {
     rulerHtml += `<div class="cc-ruler-tick ${isMajor ? "major" : "minor"}" style="left:${x}px">${isMajor ? `<span>${fmtFrameTimecode(frame)}</span>` : ""}</div>`;
   }
 
-  // Video clips
+  // Full-source timeline
+  const sourceW = Math.min(TL_STATE.duration, dur) * pxPerSec;
+  const extraW = Math.max(0, dur - TL_STATE.duration) * pxPerSec;
+  const sourceTrackHtml = `
+    <div class="cc-source-video-item" style="width:${sourceW}px">
+      <div class="cc-source-waveform" aria-hidden="true">
+        ${Array.from({length: 96}, (_, i) => `<i style="height:${18 + ((i * 37) % 48)}%"></i>`).join("")}
+      </div>
+      <span class="cc-source-track-label">${esc(TL_STATE.project?.title || "Original video")}</span>
+    </div>
+    ${TL_STATE.selectionActive ? `
+      <div class="cc-range-selection" style="left:${TL_STATE.selectionStart * pxPerSec}px;width:${Math.max(12, (TL_STATE.selectionEnd - TL_STATE.selectionStart) * pxPerSec)}px">
+        <div class="cc-range-handle left" data-act="cc_selection_handle" data-side="start"></div>
+        <button class="cc-range-make-btn" data-act="cc_make_selection_clip">Make clip</button>
+        <div class="cc-range-handle right" data-act="cc_selection_handle" data-side="end"></div>
+      </div>` : ""}
+    <div class="cc-extra-timeline" style="left:${sourceW}px;width:${extraW}px"><span>Extra timeline space</span></div>`;
+
+  // Generated clip track
   let videoTrackHtml = "";
   TL_STATE.clips.forEach((c, i) => {
-    const x = c.start * pxPerSec;
-    const w = Math.max(2, (c.end - c.start) * pxPerSec);
-    const isActive = i === TL_STATE.activeClipIdx;
+    const x = ccTimelineStart(c) * pxPerSec;
+    const w = Math.max(12, ccClipDuration(c) * pxPerSec);
+    const isActive = (TL_STATE.selectedClipIds || []).includes(c.id);
+    const sourceClip = (TL_STATE.project?.clips || []).find(item => item.id === c.id);
+    const posterPath = sourceClip?.cover || sourceClip?.covers?.[0] || "";
+    const posterUrl = posterPath ? `/media/${posterPath}` : "";
     videoTrackHtml += `
       <div class="cc-video-clip ${isActive ? 'active' : ''}" data-act="cc_select_clip" data-idx="${i}"
-           style="left:${x}px;width:${w}px" title="${esc(c.title)}">
+           style="left:${x}px;width:${w}px" title="${esc(c.title)}" role="button" tabindex="0">
         <div class="cc-clip-trim-handle left" data-act="cc_trim" data-idx="${i}" data-side="start"></div>
+        ${posterUrl ? `<img class="cc-clip-thumbnail" src="${esc(posterUrl)}" alt="">` : ""}
         <span class="cc-clip-label">${esc(c.title)}</span>
-        <span class="cc-clip-dur">${(c.end - c.start).toFixed(1)}s</span>
+        <span class="cc-clip-dur">${ccClipDuration(c).toFixed(1)}s</span>
         <div class="cc-clip-trim-handle right" data-act="cc_trim" data-idx="${i}" data-side="end"></div>
       </div>`;
   });
@@ -3079,8 +3653,8 @@ function buildTracksHtml() {
   // Caption track items
   let captionTrackHtml = "";
   TL_STATE.clips.forEach((c, i) => {
-    const x = c.start * pxPerSec;
-    const w = Math.max(2, (c.end - c.start) * pxPerSec);
+    const x = ccTimelineStart(c) * pxPerSec;
+    const w = Math.max(2, ccClipDuration(c) * pxPerSec);
     captionTrackHtml += `
       <div class="cc-caption-item" style="left:${x}px;width:${w}px" data-act="cc_select_clip" data-idx="${i}">
         <span class="cc-caption-label">${esc(c.subtitle_style || "hormozi")}</span>
@@ -3091,15 +3665,60 @@ function buildTracksHtml() {
   let hookTrackHtml = "";
   TL_STATE.clips.forEach((c, i) => {
     if (!c.hook) return;
-    const x = c.start * pxPerSec;
-    const w = Math.max(2, Math.min((c.end - c.start) * pxPerSec * 0.4, 120));
+    const x = ccTimelineStart(c) * pxPerSec;
+    const w = Math.max(2, Math.min(ccClipDuration(c) * pxPerSec, 240));
     hookTrackHtml += `
       <div class="cc-hook-item" style="left:${x}px;width:${w}px" data-act="cc_select_clip" data-idx="${i}">
         <span>${esc(c.hook.substring(0, 20))}</span>
       </div>`;
   });
 
-  return { rulerHtml, videoTrackHtml, captionTrackHtml, hookTrackHtml, totalW, pxPerSec };
+  return { rulerHtml, sourceTrackHtml, videoTrackHtml, captionTrackHtml, hookTrackHtml, totalW, pxPerSec };
+}
+
+function renderEditorMediaLibrary() {
+  const project = TL_STATE.project || {};
+  const sourceName = String(project.source_video || project.source_identifier || project.title || "Original source")
+    .split(/[\\/]/).pop();
+  const sourcePoster = project.thumbnail_url || "";
+  const clipsHtml = TL_STATE.clips.map((clip, index) => {
+    const stored = (project.clips || []).find(item => item.id === clip.id);
+    const cover = stored?.cover || stored?.covers?.[0] || "";
+    const poster = cover ? `/media/${cover}` : sourcePoster;
+    return `
+      <button class="cc-media-item ${index === TL_STATE.activeClipIdx ? "active" : ""}" data-act="cc_select_clip" data-idx="${index}">
+        <span class="cc-media-thumb">${poster ? `<img src="${esc(poster)}" alt="">` : `<span class="cc-media-placeholder">▶</span>`}</span>
+        <span class="cc-media-copy">
+          <strong>${esc(clip.title || `Clip ${index + 1}`)}</strong>
+          <small>${fmtTimecode(ccSourceStart(clip))} – ${fmtTimecode(ccSourceEnd(clip))}</small>
+        </span>
+        <span class="cc-media-duration">${fmtTimecode(ccClipDuration(clip))}</span>
+      </button>`;
+  }).join("");
+
+  return `
+    <aside class="cc-media-library" aria-label="Project media">
+      <div class="cc-panel-heading">
+        <div><strong>Media</strong><span>Project library</span></div>
+        <span class="cc-media-count">${TL_STATE.clips.length}</span>
+      </div>
+      <label class="cc-media-search">
+        <span aria-hidden="true">⌕</span>
+        <input id="ccMediaSearch" type="search" placeholder="Search clips" aria-label="Search clips">
+      </label>
+      <div class="cc-source-card">
+        <div class="cc-source-thumb">${sourcePoster ? `<img src="${esc(sourcePoster)}" alt="">` : `<span>▶</span>`}</div>
+        <div class="cc-source-meta">
+          <strong>${esc(sourceName)}</strong>
+          <small>Original source · ${fmtTimecode(TL_STATE.duration)}</small>
+        </div>
+        <button class="cc-add-source-btn" data-act="cc_add_clip" title="Add a range at the playhead">＋</button>
+      </div>
+      <div class="cc-media-list" id="ccMediaList">
+        ${clipsHtml || `<div class="cc-media-empty">No clips yet. Add a source range to begin.</div>`}
+      </div>
+      <button class="cc-library-add-btn" data-act="cc_add_clip">＋ Add range at playhead</button>
+    </aside>`;
 }
 
 /* ---- Main render ---- */
@@ -3109,96 +3728,62 @@ function renderCapCutStudio() {
 
   const proj = TL_STATE.project || {};
   const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
-  const { rulerHtml, videoTrackHtml, captionTrackHtml, hookTrackHtml, totalW } = buildTracksHtml();
+  const { rulerHtml, sourceTrackHtml, videoTrackHtml, totalW } = buildTracksHtml();
   const inspHtml = renderSubInspector(TL_STATE.activeTab);
 
   const tabs = [
-    { id: "cuts",     icon: "✂️", label: "Cuts" },
-    { id: "captions", icon: "💬", label: "Captions" },
-    { id: "hooks",    icon: "🎯", label: "Hooks" },
-    { id: "framing",  icon: "🎥", label: "Framing" },
-    { id: "audio",    icon: "🔊", label: "Audio" },
-    { id: "covers",   icon: "🖼️", label: "Covers" }
+    { id: "cuts", label: "Clip" },
+    { id: "captions", label: "Captions" },
+    { id: "hooks", label: "Hook" },
+    { id: "framing", label: "Framing" },
+    { id: "audio", label: "Audio" }
   ];
 
   dlg.innerHTML = `
   <div class="cc-studio-root">
-    <!-- TOP BAR -->
     <div class="cc-topbar">
       <div class="cc-topbar-left">
-        <span class="cc-logo-badge">🎬 ClipForge Studio</span>
+        <button class="cc-back-btn" data-act="closetimeline" title="Back to projects">‹</button>
+        <span class="cc-logo-badge">ClipForge <i>STUDIO</i></span>
         <input class="cc-project-title-input" id="ccProjectTitle" value="${esc(proj.title || 'Untitled Project')}" placeholder="Project title…">
         <span class="cc-save-status" id="ccSaveStatus">${TL_STATE.saveStatus}</span>
       </div>
+      <div class="cc-mode-switch" role="group" aria-label="Export mode">
+        <button class="${TL_STATE.mode === "individual" ? "active" : ""}" data-act="cc_mode" data-mode="individual">Individual clips</button>
+        <button class="${TL_STATE.mode === "sequence" ? "active" : ""}" data-act="cc_mode" data-mode="sequence">Sequence</button>
+      </div>
       <div class="cc-topbar-right">
-        <span class="cc-dur-pill">${TL_STATE.width}×${TL_STATE.height} · ${TL_STATE.fps} fps</span>
-        <button class="cc-tool-btn" data-act="cc_save" title="Save project (Ctrl+S)">💾 Save</button>
-        <button class="cc-apply-btn" data-act="cc_apply">🚀 Apply & Re-render</button>
-        <button class="cc-close-btn" data-act="closetimeline">✕</button>
+        <button class="cc-tool-btn" data-act="cc_undo" title="Undo (Ctrl+Z)" ${TL_STATE._undoStack.length ? "" : "disabled"}>Undo</button>
+        <button class="cc-tool-btn" data-act="cc_redo" title="Redo (Ctrl+Shift+Z)" ${TL_STATE._redoStack.length ? "" : "disabled"}>Redo</button>
+        <button class="cc-tool-btn" data-act="cc_save" title="Save project (Ctrl+S)">Save</button>
+        <button class="cc-export-selected-btn" data-act="cc_export_selected" ${clip ? "" : "disabled"}>Export selected</button>
+        <button class="cc-apply-btn" data-act="cc_apply">${TL_STATE.mode === "sequence" ? "Generate sequence" : "Generate clips"}</button>
+        <button class="cc-export-sequence-btn" data-act="cc_export_sequence">Export sequence</button>
       </div>
     </div>
 
-    <!-- MAIN WORKSPACE -->
     <div class="cc-main-workspace">
+      ${renderEditorMediaLibrary()}
 
-      <!-- LEFT NAV DOCK -->
-      <div class="cc-nav-dock">
-        ${tabs.map(t => `
-          <button class="cc-dock-btn ${TL_STATE.activeTab === t.id ? 'active' : ''}"
-                  data-act="cc_dock" data-tab="${t.id}" title="${t.label}">
-            <span class="cc-dock-icon">${t.icon}</span>
-            <span class="cc-dock-label">${t.label}</span>
-          </button>`).join('')}
-      </div>
-
-      <!-- SUB-INSPECTOR -->
-      <div class="cc-sub-inspector" id="ccInspector">
-        ${inspHtml}
-      </div>
-
-      <!-- CENTER CANVAS (Phone Preview) -->
       <div class="cc-center-canvas">
-        <div class="cc-preview-phone-frame" role="img" aria-label="TikTok-style in-feed preview. Account and interaction controls are placeholders; no engagement counts are shown.">
+        <div class="cc-preview-heading">
+          <span>PREVIEW</span>
+          <span>${TL_STATE.width} × ${TL_STATE.height} · ${TL_STATE.fps} fps</span>
+        </div>
+        <div class="cc-preview-stage">
+          <div class="cc-preview-phone-frame" aria-label="Video preview">
           <video id="ccVideo"
             src="/api/projects/${TL_STATE.projectId}/source-video"
             preload="metadata"
             class="cc-preview-video"
             aria-label="Clip video preview"
             playsinline></video>
-
-          <div class="cc-feed-preview-ui" aria-hidden="true">
-            <div class="cc-feed-header">
-              <span>Following</span>
-              <strong>For You</strong>
-              <span class="cc-feed-search">⌕</span>
-            </div>
-            <div class="cc-feed-action-rail">
-              <span class="cc-feed-avatar">+</span>
-              <span class="cc-feed-action">♡</span>
-              <span class="cc-feed-action">▢</span>
-              <span class="cc-feed-action">↗</span>
-            </div>
-            <div class="cc-feed-caption">
-              <strong>@yourhandle</strong>
-              <span id="ccFeedCaption"></span>
-              <small>♫ Original audio</small>
-            </div>
-            <div class="cc-feed-bottom-nav">
-              <span>Home</span><span>Friends</span><b>+</b><span>Inbox</span><span>Profile</span>
-            </div>
-          </div>
-
-          <!-- Hook Banner Overlay -->
           <div class="cc-overlay-banner" id="ccBannerOverlay" style="${clip && clip.hook ? '' : 'display:none'}">
             ${clip ? esc(clip.hook) : ''}
           </div>
-
-          <!-- Subtitle Overlay -->
           <div class="cc-overlay-subtitle" id="ccSubtitleOverlay">
             <span class="cc-sub-word">SUBTITLE PREVIEW</span>
           </div>
-
-          <!-- TikTok Guides -->
           <div class="cc-tiktok-guides ${TL_STATE.showTikTokGuides ? 'active' : ''}" id="ccTikTokGuides">
             <div class="cc-guide-line" style="top:8%"></div>
             <div class="cc-guide-line" style="top:14%"></div>
@@ -3207,74 +3792,64 @@ function renderCapCutStudio() {
             <div class="cc-guide-label" style="bottom:20%">Comments area</div>
           </div>
         </div>
-
-        <!-- Transport Bar -->
+        </div>
         <div class="cc-transport-bar">
-          <button class="cc-transport-btn" data-act="cc_step" data-sec="-5" title="Back 5s">⏮</button>
-          <button class="cc-transport-btn" data-act="cc_step" data-sec="-1" title="Back 1s">◀</button>
+          <button class="cc-transport-btn" data-act="cc_step" data-sec="${(-1 / TL_STATE.fps).toFixed(6)}" title="Previous frame">|‹</button>
+          <button class="cc-transport-btn" data-act="cc_step" data-sec="-1" title="Back 1 second">−1s</button>
           <button class="cc-transport-btn cc-play-btn" id="ccPlayBtn" data-act="cc_playpause" title="Play/Pause">▶</button>
-          <button class="cc-transport-btn" data-act="cc_step" data-sec="1" title="Fwd 1s">▶</button>
-          <button class="cc-transport-btn" data-act="cc_step" data-sec="5" title="Fwd 5s">⏭</button>
-          <span class="cc-timecode-display" id="ccTimecodeDisplay">0:00.0</span>
+          <button class="cc-transport-btn" data-act="cc_step" data-sec="1" title="Forward 1 second">+1s</button>
+          <button class="cc-transport-btn" data-act="cc_step" data-sec="${(1 / TL_STATE.fps).toFixed(6)}" title="Next frame">›|</button>
+          <span class="cc-timecode-display" id="ccTimecodeDisplay">00:00:00.000</span>
           <div class="cc-speed-group">
             ${[0.5, 1, 1.5, 2].map(r => `<button class="cc-speed-btn ${r===1?'active':''}" data-act="cc_speed" data-rate="${r}">${r}x</button>`).join('')}
           </div>
-          <button class="cc-transport-btn ${TL_STATE.isMuted ? 'active' : ''}" data-act="cc_mute" title="Mute">🔇</button>
+          <button class="cc-transport-btn ${TL_STATE.isMuted ? 'active' : ''}" data-act="cc_mute" title="Mute preview">Vol</button>
         </div>
       </div>
+
+      <aside class="cc-inspector-panel">
+        <div class="cc-inspector-tabs">
+          ${tabs.map(t => `
+            <button class="cc-dock-btn ${TL_STATE.activeTab === t.id ? "active" : ""}"
+                    data-act="cc_dock" data-tab="${t.id}">${t.label}</button>`).join("")}
+        </div>
+        <div class="cc-sub-inspector" id="ccInspector">${inspHtml}</div>
+      </aside>
     </div>
 
-    <!-- TIMELINE SECTION -->
     <div class="cc-timeline-section">
-      <!-- Timeline Toolbar -->
       <div class="cc-tl-toolbar">
-        <button class="cc-tl-tool-btn" data-act="cc_zoom" data-delta="-0.25" title="Zoom out">🔍−</button>
+        <span class="cc-timeline-title">TIMELINE</span>
+        <button class="cc-tl-tool-btn" data-act="cc_zoom" data-delta="-0.25" title="Zoom out">−</button>
         <input type="range" id="ccZoomSlider" min="0" max="1000" step="1" value="${ccZoomToSlider(TL_STATE.zoom)}" aria-label="Timeline zoom" title="Timeline zoom" style="width:104px;accent-color:var(--brand)">
-        <button class="cc-tl-tool-btn" data-act="cc_zoom" data-delta="0.25" title="Zoom in">🔍+</button>
+        <button class="cc-tl-tool-btn" data-act="cc_zoom" data-delta="0.25" title="Zoom in">＋</button>
         <span class="cc-zoom-readout" id="ccZoomReadout">${TL_STATE.zoom.toFixed(2)}×</span>
         <button class="cc-tl-tool-btn" data-act="cc_zoom_fit" title="Fit entire timeline">Fit</button>
         <button class="cc-tl-tool-btn" data-act="cc_zoom_selection" title="Zoom to selected clip">Selected</button>
-        <div class="cc-tl-sep"></div>
-        <button class="cc-tl-tool-btn" data-act="cc_add_clip" title="Add Clip">＋ Clip</button>
-        <button class="cc-tl-tool-btn ${TL_STATE.isLooping ? 'active' : ''}" data-act="cc_loop" title="Loop selected clip">Loop</button>
-        <button class="cc-tl-tool-btn ${TL_STATE.showTikTokGuides ? 'active' : ''}" data-act="cc_tiktok_guides" title="Toggle safe-zone guides">Guides</button>
-        <button class="cc-tl-tool-btn" data-act="cc_split" title="Split at playhead">✂️ Split</button>
-        <button class="cc-tl-tool-btn" data-act="cc_del_clip" title="Delete">🗑</button>
-        <div class="cc-tl-sep"></div>
-        <button class="cc-tl-tool-btn" data-act="cc_undo" title="Undo">↩</button>
-        <button class="cc-tl-tool-btn" data-act="cc_redo" title="Redo">↪</button>
+        <span class="cc-toolbar-spacer"></span>
+        <button class="cc-tl-tool-btn" data-act="cc_split" title="Split at playhead (S)">Split</button>
+        <button class="cc-tl-tool-btn" data-act="cc_duplicate_clip" title="Duplicate selected clip">Duplicate</button>
+        <button class="cc-tl-tool-btn" data-act="cc_del_clip" title="Delete selected clip">Delete</button>
       </div>
 
-      <!-- Tracks Layout -->
       <div class="cc-tracks-layout">
-        <!-- Track Headers -->
         <div class="cc-track-headers">
-          <div class="cc-track-header-cell" style="height:24px;border-bottom:1px solid #333">Ruler</div>
-          <div class="cc-track-header-cell">Video</div>
-          <div class="cc-track-header-cell">Captions</div>
-          <div class="cc-track-header-cell">Hooks</div>
+          <div class="cc-track-header-cell cc-ruler-header">Time</div>
+          <div class="cc-track-header-cell">Original video</div>
+          <div class="cc-track-header-cell">Generated clips</div>
         </div>
 
-        <!-- Tracks Viewport -->
         <div class="cc-tracks-viewport" id="ccTracksViewport">
           <div class="cc-track-scroll-inner" style="width:${totalW}px">
-            <!-- Ruler -->
             <div class="cc-ruler-track" style="width:${totalW}px">
               ${rulerHtml}
             </div>
-            <!-- Video Track Lane -->
-            <div class="cc-track-lane" id="ccVideoTrack" style="width:${totalW}px">
+            <div class="cc-track-lane cc-source-lane" id="ccSourceTrack" style="width:${totalW}px">
+              ${sourceTrackHtml}
+            </div>
+            <div class="cc-track-lane cc-video-generated-lane" id="ccVideoTrack" style="width:${totalW}px">
               ${videoTrackHtml}
             </div>
-            <!-- Caption Track Lane -->
-            <div class="cc-track-lane cc-caption-lane" style="width:${totalW}px">
-              ${captionTrackHtml}
-            </div>
-            <!-- Hook Track Lane -->
-            <div class="cc-track-lane cc-hook-lane" style="width:${totalW}px">
-              ${hookTrackHtml}
-            </div>
-            <!-- Playhead -->
             <div class="cc-playhead-line" id="ccPlayhead" style="left:0px">
               <div class="cc-playhead-head" id="ccPlayheadHead">▼</div>
             </div>
@@ -3282,15 +3857,13 @@ function renderCapCutStudio() {
         </div>
       </div>
 
-      <!-- Status Bar -->
       <div class="cc-status-bar">
-        <span>Drag a clip edge to trim</span>
-        <span>Click the timeline to preview</span>
-        <span class="cc-status-summary">${TL_STATE.clips.length} clip${TL_STATE.clips.length===1?'':'s'} · ${fmtTimecode(TL_STATE.duration)} source</span>
+        <span>Drag clips to reorder · Drag an edge to trim · Click timeline to seek</span>
+        <span class="cc-status-summary">${TL_STATE.clips.length} clips · ${fmtTimecode(TL_STATE.timelineDuration)} sequence · ${fmtTimecode(TL_STATE.duration)} source</span>
+        <span class="cc-export-result" id="ccExportResult" aria-live="polite"></span>
       </div>
     </div>
 
-    <!-- Loading Overlay -->
     <div class="cc-loading-overlay" id="ccLoadingOverlay" style="display:none">
       <div class="cc-spinner"></div>
       <h3 class="cc-render-stage" id="ccRenderStage">Starting render…</h3>
@@ -3301,7 +3874,7 @@ function renderCapCutStudio() {
         </div>
         <strong id="ccRenderProgressValue">0%</strong>
       </div>
-      <div class="cc-render-footnote" id="ccRenderFootnote">You can keep this window open; the server is rendering in the background.</div>
+      <div class="cc-render-footnote" id="ccRenderFootnote">Rendering runs locally through ClipForge’s existing FFmpeg pipeline.</div>
     </div>
   </div>`;
 
@@ -3313,25 +3886,22 @@ function attachCapCutEvents() {
   /* Video timeupdate → playhead + timecode */
   const vid = document.getElementById("ccVideo");
   if (vid) {
-    vid.volume = TL_STATE.volume;
+    vid.volume = Math.max(0, Math.min(1, Number(TL_STATE.clips[TL_STATE.activeClipIdx]?.audioVolume ?? TL_STATE.volume)));
     vid.muted = TL_STATE.isMuted;
     vid.loop = TL_STATE.isLooping;
 
+    vid.addEventListener("loadedmetadata", () => {
+      if (Number.isFinite(vid.duration)) vid.currentTime = TL_STATE.playheadSourceTime || 0;
+      ccUpdatePreviewOverlays();
+    }, { once: true });
     vid.addEventListener("timeupdate", () => {
-      const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
-      if (clip && vid.currentTime >= clip.end) {
-        if (TL_STATE.isLooping) vid.currentTime = clip.start;
-        else {
-          vid.pause();
-          vid.currentTime = Math.max(clip.start, clip.end - 1 / TL_STATE.fps);
-        }
-      }
-      const t = vid.currentTime;
+      TL_STATE.playheadSourceTime = Math.max(0, Math.min(TL_STATE.duration, vid.currentTime || 0));
+      const t = ccCurrentTimelineTime();
       const pxPerSec = 60 * TL_STATE.zoom;
       const ph = document.getElementById("ccPlayhead");
       if (ph) ph.style.left = (t * pxPerSec) + "px";
       const tc = document.getElementById("ccTimecodeDisplay");
-      if (tc) tc.textContent = fmtTimecode(t);
+      if (tc) tc.textContent = fmtPreciseTime(t);
       ccUpdatePreviewOverlays();
     });
 
@@ -3346,9 +3916,9 @@ function attachCapCutEvents() {
       if (btn) btn.textContent = "▶";
     });
     vid.addEventListener("ended", () => {
-      const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
-      if (clip) vid.currentTime = clip.start;
-      else if (!TL_STATE.isLooping) vid.currentTime = 0;
+      if (TL_STATE.isLooping) vid.currentTime = 0;
+      TL_STATE.playheadSourceTime = TL_STATE.isLooping ? 0 : TL_STATE.duration;
+      ccRefreshTracks();
     });
     ccUpdatePreviewOverlays();
   }
@@ -3361,6 +3931,16 @@ function attachCapCutEvents() {
     });
   }
 
+  const mediaSearch = document.getElementById("ccMediaSearch");
+  if (mediaSearch) {
+    mediaSearch.addEventListener("input", () => {
+      const query = mediaSearch.value.trim().toLowerCase();
+      document.querySelectorAll(".cc-media-item").forEach(item => {
+        item.hidden = !item.textContent.toLowerCase().includes(query);
+      });
+    });
+  }
+
   /* Tracks viewport click → seek */
   const viewport = document.getElementById("ccTracksViewport");
   if (viewport) {
@@ -3370,13 +3950,10 @@ function attachCapCutEvents() {
       const scrollLeft = viewport.scrollLeft;
       const relX = e.clientX - rect.left + scrollLeft;
       const pxPerSec = 60 * TL_STATE.zoom;
-      const seekTime = Math.max(0, Math.min(TL_STATE.duration, relX / pxPerSec));
-      const v = document.getElementById("ccVideo");
-      if (v) {
-        const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
-        v.currentTime = clip ? Math.max(clip.start, Math.min(clip.end, seekTime)) : seekTime;
-        ccUpdatePreviewOverlays();
-      }
+      const seekTime = Math.max(0, relX / pxPerSec);
+      const sourceLane = e.target.closest(".cc-source-lane");
+      if (sourceLane) ccSetSelectionAround(seekTime);
+      else ccSeekTimeline(seekTime);
     });
     viewport.addEventListener("wheel", (e) => {
       if (!e.ctrlKey && !e.metaKey) return;
@@ -3389,13 +3966,37 @@ function attachCapCutEvents() {
 
     /* Trim handle drag */
     viewport.addEventListener("pointerdown", (e) => {
+      const selectionHandle = e.target.closest(".cc-range-handle");
+      if (selectionHandle) {
+        e.preventDefault();
+        TL_STATE.dragTarget = {
+          type: "selection",
+          side: selectionHandle.dataset.side,
+          undoSaved: false,
+          originX: e.clientX,
+          start: TL_STATE.selectionStart,
+          end: TL_STATE.selectionEnd
+        };
+        viewport.setPointerCapture(e.pointerId);
+        return;
+      }
       const handle = e.target.closest(".cc-clip-trim-handle");
       if (handle) {
         e.preventDefault();
         const idx = parseInt(handle.closest("[data-idx]").dataset.idx);
         const side = handle.dataset.side;
-        ccSaveUndo();
-        TL_STATE.dragTarget = { type: "trim", idx, side };
+        const clip = TL_STATE.clips[idx];
+        if (!clip) return;
+        TL_STATE.dragTarget = {
+          type: "trim",
+          idx,
+          clipId: clip.id,
+          side,
+          undoSaved: false,
+          originX: e.clientX,
+          sourceStart: ccSourceStart(clip),
+          sourceEnd: ccSourceEnd(clip)
+        };
       } else {
         const clipEl = e.target.closest(".cc-video-clip");
         if (!clipEl) return;
@@ -3403,8 +4004,20 @@ function attachCapCutEvents() {
         const idx = parseInt(clipEl.dataset.idx);
         const clip = TL_STATE.clips[idx];
         if (!clip) return;
-        ccSaveUndo();
-        TL_STATE.dragTarget = { type: "move", idx, originStart: clip.start, originEnd: clip.end, grabX: e.clientX };
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          TL_STATE.suppressClickClipId = clip.id;
+          ccSelectClip(idx, true);
+          return;
+        }
+        TL_STATE.dragTarget = {
+          type: "move",
+          idx,
+          clipId: clip.id,
+          undoSaved: false,
+          originStart: ccTimelineStart(clip),
+          grabX: e.clientX
+        };
         ccSelectClip(idx);
       }
       viewport.setPointerCapture(e.pointerId);
@@ -3416,43 +4029,92 @@ function attachCapCutEvents() {
       const scrollLeft = viewport.scrollLeft;
       const relX = e.clientX - rect.left + scrollLeft;
       const pxPerSec = 60 * TL_STATE.zoom;
-      const t = Math.max(0, Math.min(TL_STATE.duration, relX / pxPerSec));
-      const { type, idx, side } = TL_STATE.dragTarget;
+      const { type, side } = TL_STATE.dragTarget;
+      const idx = TL_STATE.clips.findIndex(clip => clip.id === TL_STATE.dragTarget.clipId);
+      if (type === "selection") {
+        const deltaSec = (e.clientX - TL_STATE.dragTarget.originX) / pxPerSec;
+        if (side === "start") {
+          TL_STATE.selectionStart = Math.max(
+            0,
+            Math.min(TL_STATE.dragTarget.end - 3, TL_STATE.dragTarget.start + deltaSec)
+          );
+        } else {
+          TL_STATE.selectionEnd = Math.max(
+            TL_STATE.dragTarget.start + 3,
+            Math.min(TL_STATE.duration, TL_STATE.dragTarget.end + deltaSec)
+          );
+        }
+        TL_STATE.selectionStart = framesToSec(secToFrames(TL_STATE.selectionStart));
+        TL_STATE.selectionEnd = framesToSec(secToFrames(TL_STATE.selectionEnd));
+        TL_STATE.selectionActive = true;
+        ccRefreshTracks();
+        return;
+      }
+      if (type === "trim" || type === "move") {
+        const originX = type === "trim" ? TL_STATE.dragTarget.originX : TL_STATE.dragTarget.grabX;
+        if (Math.abs(e.clientX - originX) < 2) return;
+        if (!TL_STATE.dragTarget.undoSaved) {
+          ccSaveUndo();
+          TL_STATE.dragTarget.undoSaved = true;
+        }
+      }
       if (type === "trim") {
         const c = TL_STATE.clips[idx];
         if (!c) return;
+        const deltaSec = (e.clientX - TL_STATE.dragTarget.originX) / pxPerSec;
+        const minDuration = 3;
         if (side === "start") {
-          c.start = framesToSec(secToFrames(Math.min(t, c.end - 3)));
+          const nextStart = Math.max(
+            0,
+            Math.min(
+              TL_STATE.dragTarget.sourceEnd - minDuration,
+              TL_STATE.dragTarget.sourceStart + deltaSec
+            )
+          );
+          ccSetSourceRange(c, framesToSec(secToFrames(nextStart)), TL_STATE.dragTarget.sourceEnd);
         } else {
-          c.end = framesToSec(secToFrames(Math.max(t, c.start + 3)));
+          const nextEnd = Math.min(
+            TL_STATE.duration,
+            Math.max(
+              TL_STATE.dragTarget.sourceStart + minDuration,
+              TL_STATE.dragTarget.sourceEnd + deltaSec
+            )
+          );
+          ccSetSourceRange(c, TL_STATE.dragTarget.sourceStart, framesToSec(secToFrames(nextEnd)));
         }
+        ccReflowTimeline();
         ccSyncPreviewToClip();
         ccRefreshTracks();
       } else if (type === "move") {
         const c = TL_STATE.clips[idx];
         if (!c) return;
         const deltaSec = (e.clientX - TL_STATE.dragTarget.grabX) / (60 * TL_STATE.zoom);
-        const duration = TL_STATE.dragTarget.originEnd - TL_STATE.dragTarget.originStart;
-        const newStart = framesToSec(secToFrames(Math.max(0, Math.min(TL_STATE.duration - duration, TL_STATE.dragTarget.originStart + deltaSec))));
-        c.start = newStart;
-        c.end = newStart + duration;
+        const duration = ccClipDuration(c);
+        const newStart = Math.max(0, Math.min(TL_STATE.duration - duration, TL_STATE.dragTarget.originStart + deltaSec));
+        ccSetSourceRange(c,
+          framesToSec(secToFrames(newStart)),
+          framesToSec(secToFrames(newStart + duration))
+        );
+        ccReflowTimeline();
         ccRefreshTracks();
       } else if (type === "playhead") {
-        const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
-        const video = document.getElementById("ccVideo");
-        if (video) {
-          video.currentTime = clip ? Math.max(clip.start, Math.min(clip.end, t)) : t;
-          ccUpdatePreviewOverlays();
-        }
+        ccSeekTimeline(Math.max(0, relX / pxPerSec));
       }
     });
 
-    viewport.addEventListener("pointerup", () => {
+    const finishDrag = () => {
       if (TL_STATE.dragTarget) {
+        const changed = TL_STATE.dragTarget.undoSaved === true;
         TL_STATE.dragTarget = null;
+        ccReflowTimeline();
+        if (changed) ccMarkDirty();
+        ccSyncPreviewToClip();
+        ccRefreshTracks();
         ccRefreshInspector();
       }
-    });
+    };
+    viewport.addEventListener("pointerup", finishDrag);
+    viewport.addEventListener("pointercancel", finishDrag);
   }
 
   /* Inspector live inputs */
@@ -3480,14 +4142,40 @@ function attachCapCutEvents() {
         const el = document.getElementById("ccCtsNum");
         if (el) el.textContent = val;
       }
+      if (field === "audioVolume") {
+        const el = inspector.querySelector(".cc-insp-value");
+        if (el) el.textContent = `${Math.round(Number(val) * 100)}%`;
+        const video = document.getElementById("ccVideo");
+        if (video) video.volume = Math.max(0, Math.min(1, Number(val)));
+      }
 
       /* Live banner update */
       if (field === "hook" || field === "title") {
         ccUpdatePreviewOverlays();
+        ccRefreshTracks();
       }
     });
 
     inspector.addEventListener("change", (e) => {
+      if (e.target.dataset.timeField) {
+        ccApplyTimeField(e.target);
+        return;
+      }
+      if (e.target.id === "ccVoiceClarify") {
+        TL_STATE.studioSettings.voice_clarifier = e.target.checked;
+        ccMarkDirty();
+        return;
+      }
+      if (e.target.id === "ccVoicePitch") {
+        TL_STATE.studioSettings.pitch_preset = e.target.value;
+        ccMarkDirty();
+        return;
+      }
+      if (e.target.id === "ccBgMusic") {
+        TL_STATE.studioSettings.bgm_track = e.target.checked ? "podcast_ambient" : "none";
+        ccMarkDirty();
+        return;
+      }
       const field = e.target.dataset.field;
       if (!field) return;
       const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
@@ -3495,7 +4183,16 @@ function attachCapCutEvents() {
       const val = e.target.type === "checkbox" ? e.target.checked : e.target.value;
       clip[field] = val;
       ccMarkDirty();
+      if (field === "audioVolume") {
+        const value = inspector.querySelector(".cc-insp-value");
+        if (value) value.textContent = `${Math.round(Number(val) * 100)}%`;
+        const video = document.getElementById("ccVideo");
+        if (video) video.volume = Math.max(0, Math.min(1, Number(val)));
+      }
       ccUpdatePreviewOverlays();
+      if (field === "subtitle_style" || field === "title" || field === "hook") {
+        ccRefreshTracks();
+      }
       /* Refresh style chips */
       if (field === "subtitle_style" || field === "hook_style") {
         ccRefreshInspector();
@@ -3513,6 +4210,7 @@ function attachCapCutEvents() {
         TL_STATE.isMuted = e.target.checked;
         const v = document.getElementById("ccVideo");
         if (v) v.muted = TL_STATE.isMuted;
+        ccMarkDirty();
       }
     });
   }
@@ -3530,40 +4228,83 @@ function attachCapCutEvents() {
 
 /* ---- Partial refresh helpers ---- */
 function ccRefreshTracks() {
-  const { rulerHtml, videoTrackHtml, captionTrackHtml, hookTrackHtml, totalW } = buildTracksHtml();
+  const { rulerHtml, sourceTrackHtml, videoTrackHtml, totalW } = buildTracksHtml();
   const ruler = document.querySelector(".cc-ruler-track");
+  const sourceTrack = document.getElementById("ccSourceTrack");
   const videoTrack = document.getElementById("ccVideoTrack");
-  const captionTrack = document.querySelector(".cc-caption-lane");
-  const hookTrack = document.querySelector(".cc-hook-lane");
   const scrollInner = document.querySelector(".cc-track-scroll-inner");
 
   if (scrollInner) scrollInner.style.width = totalW + "px";
   if (ruler) { ruler.innerHTML = rulerHtml; ruler.style.width = totalW + "px"; }
+  if (sourceTrack) { sourceTrack.innerHTML = sourceTrackHtml; sourceTrack.style.width = totalW + "px"; }
   if (videoTrack) { videoTrack.innerHTML = videoTrackHtml; videoTrack.style.width = totalW + "px"; }
-  if (captionTrack) { captionTrack.innerHTML = captionTrackHtml; captionTrack.style.width = totalW + "px"; }
-  if (hookTrack) { hookTrack.innerHTML = hookTrackHtml; hookTrack.style.width = totalW + "px"; }
 
   /* Update playhead position */
   const v = document.getElementById("ccVideo");
   if (v) {
     const pxPerSec = 60 * TL_STATE.zoom;
     const ph = document.getElementById("ccPlayhead");
-    if (ph) ph.style.left = (v.currentTime * pxPerSec) + "px";
+    if (ph) ph.style.left = (ccCurrentTimelineTime() * pxPerSec) + "px";
   }
+  const summary = document.querySelector(".cc-status-summary");
+  if (summary) {
+    summary.textContent = `${TL_STATE.clips.length} clips · ${fmtTimecode(TL_STATE.timelineDuration)} sequence · ${fmtTimecode(TL_STATE.duration)} source`;
+  }
+  document.querySelectorAll(".cc-media-item").forEach(item => {
+    const clip = TL_STATE.clips[Number(item.dataset.idx)];
+    item.classList.toggle("active", Number(item.dataset.idx) === TL_STATE.activeClipIdx);
+    item.classList.toggle("selected", Boolean(clip && TL_STATE.selectedClipIds.includes(clip.id)));
+    if (clip) {
+      const title = item.querySelector(".cc-media-copy strong");
+      const range = item.querySelector(".cc-media-copy small");
+      const duration = item.querySelector(".cc-media-duration");
+      if (title) title.textContent = clip.title || "Untitled clip";
+      if (range) range.textContent = `${fmtTimecode(ccSourceStart(clip))} – ${fmtTimecode(ccSourceEnd(clip))}`;
+      if (duration) duration.textContent = fmtTimecode(ccClipDuration(clip));
+    }
+  });
+  const undoButton = document.querySelector("[data-act='cc_undo']");
+  const redoButton = document.querySelector("[data-act='cc_redo']");
+  if (undoButton) undoButton.disabled = TL_STATE._undoStack.length === 0;
+  if (redoButton) redoButton.disabled = TL_STATE._redoStack.length === 0;
 }
 
 function ccRefreshInspector() {
   const insp = document.getElementById("ccInspector");
   if (insp) insp.innerHTML = renderSubInspector(TL_STATE.activeTab);
+  document.querySelectorAll(".cc-dock-btn").forEach(btn =>
+    btn.classList.toggle("active", btn.dataset.tab === TL_STATE.activeTab)
+  );
   ccUpdatePreviewOverlays();
+  ccRefreshTracks();
 }
 
-function ccSelectClip(idx) {
+function ccSelectClip(idx, additive = false) {
   if (idx < 0 || idx >= TL_STATE.clips.length) return;
-  TL_STATE.activeClipIdx = idx;
+  const clipId = TL_STATE.clips[idx].id;
+  if (additive) {
+    const selection = new Set(TL_STATE.selectedClipIds || []);
+    if (selection.has(clipId)) selection.delete(clipId);
+    else selection.add(clipId);
+    TL_STATE.selectedClipIds = [...selection];
+    if (!selection.has(TL_STATE.clips[TL_STATE.activeClipIdx]?.id)) {
+      TL_STATE.activeClipIdx = selection.size
+        ? TL_STATE.clips.findIndex(clip => clip.id === [...selection].slice(-1)[0])
+        : idx;
+    } else if (selection.has(clipId)) {
+      TL_STATE.activeClipIdx = idx;
+    }
+    if (!TL_STATE.selectedClipIds.length) TL_STATE.selectedClipIds = [clipId];
+  } else {
+    TL_STATE.activeClipIdx = idx;
+    TL_STATE.selectedClipIds = [clipId];
+  }
   const clip = TL_STATE.clips[idx];
   const v = document.getElementById("ccVideo");
-  if (v && clip) v.currentTime = clip.start;
+  if (v && clip) {
+    v.currentTime = ccSourceStart(clip);
+    v.volume = Math.max(0, Math.min(1, Number(clip.audioVolume ?? TL_STATE.volume)));
+  }
   /* Update banner */
   const banner = document.getElementById("ccBannerOverlay");
   if (banner && clip) {
@@ -3571,6 +4312,58 @@ function ccSelectClip(idx) {
     banner.textContent = clip.hook || "";
   }
   ccUpdatePreviewOverlays();
+  ccRefreshInspector();
+}
+
+function ccApplyTimeField(input) {
+  const field = input.dataset.timeField;
+  const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
+  if (!clip || !field) return;
+
+  const sourceStart = ccSourceStart(clip);
+  const sourceEnd = ccSourceEnd(clip);
+  let nextStart = sourceStart;
+  let nextEnd = sourceEnd;
+  let nextTimelineStart = ccTimelineStart(clip);
+  if (field === "timelineStart") {
+    const parsed = parsePreciseTime(input.value);
+    if (parsed === null) {
+      toast("Enter time as HH:MM:SS.mmm", "bad");
+      ccRefreshInspector();
+      return;
+    }
+    nextTimelineStart = parsed;
+  } else {
+    const parsed = field === "duration" ? Number(input.value) : parsePreciseTime(input.value);
+    if (parsed === null || !Number.isFinite(parsed)) {
+      toast("Enter a valid source time", "bad");
+      ccRefreshInspector();
+      return;
+    }
+    if (field === "sourceStart") {
+      nextStart = Math.max(0, Math.min(TL_STATE.duration - 3, parsed));
+      nextEnd = Math.max(sourceEnd, nextStart + 3);
+      nextEnd = Math.min(TL_STATE.duration, nextEnd);
+    } else if (field === "sourceEnd") {
+      nextEnd = Math.max(sourceStart + 3, Math.min(TL_STATE.duration, parsed));
+    } else if (field === "duration") {
+      nextEnd = Math.min(TL_STATE.duration, sourceStart + Math.max(3, parsed));
+    }
+    nextStart = framesToSec(secToFrames(nextStart));
+    nextEnd = framesToSec(secToFrames(nextEnd));
+    if (nextEnd - nextStart < 3) {
+      toast("Clip duration must be at least 3 seconds", "bad");
+      ccRefreshInspector();
+      return;
+    }
+  }
+
+  ccSaveUndo();
+  ccSetSourceRange(clip, nextStart, nextEnd);
+  clip.timelineStartSec = framesToSec(secToFrames(Math.max(0, nextTimelineStart)));
+  ccReflowTimeline();
+  ccMarkDirty();
+  ccSyncPreviewToClip();
   ccRefreshTracks();
   ccRefreshInspector();
 }
@@ -3578,37 +4371,57 @@ function ccSelectClip(idx) {
 function ccSplitAtPlayhead() {
   const v = document.getElementById("ccVideo");
   if (!v) return;
-  const t = v.currentTime;
-  const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
-  if (!clip) return;
-  if (t <= clip.start + 2 || t >= clip.end - 2) {
-    toast("Playhead must be at least 2s inside the clip to split", "bad");
+  const t = framesToSec(secToFrames(v.currentTime));
+  let clipIdx = TL_STATE.clips.findIndex(clip =>
+    t >= ccSourceStart(clip) && t <= ccSourceEnd(clip)
+  );
+  if (clipIdx < 0) clipIdx = TL_STATE.activeClipIdx;
+  const clip = TL_STATE.clips[clipIdx];
+  if (!clip) {
+    toast("Move the playhead inside a generated clip to split it", "bad");
+    return;
+  }
+  if (t < ccSourceStart(clip) + 3 || t > ccSourceEnd(clip) - 3) {
+    toast("Playhead must leave at least 3 seconds on both sides to split", "bad");
     return;
   }
   ccSaveUndo();
-  t = framesToSec(secToFrames(t));
   const newClip = {
     ...clip,
-    id: `clip_${Date.now()}`,
-    start: t,
-    end: clip.end,
+    id: ccCreateClipId(),
+    timelineStartSec: ccTimelineStart(clip) + (t - ccSourceStart(clip)),
     title: clip.title + " (B)"
   };
-  clip.end = t;
-  TL_STATE.clips.splice(TL_STATE.activeClipIdx + 1, 0, newClip);
+  ccSetSourceRange(clip, ccSourceStart(clip), t);
+  ccSetSourceRange(newClip, t, ccSourceEnd(newClip));
+  TL_STATE.clips.splice(clipIdx + 1, 0, newClip);
+  TL_STATE.activeClipIdx = clipIdx + 1;
+  TL_STATE.selectedClipIds = [newClip.id];
+  ccReflowTimeline();
+  ccMarkDirty();
   toast("Clip split at " + fmtTimecode(t), "ok");
   ccRefreshTracks();
   ccRefreshInspector();
 }
 
 function ccDeleteActiveClip() {
-  if (TL_STATE.clips.length <= 1) {
-    toast("Cannot delete the only clip", "bad");
-    return;
-  }
+  if (!TL_STATE.clips.length) return;
+  const firstRemovedIndex = TL_STATE.activeClipIdx;
+  const selectedIds = new Set(TL_STATE.selectedClipIds || []);
+  if (selectedIds.size < 2) selectedIds.add(TL_STATE.clips[TL_STATE.activeClipIdx].id);
   ccSaveUndo();
-  TL_STATE.clips.splice(TL_STATE.activeClipIdx, 1);
-  TL_STATE.activeClipIdx = Math.min(TL_STATE.activeClipIdx, TL_STATE.clips.length - 1);
+  TL_STATE.clips = TL_STATE.clips.filter(clip => !selectedIds.has(clip.id));
+  TL_STATE.activeClipIdx = Math.min(firstRemovedIndex, TL_STATE.clips.length - 1);
+  TL_STATE.selectedClipIds = TL_STATE.clips[TL_STATE.activeClipIdx]
+    ? [TL_STATE.clips[TL_STATE.activeClipIdx].id]
+    : [];
+  ccReflowTimeline();
+  const video = document.getElementById("ccVideo");
+  if (video && TL_STATE.clips[TL_STATE.activeClipIdx]) {
+    video.volume = Math.max(0, Math.min(1, Number(TL_STATE.clips[TL_STATE.activeClipIdx].audioVolume ?? TL_STATE.volume)));
+  }
+  ccSyncPreviewToClip(true);
+  ccMarkDirty();
   toast("Clip removed", "ok");
   ccRefreshTracks();
   ccRefreshInspector();
@@ -3616,25 +4429,48 @@ function ccDeleteActiveClip() {
 
 function ccAddClipAtPlayhead() {
   const v = document.getElementById("ccVideo");
-  const t = v ? v.currentTime : 0;
+  const sourceStart = Math.max(0, Math.min(TL_STATE.duration - 3, v ? v.currentTime : 0));
+  const sourceEnd = Math.min(TL_STATE.duration, sourceStart + 45);
+  if (sourceEnd - sourceStart < 3) {
+    toast("The source video is too short to add a 3-second clip", "bad");
+    return;
+  }
+  const timelineStart = sourceStart;
   ccSaveUndo();
-  const newStart = Math.max(0, t);
-  const newEnd = Math.min(TL_STATE.duration, newStart + 45);
-  TL_STATE.clips.push({
-    id: `clip_${Date.now()}`,
-    start: newStart,
-    end: newEnd,
+  const clip = {
+    ...TL_STATE.defaultClipSettings,
+    id: ccCreateClipId(),
     title: `Clip ${TL_STATE.clips.length + 1}`,
     hook: "",
-    subtitle_style: "hormozi",
-    layout_mode: "speaker_focus",
-    top_padding: 0,
-    bottom_padding: 0,
-    canvas_top_space: 450,
     virality_score: 85
-  });
-  TL_STATE.activeClipIdx = TL_STATE.clips.length - 1;
+  };
+  ccSetSourceRange(clip, sourceStart, sourceEnd);
+  clip.timelineStartSec = timelineStart;
+  TL_STATE.clips.push(clip);
+  ccReflowTimeline();
+  TL_STATE.activeClipIdx = TL_STATE.clips.findIndex(item => item.id === clip.id);
+  TL_STATE.selectedClipIds = [clip.id];
+  ccMarkDirty();
   toast("New clip added", "ok");
+  ccRefreshTracks();
+  ccRefreshInspector();
+}
+
+function ccDuplicateActiveClip() {
+  const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
+  if (!clip) return;
+  ccSaveUndo();
+  const copy = {
+    ...JSON.parse(JSON.stringify(clip)),
+    id: ccCreateClipId(),
+    title: `${clip.title} copy`,
+    timelineStartSec: ccTimelineStart(clip) + ccClipDuration(clip)
+  };
+  TL_STATE.clips.push(copy);
+  ccReflowTimeline();
+  TL_STATE.activeClipIdx = TL_STATE.clips.findIndex(item => item.id === copy.id);
+  TL_STATE.selectedClipIds = [copy.id];
+  ccMarkDirty();
   ccRefreshTracks();
   ccRefreshInspector();
 }
@@ -3645,10 +4481,20 @@ function ccAdjBound(type, delta) {
   ccSaveUndo();
   const d = Number(delta);
   if (type === "start") {
-    clip.start = Math.max(0, Math.min(clip.end - 3, clip.start + d));
+    ccSetSourceRange(
+      clip,
+      Math.max(0, Math.min(ccSourceEnd(clip) - 3, ccSourceStart(clip) + d)),
+      ccSourceEnd(clip)
+    );
   } else {
-    clip.end = Math.max(clip.start + 3, Math.min(TL_STATE.duration, clip.end + d));
+    ccSetSourceRange(
+      clip,
+      ccSourceStart(clip),
+      Math.max(ccSourceStart(clip) + 3, Math.min(TL_STATE.duration, ccSourceEnd(clip) + d))
+    );
   }
+  ccReflowTimeline();
+  ccMarkDirty();
   ccSyncPreviewToClip();
   ccRefreshTracks();
   ccRefreshInspector();
@@ -3661,10 +4507,12 @@ function ccSetBoundToPlayhead(type) {
   ccSaveUndo();
   const t = v.currentTime;
   if (type === "start") {
-    clip.start = Math.max(0, Math.min(clip.end - 3, t));
+    ccSetSourceRange(clip, Math.max(0, Math.min(ccSourceEnd(clip) - 3, t)), ccSourceEnd(clip));
   } else {
-    clip.end = Math.max(clip.start + 3, Math.min(TL_STATE.duration, t));
+    ccSetSourceRange(clip, ccSourceStart(clip), Math.max(ccSourceStart(clip) + 3, Math.min(TL_STATE.duration, t)));
   }
+  ccReflowTimeline();
+  ccMarkDirty();
   ccSyncPreviewToClip();
   toast(`Clip ${type} set to ${fmtTimecode(t)}`, "ok");
   ccRefreshTracks();
@@ -3685,22 +4533,33 @@ function ccUpdateRenderProgress(job) {
   if (detail) detail.textContent = job.detail || "Working on your edited clips";
 }
 
-async function applyCapCutEdits() {
-  if (!TL_STATE.clips || TL_STATE.clips.length === 0) {
-    toast("Please add at least 1 clip before applying", "bad");
+async function applyCapCutEdits(exportMode = TL_STATE.mode, selectedOnly = false) {
+  const clipsToRender = selectedOnly
+    ? TL_STATE.clips.filter(clip => TL_STATE.selectedClipIds.includes(clip.id))
+    : TL_STATE.clips;
+  if (!clipsToRender.length) {
+    toast(selectedOnly ? "Select a clip to export" : "Please add at least 1 clip before rendering", "bad");
     return;
   }
-  for (let i = 0; i < TL_STATE.clips.length; i++) {
-    const c = TL_STATE.clips[i];
-    if (c.end <= c.start || (c.end - c.start) < 3.0) {
-      toast(`Clip ${i + 1} duration must be at least 3 seconds`, "bad");
-      ccSelectClip(i);
+  for (const clip of clipsToRender) {
+    if (ccClipDuration(clip) < 3) {
+      toast(`"${clip.title}" must be at least 3 seconds long`, "bad");
+      ccSelectClip(TL_STATE.clips.indexOf(clip));
       return;
     }
+  }
+  if (exportMode === "sequence" && selectedOnly) {
+    toast("Export the selected clip individually, or export the full sequence", "bad");
+    return;
   }
 
   const overlay = document.getElementById("ccLoadingOverlay");
   if (overlay) overlay.style.display = "flex";
+  const resultBox = document.getElementById("ccExportResult");
+  if (resultBox) {
+    resultBox.textContent = "";
+    resultBox.classList.remove("visible");
+  }
 
   try {
     ccUpdateRenderProgress({
@@ -3712,9 +4571,15 @@ async function applyCapCutEdits() {
       throw new Error("Your edits could not be saved, so rendering was not started. Please try Save again.");
     }
 
+    const editorProject = buildEditorProject();
+    const renderClips = exportMode === "sequence"
+      ? ccCompactTimeline(clipsToRender)
+      : clipsToRender.map(clip => ({ ...clip }));
     const accepted = await send(`/api/projects/${TL_STATE.projectId}/apply-timeline-edits/start`, {
-      clips: TL_STATE.clips,
-      editor_project: buildEditorProject()
+      clips: renderClips,
+      editor_project: editorProject,
+      export_mode: exportMode,
+      persist_clips: !selectedOnly
     });
     if (!accepted?.job_id) throw new Error("The server did not start a render job.");
 
@@ -3727,13 +4592,38 @@ async function applyCapCutEdits() {
     ccUpdateRenderProgress(job);
 
     if (job.status === "completed" && job.result?.status === "success") {
-      toast("✨ All timeline clips re-rendered successfully!", "ok", "Studio Complete");
-      await tick();
-      const dlg = $("#timelinedlg");
-      if (dlg) dlg.close();
-      const v = document.getElementById("ccVideo");
-      if (v) v.pause();
-      render();
+      const resultLinks = [];
+      if (typeof job.result.sequence_url === "string" && job.result.sequence_url.startsWith("/media/")) {
+        resultLinks.push(`<a href="${esc(job.result.sequence_url)}" download>Download sequence</a>`);
+      }
+      (job.result.clip_files || []).forEach((file, index) => {
+        if (typeof file.url !== "string" || !file.url.startsWith("/media/")) return;
+        resultLinks.push(`<a href="${esc(file.url)}" download>Clip ${index + 1}</a>`);
+      });
+      if (resultBox && resultLinks.length) {
+        resultBox.innerHTML = `Ready: ${resultLinks.join(" · ")}`;
+        resultBox.classList.add("visible");
+      }
+      if (!resultLinks.length) throw new Error("The render completed without returning downloadable files.");
+      if (!selectedOnly && exportMode === "individual") {
+        toast("All clips rendered successfully", "ok", "Studio Complete");
+        await tick();
+        const dlg = $("#timelinedlg");
+        if (dlg) dlg.close();
+        const v = document.getElementById("ccVideo");
+        if (v) v.pause();
+        render();
+      } else {
+        ccUpdateRenderProgress({
+          progress: 100,
+          stage: "Export complete",
+          detail: exportMode === "sequence"
+            ? "Your sequence and individual clips are ready to download."
+            : "Your selected clip is ready to download."
+        });
+        toast(exportMode === "sequence" ? "Sequence export is ready" : "Selected clip is ready", "ok");
+        if (!selectedOnly) await tick();
+      }
     } else {
       throw new Error(job.error || "Failed to apply timeline edits");
     }
@@ -3746,11 +4636,32 @@ async function applyCapCutEdits() {
 }
 
 /* ---- Undo/Redo ---- */
+function ccRestoreHistory(serialized) {
+  const snapshot = JSON.parse(serialized);
+  TL_STATE.clips = Array.isArray(snapshot) ? snapshot : (snapshot.clips || []);
+  if (!Array.isArray(snapshot)) {
+    TL_STATE.tracks = snapshot.tracks || TL_STATE.tracks;
+    TL_STATE.mode = snapshot.mode || TL_STATE.mode;
+  }
+  TL_STATE.activeClipIdx = Array.isArray(snapshot)
+    ? Math.min(TL_STATE.activeClipIdx, Math.max(0, TL_STATE.clips.length - 1))
+    : Math.max(0, TL_STATE.clips.findIndex(clip => clip.id === snapshot.activeClipId));
+  TL_STATE.selectedClipIds = TL_STATE.clips[TL_STATE.activeClipIdx]
+    ? [TL_STATE.clips[TL_STATE.activeClipIdx].id]
+    : [];
+  ccReflowTimeline();
+  ccMarkDirty();
+}
+
 function ccUndo() {
   if (!TL_STATE._undoStack.length) { toast("Nothing to undo", "bad"); return; }
-  TL_STATE._redoStack.push(JSON.stringify(TL_STATE.clips));
-  TL_STATE.clips = JSON.parse(TL_STATE._undoStack.pop());
-  TL_STATE.activeClipIdx = Math.min(TL_STATE.activeClipIdx, TL_STATE.clips.length - 1);
+  TL_STATE._redoStack.push(JSON.stringify({
+    clips: TL_STATE.clips,
+    tracks: TL_STATE.tracks,
+    mode: TL_STATE.mode,
+    activeClipId: TL_STATE.clips[TL_STATE.activeClipIdx]?.id
+  }));
+  ccRestoreHistory(TL_STATE._undoStack.pop());
   ccRefreshTracks();
   ccRefreshInspector();
   toast("Undo", "ok");
@@ -3758,9 +4669,13 @@ function ccUndo() {
 
 function ccRedo() {
   if (!TL_STATE._redoStack.length) { toast("Nothing to redo", "bad"); return; }
-  TL_STATE._undoStack.push(JSON.stringify(TL_STATE.clips));
-  TL_STATE.clips = JSON.parse(TL_STATE._redoStack.pop());
-  TL_STATE.activeClipIdx = Math.min(TL_STATE.activeClipIdx, TL_STATE.clips.length - 1);
+  TL_STATE._undoStack.push(JSON.stringify({
+    clips: TL_STATE.clips,
+    tracks: TL_STATE.tracks,
+    mode: TL_STATE.mode,
+    activeClipId: TL_STATE.clips[TL_STATE.activeClipIdx]?.id
+  }));
+  ccRestoreHistory(TL_STATE._redoStack.pop());
   ccRefreshTracks();
   ccRefreshInspector();
   toast("Redo", "ok");
@@ -3808,27 +4723,21 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     ccSaveUndo();
     const copy = JSON.parse(JSON.stringify(TL_STATE.clipboard));
-    copy.id = `clip_${Date.now()}`;
-    copy.start = Math.min(TL_STATE.duration - 3, copy.start + (copy.end - copy.start));
-    copy.end = Math.min(TL_STATE.duration, copy.start + (TL_STATE.clipboard.end - TL_STATE.clipboard.start));
+    copy.id = ccCreateClipId();
+    copy.timelineStartSec = TL_STATE.clips[TL_STATE.activeClipIdx]
+      ? ccTimelineStart(TL_STATE.clips[TL_STATE.activeClipIdx]) + ccClipDuration(TL_STATE.clips[TL_STATE.activeClipIdx])
+      : 0;
+    copy.title = `${copy.title || "Clip"} copy`;
     TL_STATE.clips.push(copy);
-    TL_STATE.activeClipIdx = TL_STATE.clips.length - 1;
+    ccReflowTimeline();
+    TL_STATE.activeClipIdx = TL_STATE.clips.findIndex(clip => clip.id === copy.id);
+    TL_STATE.selectedClipIds = [copy.id];
+    ccMarkDirty();
     ccRefreshTracks();
     ccRefreshInspector();
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
     e.preventDefault();
-    const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
-    if (clip) {
-      ccSaveUndo();
-      const copy = JSON.parse(JSON.stringify(clip));
-      copy.id = `clip_${Date.now()}`;
-      copy.start = Math.min(TL_STATE.duration - 3, copy.start + (copy.end - copy.start));
-      copy.end = Math.min(TL_STATE.duration, copy.start + (clip.end - clip.start));
-      TL_STATE.clips.push(copy);
-      TL_STATE.activeClipIdx = TL_STATE.clips.length - 1;
-      ccRefreshTracks();
-      ccRefreshInspector();
-    }
+    ccDuplicateActiveClip();
   } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
     const v = document.getElementById("ccVideo");
     if (!v) return;
@@ -3859,12 +4768,29 @@ document.addEventListener("click", async e => {
     p.classList.toggle("open", open);
     p.inert = !open;
     b.classList.toggle("on", open);
+    b.setAttribute("aria-expanded", String(open));
     return;
   }
   if (a === "pickfile") { $("#file").click(); return; }
   if (a === "focusurl") { $("#url")?.focus(); return; }
-  if (a === "clearlink") { DRAFT.link = null; drawAtt(); return; }
-  if (a === "clearfile") { DRAFT.file = null; drawAtt(); return; }
+  if (a === "clearlink") {
+    DRAFT.link = null; DRAFT.sourceProject = null; DRAFT.fetchError = "";
+    drawAtt(); updateSourceActions(); return;
+  }
+  if (a === "clearfile") {
+    DRAFT.file = null; DRAFT.sourceProject = null; DRAFT.fetchError = "";
+    drawAtt(); updateSourceActions(); return;
+  }
+  if (a === "fetch_source") { fetchSourceForCustomEditing(); return; }
+  if (a === "selectworkflow") {
+    DRAFT.workflowMode = d.workflow === "custom" ? "custom" : "auto";
+    updateSourceActions();
+    return;
+  }
+  if (a === "custom_clip") {
+    if (DRAFT.sourceProject?.project_id) openTimelineEditor(DRAFT.sourceProject.project_id);
+    return;
+  }
   if (a === "previewclip") { openClipPreview(d.j, d.c); return; }
   if (a === "closeclippreview") { closeClipPreview(); return; }
   if (a === "clippreviewtoggle") {
@@ -3892,7 +4818,9 @@ document.addEventListener("click", async e => {
   }
   if (a === "cc_step") {
     const v = document.getElementById("ccVideo");
-    if (v) v.currentTime = Math.max(0, Math.min(TL_STATE.duration, (v.currentTime || 0) + Number(d.sec || 0)));
+    if (v) {
+      v.currentTime = Math.max(0, Math.min(TL_STATE.duration, (v.currentTime || 0) + Number(d.sec || 0)));
+    }
     return;
   }
   if (a === "cc_speed") {
@@ -3916,6 +4844,7 @@ document.addEventListener("click", async e => {
     const v = document.getElementById("ccVideo");
     if (v) v.muted = TL_STATE.isMuted;
     b.classList.toggle("active", TL_STATE.isMuted);
+    ccMarkDirty();
     return;
   }
   if (a === "cc_tiktok_guides") {
@@ -3944,8 +4873,30 @@ document.addEventListener("click", async e => {
     ccRefreshInspector();
     return;
   }
+  if (a === "cc_mode") {
+    if (TL_STATE.mode === d.mode) return;
+    ccSaveUndo();
+    TL_STATE.mode = d.mode === "sequence" ? "sequence" : "individual";
+    ccMarkDirty();
+    document.querySelectorAll(".cc-mode-switch [data-act='cc_mode']").forEach(button =>
+      button.classList.toggle("active", button.dataset.mode === TL_STATE.mode)
+    );
+    const applyButton = document.querySelector(".cc-apply-btn");
+    if (applyButton) applyButton.textContent = TL_STATE.mode === "sequence" ? "Generate sequence" : "Generate clips";
+    ccRefreshTracks();
+    return;
+  }
   if (a === "cc_select_clip") {
-    ccSelectClip(Number(d.idx));
+    const idx = Number(d.idx);
+    if (TL_STATE.suppressClickClipId && TL_STATE.clips[idx]?.id === TL_STATE.suppressClickClipId) {
+      TL_STATE.suppressClickClipId = null;
+      return;
+    }
+    ccSelectClip(idx, e.ctrlKey || e.metaKey);
+    return;
+  }
+  if (a === "cc_duplicate_clip") {
+    ccDuplicateActiveClip();
     return;
   }
   if (a === "cc_del_clip") {
@@ -3955,6 +4906,10 @@ document.addEventListener("click", async e => {
   }
   if (a === "cc_add_clip") {
     ccAddClipAtPlayhead();
+    return;
+  }
+  if (a === "cc_make_selection_clip") {
+    ccMakeClipFromSelection();
     return;
   }
   if (a === "cc_split") {
@@ -3970,7 +4925,15 @@ document.addEventListener("click", async e => {
     return;
   }
   if (a === "cc_apply") {
-    applyCapCutEdits();
+    applyCapCutEdits(TL_STATE.mode);
+    return;
+  }
+  if (a === "cc_export_selected") {
+    applyCapCutEdits("individual", true);
+    return;
+  }
+  if (a === "cc_export_sequence") {
+    applyCapCutEdits("sequence");
     return;
   }
   if (a === "cc_save") {
@@ -4051,9 +5014,9 @@ document.addEventListener("click", async e => {
   if (a === "rendercomposerframe") {
     b.disabled = true;
     try {
-      toast("Rendering exact 1080x1920 layout preview frame with FFmpeg...", "ok");
-      const topPad = Number($("#o_pad_top")?.value || 0);
-      const botPad = Number($("#o_pad_bottom")?.value || 0);
+      toast("Rendering a 1080x1920 output frame with FFmpeg...", "ok");
+      const topPad = Number($("#o_pad_top")?.value || 15);
+      const botPad = Number($("#o_pad_bottom")?.value || 15);
       const rawLayout = $("#o_layout")?.value || "speaker_focus";
       const layoutMode = (rawLayout === "fit_canvas") ? "fit_canvas"
                        : (rawLayout === "face_center") ? "face_center"
@@ -4061,21 +5024,49 @@ document.addEventListener("click", async e => {
                        : (rawLayout === "crop") ? "center_crop"
                        : (rawLayout === "blur") ? "blur"
                        : "speaker_focus";
-      const bannerText = $("#o_hook")?.value?.trim() || "";
       const bg = $("#o_canvas_bg")?.value || "solid_black";
-      const style = $("#o_style")?.value || "hormozi";
+      const style = $("#o_style")?.value || "clean";
 
       const source = DRAFT.draft_name || (DRAFT.file ? "draft" : (DRAFT.link ? DRAFT.link.url : ""));
-      const url = `/api/preview/layout_frame?source=${encodeURIComponent(source)}&layout=${encodeURIComponent(layoutMode)}&top_padding=${topPad}&bottom_padding=${botPad}&canvas_bg=${encodeURIComponent(bg)}&banner_text=${encodeURIComponent(bannerText)}&subtitle_style=${encodeURIComponent(style)}&t=${Date.now()}`;
+      const params = new URLSearchParams({
+        source,
+        layout: layoutMode,
+        top_padding: String(topPad),
+        bottom_padding: String(botPad),
+        canvas_bg: bg,
+        subtitle_style: style
+      });
+      if ($("#o_caption_size_customized")?.value === "1") {
+        params.set("caption_font_size", $("#o_caption_size")?.value || "76");
+      }
+      if ($("#o_caption_lift_customized")?.value === "1") {
+        params.set("caption_bottom_margin", $("#o_caption_lift")?.value || "460");
+      }
+      if ($("#o_headline_top_customized")?.value === "1") {
+        params.set("headline_top_margin", $("#o_headline_top")?.value || "152");
+      }
+      const url = `/api/preview/layout_frame?${params.toString()}&t=${Date.now()}`;
 
       const img = $("#composerImage");
       if (img) {
+        if (!img.dataset.previewSrc) {
+          img.dataset.previewSrc = img.src;
+          img.dataset.previewDisplay = img.style.display;
+        }
         img.src = url;
         img.style.display = "block";
       }
       const vid = $("#composerVideo");
-      if (vid) vid.style.display = "none";
-      toast("Exact FFmpeg layout frame rendered!", "ok");
+      if (vid) {
+        if (vid.dataset.previewDisplay === undefined) {
+          vid.dataset.previewDisplay = vid.style.display;
+        }
+        vid.style.display = "none";
+      }
+      $("#composerPhoneMockup")?.classList.add("has-exact-frame");
+      $("#composerPreviewCaptions").style.display = "none";
+      $("#composerPreviewBanner").style.display = "none";
+      toast("1080x1920 output frame rendered!", "ok");
     } catch (err) {
       toast("Could not render frame: " + err.message, "bad");
     } finally {
@@ -4448,7 +5439,7 @@ document.addEventListener("click", async e => {
   if (a === "aihooks") {
     b.disabled = true;
     try {
-      toast("Querying local Ollama for 5 viral vertical hooks...", "ok");
+      toast("Generating clip-specific caption ideas...", "ok");
       const transcript = (D.activeWords || []).map(w => w.word).join(" ");
       const res = await send("/api/ai/generate-hooks", {
         transcript: transcript,
@@ -4456,23 +5447,32 @@ document.addEventListener("click", async e => {
         clip_id: D.cid
       });
       const panel = $("#ai_hooks_panel");
-      if (panel && res.hooks && res.hooks.length) {
+      if (panel && Array.isArray(res.hooks) && res.hooks.length) {
+        const sourceNote = res.source === "heuristic"
+          ? "Topic-based suggestions; AI generation is currently unavailable."
+          : "Generated from this clip's topic and transcript.";
         panel.style.display = "block";
         panel.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-            <span style="font-size:12px;font-weight:700">⚡ AI Generated Viral Hooks (Click to apply)</span>
-            <button type="button" class="btn sm ghost" onclick="document.getElementById('ai_hooks_panel').style.display='none'">✕</button>
+          <div class="clip-hook-suggestions-head">
+            <div>
+              <strong>Choose a top caption</strong>
+              <small>${esc(sourceNote)}</small>
+            </div>
+            <button type="button" class="btn sm ghost" data-act="closehookideas" aria-label="Close caption ideas">✕</button>
           </div>
-          <div style="display:flex;flex-direction:column;gap:5px">
+          <div class="clip-hook-suggestions-list">
             ${res.hooks.map(h => `
-              <button type="button" class="btn sm ghost" data-act="pickhook" data-hook="${esc(h.hook)}" style="justify-content:flex-start;text-align:left;font-size:12px;padding:6px 10px;background:#fff">
-                <span class="badge" style="position:static;font-size:10px;margin-right:6px">${esc(h.type)}</span>
-                <b>${esc(h.hook)}</b>
+              <button type="button" class="clip-hook-suggestion" data-act="pickhook" data-hook="${esc(h.hook)}">
+                <span class="clip-hook-suggestion-type">${esc(h.type || "Hook")}</span>
+                <span class="clip-hook-suggestion-text">${esc(h.hook)}</span>
               </button>
             `).join("")}
           </div>
+          ${res.warning ? `<p class="clip-hook-warning">${esc(res.warning)}</p>` : ""}
         `;
-        toast("5 viral hooks generated!", "ok");
+        toast(`${res.hooks.length} caption ideas ready.`, "ok");
+      } else {
+        throw new Error("No caption ideas were returned.");
       }
     } catch (err) {
       toast(err.message, "bad");
@@ -4485,9 +5485,15 @@ document.addEventListener("click", async e => {
     const hk = d.hook;
     if (hk) {
       $("#ed_hook").value = hk;
+      updateClipHookCount();
       $("#ai_hooks_panel").style.display = "none";
-      toast("Applied headline hook to canvas!", "ok");
+      toast("Caption applied to this clip. Render to preview it.", "ok");
     }
+    return;
+  }
+  if (a === "closehookideas") {
+    const panel = $("#ai_hooks_panel");
+    if (panel) panel.style.display = "none";
     return;
   }
   if (a === "aitranslate") {
@@ -4524,6 +5530,7 @@ document.addEventListener("click", async e => {
   }
   if (a === "applytranshook") {
     $("#ed_hook").value = d.thook;
+    updateClipHookCount();
     $("#ai_hooks_panel").style.display = "none";
     toast("Applied multilingual hook!", "ok");
     return;
@@ -4922,7 +5929,7 @@ document.addEventListener("click", async e => {
             c.bottom_padding = botPadVal;
             c.layout_mode = $("#ed_layout")?.value || c.layout_mode;
             c.subtitle_style = $("#ed_style")?.value || c.subtitle_style;
-            c.hook = $("#ed_hook")?.value || c.hook;
+            c.top_caption = $("#ed_hook")?.value || c.top_caption || c.hook;
           }
         }
       }
@@ -5386,10 +6393,124 @@ async function sendChatMessage() {
   }
 }
 
+function requestSourceFetch(formData, hasFile) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/custom-sources/fetch");
+    xhr.upload.addEventListener("progress", e => {
+      if (!hasFile || !e.lengthComputable) return;
+      DRAFT.fetchProgress = Math.min(20, e.loaded / e.total * 20);
+      DRAFT.fetchMessage = `Uploading source video · ${Math.round(e.loaded / e.total * 100)}%`;
+      updateSourceActions();
+    });
+    xhr.addEventListener("load", () => {
+      let payload = {};
+      try { payload = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error(payload.detail || `Fetch request failed (${xhr.status})`));
+      } else {
+        resolve(payload);
+      }
+    });
+    xhr.addEventListener("error", () => reject(new Error("Could not reach the video fetch service.")));
+    xhr.addEventListener("abort", () => reject(new Error("Video fetch was cancelled.")));
+    xhr.send(formData);
+  });
+}
+
+function ccReadComposerStudioSettings() {
+  const rawLayout = $("#o_layout")?.value || "gameplay";
+  const layoutMode = rawLayout === "fit_canvas" ? "fit_canvas"
+    : rawLayout === "face_center" ? "face_center"
+    : rawLayout === "split" ? "split_screen"
+    : rawLayout === "crop" ? "center_crop"
+    : rawLayout === "blur" ? "blur"
+    : "speaker_focus";
+  return {
+    subtitle_style: $("#o_style")?.value || "clean",
+    layout_mode: layoutMode,
+    canvas_top_space: Number($("#o_top_space")?.value || 450),
+    top_padding: Number($("#o_pad_top")?.value || 15),
+    bottom_padding: Number($("#o_pad_bottom")?.value || 15),
+    canvas_bg: $("#o_canvas_bg")?.value || "solid_black",
+    color_preset: $("#o_color")?.value || "none",
+    watermark: $("#o_watermark")?.value?.trim() || "",
+    watermark_position: $("#o_watermark_pos")?.value || "top_right",
+    voice_clarifier: $("#o_clarifier") ? $("#o_clarifier").checked : true,
+    pitch_preset: $("#o_pitch")?.value || "none",
+    bgm_track: $("#o_bgm")?.value || "none",
+    bgm_volume: 0.12,
+    inject_emojis: $("#o_emojis") ? $("#o_emojis").checked : true,
+    progress_bar_color: $("#o_bar")?.value || "#00E5FF",
+    enable_hook_zoom: $("#o_hookzoom") ? $("#o_hookzoom").checked : true,
+    show_headline_banner: $("#o_captions") ? $("#o_captions").checked : true,
+    caption_font_size: $("#o_caption_size_customized")?.value === "1"
+      ? Number($("#o_caption_size")?.value || 76) : null,
+    caption_bottom_margin: $("#o_caption_lift_customized")?.value === "1"
+      ? Number($("#o_caption_lift")?.value || 460) : null,
+    headline_top_margin: $("#o_headline_top_customized")?.value === "1"
+      ? Number($("#o_headline_top")?.value || 152) : null
+  };
+}
+
+async function fetchSourceForCustomEditing() {
+  if (DRAFT.fetchingSource) return;
+  const url = DRAFT.link?.url || $("#url")?.value.trim();
+  if (!DRAFT.file && !url) {
+    toast("Add a YouTube link or upload a video before fetching", "bad");
+    return;
+  }
+
+  const formData = new FormData();
+  if (DRAFT.file) {
+    formData.append("file", DRAFT.file);
+    formData.append("source_title", DRAFT.file.name);
+  } else {
+    formData.append("youtube_url", url);
+    if (DRAFT.link?.title) formData.append("source_title", DRAFT.link.title);
+    if (DRAFT.link?.thumb) formData.append("thumbnail_url", DRAFT.link.thumb);
+  }
+  formData.append("studio_settings", JSON.stringify(ccReadComposerStudioSettings()));
+
+  DRAFT.fetchingSource = true;
+  DRAFT.fetchProgress = 0;
+  DRAFT.fetchError = "";
+  DRAFT.fetchMessage = DRAFT.file ? "Uploading source video…" : "Connecting to YouTube…";
+  updateSourceActions();
+  try {
+    const accepted = await requestSourceFetch(formData, Boolean(DRAFT.file));
+    if (!accepted.job_id) throw new Error("The video fetch service did not return a job ID.");
+    let job;
+    do {
+      job = await api(`/api/source-fetch-jobs/${accepted.job_id}`);
+      DRAFT.fetchProgress = Math.max(DRAFT.fetchProgress, Number(job.progress) || 0);
+      DRAFT.fetchMessage = job.detail || job.stage || "Fetching source video…";
+      updateSourceActions();
+      if (job.status === "failed") throw new Error(job.error || "Video fetch failed.");
+      if (job.status !== "completed") await new Promise(resolve => setTimeout(resolve, 800));
+    } while (job.status !== "completed");
+    DRAFT.sourceProject = job.result;
+    DRAFT.fetchProgress = 100;
+    DRAFT.fetchMessage = "Video ready to edit.";
+    toast("Video fetched. Your source is ready for timeline editing.", "ok");
+  } catch (err) {
+    DRAFT.fetchError = err.message || String(err);
+    DRAFT.fetchMessage = "";
+    toast(DRAFT.fetchError, "bad");
+  } finally {
+    DRAFT.fetchingSource = false;
+    updateSourceActions();
+  }
+}
+
 // Ingestion Form Submit Handler
 document.addEventListener("submit", async e => {
   if (e.target.id === "addform") {
     e.preventDefault();
+    if (DRAFT.workflowMode === "custom") {
+      fetchSourceForCustomEditing();
+      return;
+    }
     const btn = $("#goBtn");
     btn.disabled = true;
     try {
@@ -5404,7 +6525,7 @@ document.addEventListener("submit", async e => {
         fd.append("youtube_url", u);
       }
 
-      const rawLayout = $("#o_layout")?.value || "fit_canvas";
+      const rawLayout = $("#o_layout")?.value || "gameplay";
       const layoutMode = (rawLayout === "fit_canvas") ? "fit_canvas"
                        : (rawLayout === "face_center") ? "face_center"
                        : (rawLayout === "split") ? "split_screen"
@@ -5412,13 +6533,22 @@ document.addEventListener("submit", async e => {
                        : (rawLayout === "blur") ? "blur"
                        : "speaker_focus";
 
-      fd.append("subtitle_style", $("#o_style")?.value || "hormozi");
+      fd.append("subtitle_style", $("#o_style")?.value || "clean");
       fd.append("layout_mode", layoutMode);
       fd.append("canvas_top_space", $("#o_top_space")?.value || "450");
-      fd.append("top_padding", $("#o_pad_top")?.value || "0");
-      fd.append("bottom_padding", $("#o_pad_bottom")?.value || "0");
-      fd.append("pad_top", $("#o_pad_top")?.value || "0");
-      fd.append("pad_bottom", $("#o_pad_bottom")?.value || "0");
+      fd.append("top_padding", $("#o_pad_top")?.value || "15");
+      fd.append("bottom_padding", $("#o_pad_bottom")?.value || "15");
+      fd.append("pad_top", $("#o_pad_top")?.value || "15");
+      fd.append("pad_bottom", $("#o_pad_bottom")?.value || "15");
+      if ($("#o_caption_size_customized")?.value === "1") {
+        fd.append("caption_font_size", $("#o_caption_size")?.value || "76");
+      }
+      if ($("#o_caption_lift_customized")?.value === "1") {
+        fd.append("caption_bottom_margin", $("#o_caption_lift")?.value || "460");
+      }
+      if ($("#o_headline_top_customized")?.value === "1") {
+        fd.append("headline_top_margin", $("#o_headline_top")?.value || "152");
+      }
       fd.append("canvas_bg", $("#o_canvas_bg")?.value || "solid_black");
       fd.append("max_clips", $("#o_max")?.value || "5");
       fd.append("min_clip_seconds", $("#o_min")?.value || "25");
@@ -5426,7 +6556,6 @@ document.addEventListener("submit", async e => {
       fd.append("ai_processing_mode", $("#o_ai_mode")?.value || S.status.ai.processing_mode || "maximum_quality");
       fd.append("face_tracking", layoutMode === "speaker_focus" ? "true" : "false");
       fd.append("show_headline_banner", $("#o_captions")?.checked ? "true" : "false");
-      fd.append("custom_headline", $("#o_hook")?.value?.trim() || "");
       fd.append("language", $("#o_lang")?.value || "en");
       fd.append("enable_tightcut", $("#o_tightcut")?.checked ? "true" : "false");
       fd.append("enable_auto_emojis", $("#o_emojis")?.checked ? "true" : "false");
@@ -5451,8 +6580,11 @@ document.addEventListener("submit", async e => {
 
       DRAFT.link = null;
       DRAFT.file = null;
+      DRAFT.sourceProject = null;
+      DRAFT.fetchError = "";
       if ($("#url")) $("#url").value = "";
       drawAtt();
+      updateSourceActions();
       go("library");
       tick();
     } catch (err) {
@@ -5535,9 +6667,12 @@ document.addEventListener("drop", e => {
     if (f.type.startsWith("video/") || f.name.match(/\.(mp4|mov|mkv|avi|webm|flv|wmv)$/i)) {
       DRAFT.file = f;
       DRAFT.link = null;
+      DRAFT.sourceProject = null;
+      DRAFT.fetchError = "";
       DRAFT.activeTab = "upload";
       drawAdd();
       drawAtt();
+      updateSourceActions();
       toast(`Loaded video file: ${f.name} (${(f.size / (1024 * 1024)).toFixed(1)} MB)`, "ok");
     } else {
       toast("Please drop a valid video file (MP4, MOV, MKV, etc.)", "bad");
@@ -5550,7 +6685,10 @@ $("#file")?.addEventListener("change", e => {
   if (e.target.files?.length) {
     DRAFT.file = e.target.files[0];
     DRAFT.link = null;
+    DRAFT.sourceProject = null;
+    DRAFT.fetchError = "";
     drawAtt();
+    updateSourceActions();
     const f = DRAFT.file;
     const previewVid = $("#composerVideo");
     const previewImg = $("#composerImage");
@@ -5568,6 +6706,17 @@ $("#file")?.addEventListener("change", e => {
       .catch(() => {});
   }
   e.target.value = "";
+});
+
+document.addEventListener("input", e => {
+  if (e.target?.id !== "url") return;
+  DRAFT.sourceProject = null;
+  DRAFT.fetchError = "";
+  if (e.target.value.trim()) {
+    DRAFT.file = null;
+    DRAFT.link = null;
+  }
+  updateSourceActions();
 });
 
 // YouTube URL live preview
@@ -5636,9 +6785,11 @@ document.addEventListener("click", e => {
       const img = $("#composerImage");
       if (vid) vid.style.objectFit = isFit ? "contain" : "cover";
       if (img) img.style.objectFit = isFit ? "contain" : "cover";
-      const topPad = Number($("#o_pad_top")?.value || 0);
-      const botPad = Number($("#o_pad_bottom")?.value || 0);
+      const topPad = Number($("#o_pad_top")?.value || 15);
+      const botPad = Number($("#o_pad_bottom")?.value || 15);
       updateComposerPaddingPreview(topPad, botPad);
+    } else if (id === "o_style") {
+      updateComposerCaptionPreview();
     }
     return;
   }
@@ -5660,12 +6811,16 @@ document.addEventListener("click", e => {
 });
 
 // Safe Area & Padding Sliders and Inputs Synchronization
+function updateClipHookCount() {
+  const hookInput = $("#ed_hook");
+  const counter = $("#ed_hook_count");
+  if (hookInput && counter) counter.textContent = `${hookInput.value.length}/${hookInput.maxLength}`;
+}
+
 document.addEventListener("input", e => {
   const tid = e.target.id;
-  if (tid === "o_hook") {
-    const bannerEl = $("#composerPreviewBanner");
-    const text = e.target.value.trim() ? e.target.value.trim().toUpperCase() : "THE REAL REASON 99% OF PEOPLE FAIL AT THIS HABIT";
-    if (bannerEl) bannerEl.innerHTML = `<span class="preview-banner-viral-pill">${esc(text)}</span>`;
+  if (tid === "ed_hook") {
+    updateClipHookCount();
     return;
   }
   if (tid === "ed_pad_top") {
@@ -5716,6 +6871,38 @@ document.addEventListener("input", e => {
     if (slider) slider.value = val;
     const topVal = Number($("#o_pad_top")?.value || 0);
     updateComposerPaddingPreview(topVal, val);
+  } else if (tid === "o_caption_size_num") {
+    $("#o_caption_size_customized").value = "1";
+    const val = Math.max(56, Math.min(96, Number(e.target.value) || 76));
+    const sizeInput = $("#o_caption_size");
+    if (sizeInput) sizeInput.value = val;
+    updateComposerCaptionPreview();
+  } else if (tid === "o_caption_lift") {
+    $("#o_caption_lift_customized").value = "1";
+    const val = Number(e.target.value) || 460;
+    const num = $("#o_caption_lift_num");
+    if (num) num.value = val;
+    updateComposerCaptionPreview();
+  } else if (tid === "o_captions") {
+    updateComposerCaptionPreview();
+  } else if (tid === "o_caption_lift_num") {
+    $("#o_caption_lift_customized").value = "1";
+    const val = Math.max(80, Math.min(1000, Number(e.target.value) || 460));
+    const slider = $("#o_caption_lift");
+    if (slider) slider.value = val;
+    updateComposerCaptionPreview();
+  } else if (tid === "o_headline_top") {
+    $("#o_headline_top_customized").value = "1";
+    const val = Number(e.target.value) || 152;
+    const num = $("#o_headline_top_num");
+    if (num) num.value = val;
+    updateComposerCaptionPreview();
+  } else if (tid === "o_headline_top_num") {
+    $("#o_headline_top_customized").value = "1";
+    const val = Math.max(80, Math.min(240, Number(e.target.value) || 152));
+    const slider = $("#o_headline_top");
+    if (slider) slider.value = val;
+    updateComposerCaptionPreview();
   }
 });
 
@@ -5749,6 +6936,24 @@ document.addEventListener("change", e => {
     if (slider) slider.value = val;
     const topVal = Number($("#o_pad_top")?.value || 0);
     updateComposerPaddingPreview(topVal, val);
+  } else if (tid === "o_caption_size_num") {
+    let val = Math.max(56, Math.min(96, Number(e.target.value) || 76));
+    e.target.value = val;
+    const sizeInput = $("#o_caption_size");
+    if (sizeInput) sizeInput.value = val;
+    updateComposerCaptionPreview();
+  } else if (tid === "o_caption_lift_num") {
+    let val = Math.max(80, Math.min(1000, Number(e.target.value) || 460));
+    e.target.value = val;
+    const slider = $("#o_caption_lift");
+    if (slider) slider.value = val;
+    updateComposerCaptionPreview();
+  } else if (tid === "o_headline_top_num") {
+    let val = Math.max(80, Math.min(240, Number(e.target.value) || 152));
+    e.target.value = val;
+    const slider = $("#o_headline_top");
+    if (slider) slider.value = val;
+    updateComposerCaptionPreview();
   }
 });
 
