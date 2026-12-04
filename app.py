@@ -46,6 +46,7 @@ from core.subtitles import SubtitleGenerator
 from core.renderer import VideoRenderer
 from core.face_tracker import SmartFaceTracker
 from core.ollama_manager import OllamaManager
+from core.clip_brief_agent import ClipBriefAgent
 from core.gdrive_manager import GoogleDriveManager
 from core.docs_generator import (
     add_session_docs_to_zip,
@@ -714,7 +715,8 @@ async def preview_layout_frame(
     show_caption: bool = True,
     caption_font_size: Optional[int] = None,
     caption_bottom_margin: Optional[int] = None,
-    headline_top_margin: Optional[int] = None
+    headline_top_margin: Optional[int] = None,
+    top_caption_style: str = "editorial_glass"
 ):
     """
     Renders a 1080x1920 frame showing the TikTok-style 9:16 layout,
@@ -754,7 +756,11 @@ async def preview_layout_frame(
     ass_path = None
     if show_banner or show_caption:
         ass_path = TEMP_DIR / f"prev_{uuid.uuid4().hex[:8]}.ass"
-        headline_title = banner_text if (banner_text and banner_text.strip()) else "THE REAL REASON 99% OF PEOPLE FAIL AT THIS HABIT"
+        headline_title = (
+            banner_text
+            if (banner_text and banner_text.strip())
+            else "Why Deep Sleep Clears Brain Waste: Slow-wave sleep flushes out metabolic toxins while you rest."
+        )
         cap_words = []
         if show_caption:
             sample_phrase = caption_text if (caption_text and caption_text.strip()) else "STOP SCROLLING AND LISTEN"
@@ -776,7 +782,8 @@ async def preview_layout_frame(
             bottom_padding=bottom_padding,
             caption_font_size=caption_font_size,
             caption_bottom_margin=caption_bottom_margin,
-            headline_top_margin=headline_top_margin
+            headline_top_margin=headline_top_margin,
+            top_caption_style=top_caption_style
         )
 
         safe_ass = Path(ass_path).resolve().as_posix().replace(":", r"\:")
@@ -1011,6 +1018,7 @@ async def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
     pitch_preset = payload.get("pitch_preset", "none")
     custom_pitch = payload.get("custom_pitch")
     custom_tempo = payload.get("custom_tempo")
+    top_caption_style = payload.get("top_caption_style", "editorial_glass")
     edited_words = payload.get("words")
     
     proj = HistoryManager.get_project_by_id(jid)
@@ -1086,7 +1094,8 @@ async def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
         top_space=fit_top_space,
         video_h=fit_video_h,
         top_padding=top_padding,
-        bottom_padding=bottom_padding
+        bottom_padding=bottom_padding,
+        top_caption_style=top_caption_style
     )
     
     renderer = VideoRenderer()
@@ -1108,32 +1117,56 @@ async def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
         custom_tempo=float(custom_tempo) if custom_tempo is not None else None
     )
     
-    # Generate matching AI TikTok cover thumbnail
+    # Generate two matching cover styles from one copy pass.
     thumb_path = OUTPUTS_DIR / f"{Path(out_filename).stem}.jpg"
-    try:
-        topic_val = hook_text or "HIGHLIGHT"
-        TikTokThumbnailDesigner.create_tiktok_thumbnail(
-            video_path=str(rendered_path),
-            output_jpg_path=str(thumb_path),
-            topic=topic_val,
-            title=topic_val,
-            hook=hook_text,
-            transcript=" ".join(w.get("word", "") for w in words),
-            crop_filter=crop_filter,
-            source_clean_video=source_video,
-            timestamp_sec=start_sec + min(2.0, max(0.5, duration * 0.2))
-        )
-    except Exception as te:
-        print(f"[Thumbnail Warning] Remake thumbnail error: {te}")
+    topic_val = hook_text or "HIGHLIGHT"
+    cover_copy = TikTokThumbnailDesigner.generate_ai_copy(
+        topic=topic_val,
+        title=topic_val,
+        hook=hook_text,
+        transcript=" ".join(w.get("word", "") for w in words),
+        archetype="curiosity",
+    )
+    for suffix, cover_style in (("thumb_1", "editorial_premium"), ("thumb_2", "takeaway_card")):
+        cover_variant = OUTPUTS_DIR / f"{Path(out_filename).stem}_{suffix}.jpg"
+        try:
+            TikTokThumbnailDesigner.create_tiktok_thumbnail(
+                video_path=str(rendered_path),
+                output_jpg_path=str(cover_variant),
+                topic=topic_val,
+                title=topic_val,
+                hook=hook_text,
+                transcript=" ".join(w.get("word", "") for w in words),
+                crop_filter=crop_filter,
+                source_clean_video=source_video,
+                timestamp_sec=start_sec + min(2.0, max(0.5, duration * 0.2)),
+                copy_data=cover_copy,
+                style=cover_style,
+                accent_color=cover_copy.get("accent_color", "#FFE600"),
+                archetype="curiosity",
+            )
+        except Exception as te:
+            print(f"[Thumbnail Warning] Remake {suffix} cover error: {te}")
+    first_cover = OUTPUTS_DIR / f"{Path(out_filename).stem}_thumb_1.jpg"
+    if first_cover.is_file():
+        shutil.copy2(str(first_cover), str(thumb_path))
+    generated_cover_names = [
+        f"{Path(out_filename).stem}_{suffix}.jpg"
+        for suffix in ("thumb_1", "thumb_2")
+        if (OUTPUTS_DIR / f"{Path(out_filename).stem}_{suffix}.jpg").is_file()
+    ]
 
     # Update persistent database so changes are visible immediately
     HistoryManager.update_clip(cid, {
         "filename": out_filename,
         "cover": f"{Path(out_filename).stem}.jpg",
+        "covers": generated_cover_names,
         "duration": round(duration, 2),
         "start_sec": start_sec,
         "end_sec": end_sec,
         "hook": hook_text,
+        "top_caption": hook_text,
+        "top_caption_style": top_caption_style,
         "subtitle_style": style,
         "layout_mode": layout,
         "top_padding": top_padding,
@@ -1178,18 +1211,21 @@ def package_clips_into_zip(zf: zipfile.ZipFile, clips: List[Dict[str, Any]], ses
     Packages clips into a clean multi-folder structure:
     Every clip gets its own dedicated topic folder containing:
     - 1 topic-named video file (.mp4)
-    - 3 distinct viral thumbnails (_thumb_1, _thumb_2, _thumb_3) for TikTok
+    - 2 distinct TikTok covers (_thumb_1 editorial, _thumb_2 key points)
     - 1 clip-specific documentation file (.docx and .txt)
     Plus overall session documentation.
     """
     for i, clip in enumerate(clips, 1):
         raw_topic = clip.get("topic") or clip.get("title") or f"Clip_{i}"
-        safe_name = re.sub(r"[^\w\-]", "_", str(raw_topic)).strip("_") or f"Clip_{i}"
+        safe_name = sanitize_topic_filename(raw_topic)
         if clip.get("part_info") and "part" not in safe_name.lower():
-            safe_name = f"{safe_name}_{clip['part_info'].lower().replace(' ', '_')}"
+            part_suffix = sanitize_topic_filename(clip["part_info"]).lower()
+            safe_name = sanitize_topic_filename(f"{safe_name}_{part_suffix}")
 
-        folder_name = clip.get("folder_name") or safe_name
-        zip_folder = f"{i:02d}_{folder_name}" if len(clips) > 1 else folder_name
+        folder_name = str(clip.get("folder_name") or safe_name)
+        zip_folder = sanitize_topic_filename(folder_name)
+        if len(clips) > 1:
+            zip_folder = f"{i:02d}_{zip_folder}"
 
         # 1. Resolve video file
         vid_path = None
@@ -1199,16 +1235,18 @@ def package_clips_into_zip(zf: zipfile.ZipFile, clips: List[Dict[str, Any]], ses
         elif clip.get("output_file") and Path(clip["output_file"]).exists():
             vid_path = Path(clip["output_file"])
         else:
-            folder_vid = OUTPUTS_DIR / folder_name / f"{safe_name}.mp4"
+            source_filename = Path(str(fn)).name if fn else f"{safe_name}.mp4"
+            folder_vid = OUTPUTS_DIR / folder_name / source_filename
             if folder_vid.exists():
                 vid_path = folder_vid
 
         if vid_path and vid_path.exists():
-            arc_video_name = f"{zip_folder}/{vid_path.name}"
+            source_stem = vid_path.stem
+            arc_video_name = f"{zip_folder}/{safe_name}.mp4"
             zf.write(vid_path, arcname=arc_video_name)
 
-            stem = vid_path.stem
-            # 2. Add 3 Viral Thumbnails
+            stem = safe_name
+            # 2. Add current covers, while retaining labels for older third-cover files.
             explicit_covers = clip.get("covers") or []
             thumb_written = False
             if explicit_covers:
@@ -1219,41 +1257,41 @@ def package_clips_into_zip(zf: zipfile.ZipFile, clips: List[Dict[str, Any]], ses
                     if not cov_p.exists() and folder_name:
                         cov_p = OUTPUTS_DIR / folder_name / Path(cov_rel).name
                     if cov_p.exists():
-                        tag = "curiosity" if c_idx == 1 else "warning" if c_idx == 2 else "blueprint"
+                        tag = "editorial" if c_idx == 1 else "key_points" if c_idx == 2 else "blueprint"
                         zf.write(cov_p, arcname=f"{zip_folder}/{stem}_thumb_{c_idx}_{tag}.jpg")
                         if c_idx == 1:
                             zf.write(cov_p, arcname=f"{zip_folder}/{stem}.jpg")
                         thumb_written = True
 
             if not thumb_written:
-                t1 = OUTPUTS_DIR / folder_name / f"{stem}_thumb_1.jpg"
+                t1 = OUTPUTS_DIR / folder_name / f"{source_stem}_thumb_1.jpg"
                 if not t1.exists():
-                    t1 = OUTPUTS_DIR / f"{stem}_thumb_1.jpg"
+                    t1 = OUTPUTS_DIR / f"{source_stem}_thumb_1.jpg"
                 if not t1.exists():
-                    t1 = OUTPUTS_DIR / f"{stem}.jpg"
+                    t1 = OUTPUTS_DIR / f"{source_stem}.jpg"
                 if t1.exists():
-                    zf.write(t1, arcname=f"{zip_folder}/{stem}_thumb_1_curiosity.jpg")
+                    zf.write(t1, arcname=f"{zip_folder}/{stem}_thumb_1_editorial.jpg")
                     zf.write(t1, arcname=f"{zip_folder}/{stem}.jpg")
 
-                t2 = OUTPUTS_DIR / folder_name / f"{stem}_thumb_2.jpg"
+                t2 = OUTPUTS_DIR / folder_name / f"{source_stem}_thumb_2.jpg"
                 if not t2.exists():
-                    t2 = OUTPUTS_DIR / f"{stem}_thumb_2.jpg"
+                    t2 = OUTPUTS_DIR / f"{source_stem}_thumb_2.jpg"
                 if t2.exists():
-                    zf.write(t2, arcname=f"{zip_folder}/{stem}_thumb_2_warning.jpg")
+                    zf.write(t2, arcname=f"{zip_folder}/{stem}_thumb_2_key_points.jpg")
 
-                t3 = OUTPUTS_DIR / folder_name / f"{stem}_thumb_3.jpg"
+                t3 = OUTPUTS_DIR / folder_name / f"{source_stem}_thumb_3.jpg"
                 if not t3.exists():
-                    t3 = OUTPUTS_DIR / f"{stem}_thumb_3.jpg"
+                    t3 = OUTPUTS_DIR / f"{source_stem}_thumb_3.jpg"
                 if t3.exists():
                     zf.write(t3, arcname=f"{zip_folder}/{stem}_thumb_3_blueprint.jpg")
 
             # Fallback if no thumbnails found on disk
-            if not thumb_written and not (OUTPUTS_DIR / f"{stem}.jpg").exists() and vid_path.exists():
+            if not thumb_written and not (OUTPUTS_DIR / f"{source_stem}.jpg").exists() and vid_path.exists():
                 try:
-                    fallback_thumb = TEMP_DIR / f"{stem}_temp.jpg"
+                    fallback_thumb = TEMP_DIR / f"{i:02d}_{stem}_temp.jpg"
                     VideoRenderer().generate_thumbnail(str(vid_path), str(fallback_thumb), timestamp_sec=1.0)
                     if fallback_thumb.exists():
-                        zf.write(fallback_thumb, arcname=f"{zip_folder}/{stem}_thumb_1_curiosity.jpg")
+                        zf.write(fallback_thumb, arcname=f"{zip_folder}/{stem}_thumb_1_editorial.jpg")
                         zf.write(fallback_thumb, arcname=f"{zip_folder}/{stem}.jpg")
                 except Exception:
                     pass
@@ -1276,7 +1314,7 @@ async def download_single_clip_zip(clip_id: str):
     """
     Downloads a single clip's complete production package as a ZIP:
     - 1 Topic-named video file (.mp4)
-    - 3 distinct viral TikTok cover thumbnails (_thumb_1, _thumb_2, _thumb_3)
+    - 2 distinct TikTok cover thumbnails (_thumb_1 editorial, _thumb_2 key points)
     - 1 Clip-specific documentation file (.docx and .txt)
     """
     clip = HistoryManager.get_clip_by_id(clip_id)
@@ -1292,7 +1330,7 @@ async def download_single_clip_zip(clip_id: str):
         raise HTTPException(status_code=404, detail="Clip not found")
 
     raw_topic = clip.get("topic") or clip.get("title") or "clip"
-    safe_name = re.sub(r"[^\w\-]", "_", str(raw_topic)).strip("_") or "podcast_clip"
+    safe_name = sanitize_topic_filename(raw_topic)
     filename = f"{safe_name}_package.zip"
 
     buf = io.BytesIO()
@@ -1704,26 +1742,67 @@ async def ai_youtube_research_endpoint(payload: Dict[str, Any] = Body(...)):
 
 @app.post("/api/ai/generate-hooks")
 async def generate_viral_hooks_endpoint(payload: Dict[str, Any] = Body(...)):
-    """Generates five hook headlines using the assigned local AI model."""
+    """Generates 95+ scored, humanized top-of-video caption ideas grounded in clip + full-video context."""
     transcript = payload.get("transcript", "")
     topic = payload.get("topic", "")
+    hook = payload.get("hook", "")
     clip_id = payload.get("clip_id")
+    project_id = payload.get("project_id")
+    video_context = str(payload.get("video_context", "") or "").strip()
 
-    if not transcript and clip_id:
+    if clip_id:
         c = HistoryManager.get_clip_by_id(clip_id)
         if c:
-            topic = c.get("title", topic)
-            words = c.get("words", [])
-            transcript = " ".join(w.get("word", "") for w in words) or c.get("hook", "")
+            topic = topic or c.get("topic") or c.get("title", "")
+            hook = hook or c.get("hook", "")
+            project_id = project_id or c.get("project_id")
+            if not transcript:
+                words = c.get("words", [])
+                words_text = " ".join(w.get("word", "") for w in words).strip()
+                full_tx = str(c.get("full_transcript") or "").strip()
+                transcript = full_tx if len(full_tx) >= len(words_text) else words_text
+                transcript = transcript or c.get("hook", "")
+
+    if not video_context and project_id:
+        proj = HistoryManager.get_project_by_id(project_id)
+        if proj:
+            ps = proj.get("podcast_summary") or {}
+            main_t = ps.get("main_topic") or proj.get("title") or ""
+            overview = ps.get("overview") or ""
+            takeaways = "; ".join(str(t) for t in (ps.get("key_takeaways") or [])[:4] if t)
+            chapters = "; ".join(
+                f"{str(ch.get('title', '')).strip()}: {str(ch.get('summary', '')).strip()}"
+                for ch in (ps.get("chapters") or [])[:4]
+                if isinstance(ch, dict) and (ch.get("title") or ch.get("summary"))
+            )
+            video_context = " | ".join(
+                part for part in (
+                    f"Main topic: {main_t}" if main_t else "",
+                    f"Overview: {overview}" if overview else "",
+                    f"Key themes: {takeaways}" if takeaways else "",
+                    f"Chapters: {chapters}" if chapters else "",
+                ) if part
+            )
 
     detector = ViralDetector()
-    hooks = detector.generate_viral_hooks(transcript, topic)
+    res = detector.select_best_top_caption(
+        transcript=transcript,
+        topic_title=topic,
+        hook=hook,
+        video_context=video_context,
+        min_score=95,
+    )
     generation = OllamaManager.get_instance().last_generation
     return {
         "status": "success",
-        "hooks": hooks,
-        "source": generation.get("source", "heuristic"),
-        "model": generation.get("model"),
+        "hooks": res.get("candidates", []),
+        "best_hook": res.get("selected_title"),
+        "best_score": res.get("score"),
+        "topic_label": res.get("topic_label"),
+        "analysis_summary": res.get("analysis_summary", ""),
+        "key_details": res.get("key_details", []),
+        "source": res.get("source") or generation.get("source", "heuristic"),
+        "model": res.get("model") or generation.get("model"),
         "warning": generation.get("error"),
     }
 
@@ -1955,7 +2034,19 @@ async def gdrive_auth_url(redirect_uri: Optional[str] = None):
 async def gdrive_callback(code: Optional[str] = None, error: Optional[str] = None):
     """Handles Google OAuth redirect, exchanges code for access & refresh tokens."""
     if error:
-        return HTMLResponse(f"<html><body><h2>Google Drive Authentication Failed</h2><p>{error}</p><script>setTimeout(()=>window.close(),3000);</script></body></html>", status_code=400)
+        help_note = (
+            "Your Google OAuth app is in <b>Testing</b> mode. Open Google Cloud Console → "
+            "<b>Google Auth Platform → Audience (OAuth consent screen) → Test users</b>, click <b>+ Add users</b>, "
+            "add your Gmail address, Save, and click Connect again."
+            if error == "access_denied"
+            else "Check your OAuth Client ID, Client Secret, and Authorized Redirect URI in Google Cloud Console."
+        )
+        return HTMLResponse(
+            f"<html><body style='background:#0E0C0A;color:#E0DACB;font-family:sans-serif;padding:40px;line-height:1.6'>"
+            f"<h2 style='color:#FF6B6B'>Google Drive Authentication Failed ({error})</h2>"
+            f"<p>{help_note}</p></body></html>",
+            status_code=400,
+        )
     if not code:
         raise HTTPException(status_code=400, detail="Missing authorization code.")
 
@@ -2155,6 +2246,7 @@ def run_pipeline_task(job_id: str, video_path: Optional[str], youtube_url: Optio
             caption_font_size=options.get("caption_font_size"),
             caption_bottom_margin=options.get("caption_bottom_margin"),
             headline_top_margin=options.get("headline_top_margin"),
+            top_caption_style=options.get("top_caption_style", "editorial_glass"),
             language=options.get("language", "en"),
             ai_processing_mode=options.get("ai_processing_mode"),
             progress_cb=on_progress
@@ -2244,6 +2336,7 @@ async def create_clips(
     caption_font_size: Optional[int] = Form(None),
     caption_bottom_margin: Optional[int] = Form(None),
     headline_top_margin: Optional[int] = Form(None),
+    top_caption_style: str = Form("editorial_glass"),
     ai_processing_mode: Optional[str] = Form(None)
 ):
     """
@@ -2301,6 +2394,7 @@ async def create_clips(
         "caption_font_size": caption_font_size,
         "caption_bottom_margin": caption_bottom_margin,
         "headline_top_margin": headline_top_margin,
+        "top_caption_style": top_caption_style,
         "max_clips": min(20, max(1, max_clips)),
         "min_clip_seconds": min_clip_seconds,
         "max_clip_seconds": max_clip_seconds,
@@ -2460,7 +2554,7 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
     """
     Applies timeline edits: re-renders vertical clips from the source video
     based on user-adjusted start/end points, updated titles, and hook captions.
-    Re-generates 3 viral thumbnails & docs per clip, updates DB, and returns updated project.
+    Re-generates 2 distinct covers & docs per clip, updates DB, and returns updated project.
     """
     proj = HistoryManager.get_project_by_id(project_id)
     if not proj:
@@ -2706,7 +2800,8 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
             bottom_padding=bottom_padding,
             caption_font_size=int(caption_font_size) if caption_font_size is not None else None,
             caption_bottom_margin=int(caption_bottom_margin) if caption_bottom_margin is not None else None,
-            headline_top_margin=int(headline_top_margin) if headline_top_margin is not None else None
+            headline_top_margin=int(headline_top_margin) if headline_top_margin is not None else None,
+            top_caption_style=str(c_in.get("top_caption_style", studio_settings.get("top_caption_style", "editorial_glass")))
         )
 
         # Output folder organization
@@ -2762,14 +2857,20 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
             progress_job_id, progress_base + progress_span * 0.70, "Generating thumbnails",
             f"{clip_label}: creating cover images"
         )
-        # 3 Distinct High-Converting TikTok Thumbnails (Editorial, Red Alert, Authority Blueprint)
+        cover_copy = TikTokThumbnailDesigner.generate_ai_copy(
+            topic=raw_topic,
+            title=raw_topic,
+            hook=hook_text,
+            transcript=" ".join(w.get("word", "") for w in words),
+            archetype="curiosity",
+        )
+        # Create two distinct styles from one grounded copy pass.
         thumb_configs = [
-            ("thumb_1", "curiosity", "editorial_premium", "#FFE600", "Curiosity Editorial"),
-            ("thumb_2", "warning", "red_alert", "#EF4444", "Red Alert Warning"),
-            ("thumb_3", "formula", "podcast_authority", "#00E5FF", "Authority Blueprint")
+            ("thumb_1", "editorial_premium", "Editorial cover"),
+            ("thumb_2", "takeaway_card", "Key-points cover"),
         ]
         generated_covers = []
-        for t_suffix, t_arch, t_style, t_accent, t_label in thumb_configs:
+        for t_suffix, t_style, t_label in thumb_configs:
             t_filename = f"{safe_topic_name}_{t_suffix}.jpg"
             t_folder_path = clip_dir / t_filename
             t_flat_path = OUTPUTS_DIR / t_filename
@@ -2784,9 +2885,10 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
                     crop_filter=crop_filter,
                     source_clean_video=source_video,
                     timestamp_sec=start_sec + min(2.0, max(0.8, duration * 0.2)),
-                    copy_data=None,
+                    copy_data=cover_copy,
                     style=t_style,
-                    accent_color=t_accent
+                    accent_color=cover_copy.get("accent_color", "#FFE600"),
+                    archetype="curiosity"
                 )
                 if t_folder_path.exists():
                     shutil.copy2(str(t_folder_path), str(t_flat_path))
@@ -2809,12 +2911,31 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
         )
         # Generate Social Media Kit & Docs
         part_info = f"Part {idx + 1}"
+        proj_summary = (proj or {}).get("podcast_summary") or {}
+        proj_ctx = " | ".join(
+            part for part in (
+                f"Main topic: {proj_summary.get('main_topic') or proj.get('title', '')}" if (proj_summary.get("main_topic") or proj.get("title")) else "",
+                f"Overview: {proj_summary.get('overview', '')}" if proj_summary.get("overview") else "",
+            ) if part
+        )
+        clip_transcript = " ".join(w.get("word", "") for w in words)
         social_kit = detector.generate_social_kit(
             title=raw_topic,
             hook=hook_text,
-            transcript=" ".join(w.get("word", "") for w in words),
-            series_part=part_info
+            transcript=clip_transcript,
+            series_part=part_info,
+            video_context=proj_ctx,
         )
+        social_kit["top_caption"] = hook_text
+        social_kit["video_overview"] = proj_summary.get("overview") or proj_summary.get("main_topic", "")
+        clip_brief = ClipBriefAgent().create_brief(
+            transcript=clip_transcript,
+            topic=raw_topic,
+            title=raw_topic,
+            hook=hook_text,
+            video_context=proj_ctx,
+        )
+        social_kit["clip_brief"] = clip_brief
         clip_data_for_docs = {
             "topic": raw_topic,
             "title": raw_topic,
@@ -2824,6 +2945,9 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
             "end_sec": end_sec,
             "duration": round(duration, 2),
             "hook": hook_text,
+            "top_caption": hook_text,
+            "video_overview": social_kit["video_overview"],
+            "clip_brief": clip_brief,
             "social_kit": social_kit
         }
         try:
@@ -2858,6 +2982,7 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
             "covers": generated_covers,
             "docs_file": f"{clip_folder_name}/{safe_topic_name}_docs.docx",
             "docs_paths": clip_docs_paths,
+            "clip_brief": clip_brief,
             "part_info": part_info,
             "series_id": project_id[:8],
             "subtitle_style": subtitle_style,
@@ -2944,14 +3069,14 @@ async def stream_video(filename: str):
 
 @app.get("/api/projects/{project_id}/download-zip")
 async def download_project_zip(project_id: str):
-    """Downloads all generated 9:16 vertical clips for a project organized in separate topic folders with 3 viral thumbnails & docs."""
+    """Downloads generated clips with two distinct covers and documentation per clip."""
     all_projects = HistoryManager.get_all_projects()
     project = next((p for p in all_projects if p["id"] == project_id), None)
     if not project or not project.get("clips"):
         raise HTTPException(status_code=404, detail="Project or clips not found")
 
     raw_title = project.get("title", "project")
-    safe_title = re.sub(r"[^\w\-]", "_", raw_title).strip("_") or "podcast_clips"
+    safe_title = sanitize_topic_filename(raw_title or "project")
     filename = f"{safe_title}_all_clips.zip"
     zip_path = TEMP_DIR / f"{project_id}_{filename}"
 
@@ -2966,7 +3091,7 @@ async def download_project_zip(project_id: str):
 
 @app.get("/api/jobs/{job_id}/download-zip")
 async def download_job_zip(job_id: str):
-    """Downloads all clips generated in active job session organized in separate topic folders with 3 viral thumbnails & docs."""
+    """Downloads generated clips with two distinct covers and documentation per clip."""
     if job_id not in JOBS or not JOBS[job_id].get("result"):
         raise HTTPException(status_code=404, detail="Job or clips not found")
 
@@ -2996,7 +3121,7 @@ async def download_project_docs(project_id: str, format: str = "docx"):
         raise HTTPException(status_code=404, detail="Project or clips not found")
 
     raw_title = project.get("title", "Project")
-    safe_title = re.sub(r"[^\w\-]", "_", raw_title).strip("_") or "session"
+    safe_title = sanitize_topic_filename(raw_title or "session")
     if format.lower() == "txt":
         content = generate_session_text(project["clips"], session_title=raw_title)
         return Response(
@@ -3084,6 +3209,7 @@ async def trim_clip(req: TrimClipRequest):
 
     top_padding = float(clip.get("top_padding") or 0.0)
     bottom_padding = float(clip.get("bottom_padding") or 0.0)
+    top_caption_style = clip.get("top_caption_style", "editorial_glass")
 
     pipeline = ClipForgePipeline()
 
@@ -3113,7 +3239,8 @@ async def trim_clip(req: TrimClipRequest):
         show_headline_banner=True,
         layout_mode=actual_layout,
         top_padding=top_padding,
-        bottom_padding=bottom_padding
+        bottom_padding=bottom_padding,
+        top_caption_style=top_caption_style
     )
 
     # Step 3: Render MP4 with GPU NVENC
@@ -3134,6 +3261,12 @@ async def trim_clip(req: TrimClipRequest):
         hook=clip.get("hook", ""),
         transcript=full_text,
         series_part=clip.get("part_info", "")
+    )
+    social_kit["clip_brief"] = ClipBriefAgent().create_brief(
+        transcript=full_text,
+        topic=clip.get("topic") or clip.get("title", ""),
+        title=clip.get("title", ""),
+        hook=clip.get("hook", ""),
     )
 
     # Step 5: Update History DB
@@ -3169,6 +3302,7 @@ async def reburn_clip_subtitles(payload: Dict[str, Any] = Body(...)):
     progress_bar_color = payload.get("progress_bar_color", "#00E5FF")
     bgm_track = payload.get("bgm_track", "none")
     bgm_volume = float(payload.get("bgm_volume", 0.12))
+    top_caption_style = payload.get("top_caption_style", "editorial_glass")
 
     clip = HistoryManager.get_clip_by_id(clip_id)
     if not clip:
@@ -3187,6 +3321,7 @@ async def reburn_clip_subtitles(payload: Dict[str, Any] = Body(...)):
     bottom_padding = float(payload.get("bottom_padding", payload.get("pad_bottom", clip.get("bottom_padding", 0.0))))
     canvas_bg = payload.get("canvas_bg", clip.get("canvas_bg", "solid_black"))
     top_space = int(payload.get("top_space", clip.get("canvas_top_space", 450)))
+    top_caption_style = payload.get("top_caption_style", clip.get("top_caption_style", "editorial_glass"))
 
     # Step 1: Compute framing filter via unified layout engine
     tracker = SmartFaceTracker()
@@ -3219,7 +3354,8 @@ async def reburn_clip_subtitles(payload: Dict[str, Any] = Body(...)):
         enable_auto_emojis=True,
         layout_mode=actual_layout,
         top_padding=top_padding,
-        bottom_padding=bottom_padding
+        bottom_padding=bottom_padding,
+        top_caption_style=top_caption_style
     )
 
     # Step 3: Fast GPU re-render
@@ -3384,6 +3520,7 @@ async def extract_custom_clip(payload: Dict[str, Any] = Body(...)):
     progress_bar_color = payload.get("progress_bar_color", "#00E5FF")
     bgm_track = payload.get("bgm_track", "none")
     bgm_volume = float(payload.get("bgm_volume", 0.12))
+    top_caption_style = payload.get("top_caption_style", "editorial_glass")
 
     duration = max(3.0, end_sec - start_sec)
 
@@ -3496,7 +3633,8 @@ async def extract_custom_clip(payload: Dict[str, Any] = Body(...)):
         top_space=fit_top_space,
         video_h=fit_video_h,
         top_padding=top_padding,
-        bottom_padding=bottom_padding
+        bottom_padding=bottom_padding,
+        top_caption_style=top_caption_style
     )
 
     # Fast GPU Render
@@ -3528,26 +3666,47 @@ async def extract_custom_clip(payload: Dict[str, Any] = Body(...)):
         progress_cb=on_render_progress if progress_job_id else None
     )
 
-    # Generate matching AI TikTok cover thumbnail
+    # Generate two matching cover styles from one copy pass.
     _set_editor_render_progress(
         progress_job_id, 90, "Creating chapter cover",
-        "Designing a matching thumbnail and social caption"
+        "Designing two matching covers and a social caption"
     )
     thumb_path = OUTPUTS_DIR / f"{Path(out_filename).stem}.jpg"
-    try:
-        TikTokThumbnailDesigner.create_tiktok_thumbnail(
-            video_path=str(rendered_path),
-            output_jpg_path=str(thumb_path),
-            topic=custom_title,
-            title=custom_title,
-            hook=chapter_hook,
-            transcript=full_text,
-            crop_filter=crop_filter,
-            source_clean_video=source_video,
-            timestamp_sec=start_sec + min(2.0, max(0.5, duration * 0.2))
-        )
-    except Exception as te:
-        print(f"[Thumbnail Warning] Custom clip thumbnail error: {te}")
+    cover_copy = TikTokThumbnailDesigner.generate_ai_copy(
+        topic=custom_title,
+        title=custom_title,
+        hook=chapter_hook,
+        transcript=full_text,
+        archetype="curiosity",
+    )
+    for suffix, cover_style in (("thumb_1", "editorial_premium"), ("thumb_2", "takeaway_card")):
+        cover_variant = OUTPUTS_DIR / f"{Path(out_filename).stem}_{suffix}.jpg"
+        try:
+            TikTokThumbnailDesigner.create_tiktok_thumbnail(
+                video_path=str(rendered_path),
+                output_jpg_path=str(cover_variant),
+                topic=custom_title,
+                title=custom_title,
+                hook=chapter_hook,
+                transcript=full_text,
+                crop_filter=crop_filter,
+                source_clean_video=source_video,
+                timestamp_sec=start_sec + min(2.0, max(0.5, duration * 0.2)),
+                copy_data=cover_copy,
+                style=cover_style,
+                accent_color=cover_copy.get("accent_color", "#FFE600"),
+                archetype="curiosity",
+            )
+        except Exception as te:
+            print(f"[Thumbnail Warning] Custom clip {suffix} cover error: {te}")
+    first_cover = OUTPUTS_DIR / f"{Path(out_filename).stem}_thumb_1.jpg"
+    if first_cover.is_file():
+        shutil.copy2(str(first_cover), str(thumb_path))
+    generated_cover_names = [
+        f"{Path(out_filename).stem}_{suffix}.jpg"
+        for suffix in ("thumb_1", "thumb_2")
+        if (OUTPUTS_DIR / f"{Path(out_filename).stem}_{suffix}.jpg").is_file()
+    ]
 
     # Generate social media kit
     detector = ViralDetector()
@@ -3556,12 +3715,19 @@ async def extract_custom_clip(payload: Dict[str, Any] = Body(...)):
         hook=chapter_hook,
         transcript=full_text
     )
+    social_kit["clip_brief"] = ClipBriefAgent().create_brief(
+        transcript=full_text,
+        topic=custom_title,
+        title=custom_title,
+        hook=chapter_hook,
+    )
 
     new_clip = {
         "id": clip_id,
         "project_id": project_id,
         "filename": out_filename,
         "cover": f"{Path(out_filename).stem}.jpg",
+        "covers": generated_cover_names,
         "title": custom_title,
         "hook": chapter_hook,
         "virality_score": 93,
@@ -3574,6 +3740,7 @@ async def extract_custom_clip(payload: Dict[str, Any] = Body(...)):
         "top_padding": top_padding,
         "bottom_padding": bottom_padding,
         "social_kit": social_kit,
+        "clip_brief": social_kit["clip_brief"],
         "full_transcript": full_text,
         "words": custom_words,
         "output_file": str(rendered_path)

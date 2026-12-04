@@ -4,7 +4,7 @@ import numpy as np
 from PIL import Image
 
 from core.ai_engine import AIEngineError, MultiModelAIEngine
-from core.thumbnail_designer import TikTokThumbnailDesigner
+from core.thumbnail_designer import SmartFrameSelector, TikTokThumbnailDesigner
 
 
 class FakeThumbnailAI:
@@ -23,6 +23,11 @@ class FakeThumbnailAI:
                     "headline_white": "Why consistency matters",
                     "headline_yellow_1": "Marathon training",
                     "headline_yellow_2": "Easy days feel easy",
+                    "takeaways": [
+                        "Consistency matters more than speed",
+                        "Easy days should feel easy",
+                    ],
+                    "accent_color": "green",
                 }
                 for arch in ("curiosity", "warning", "formula", "callout")
         }, {"model": "qwen3.5:4b", "warning": None}
@@ -66,8 +71,14 @@ def test_thumbnail_copy_uses_local_ai_and_caps_copy_length(monkeypatch):
     assert variations["curiosity"]["video_hook"] == (
         "WHY CONSISTENCY MATTERS MARATHON TRAINING EASY DAYS FEEL EASY"
     )
+    assert variations["curiosity"]["takeaways"] == [
+        "CONSISTENCY MATTERS MORE THAN SPEED",
+        "EASY DAYS SHOULD FEEL EASY",
+    ]
+    assert variations["curiosity"]["accent_color"] == "#22C55E"
     assert len(variations["curiosity"]["video_hook"].split()) <= 12
     assert "Easy days should feel easy" in engine.prompt
+    assert "accent_color" in engine.prompt
     assert "fake statistics" in engine.prompt
 
 
@@ -144,6 +155,159 @@ def test_cover_layout_spreads_large_copy_across_safe_vertical_space(tmp_path):
     assert np.count_nonzero(np.all(opening > 180, axis=2)) > 100
     assert np.count_nonzero((highlight[:, :, 0] > 200) & (highlight[:, :, 1] > 150) & (highlight[:, :, 2] < 100)) > 1000
     assert np.count_nonzero(np.all(support > 180, axis=2)) > 100
+
+
+def test_takeaway_cover_keeps_speaker_visible_and_text_inside_safe_area(tmp_path):
+    base_path = tmp_path / "speaker.jpg"
+    output_path = tmp_path / "takeaways.jpg"
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    frame[240:500, 450:600] = (255, 0, 255)
+    Image.fromarray(frame).save(base_path)
+
+    TikTokThumbnailDesigner._render_takeaway_card_composition(
+        base_frame_path=str(base_path),
+        output_path=str(output_path),
+        copy_data={
+            "exact_topic": "MARATHON TRAINING",
+            "pill_badge": "RUNNING",
+            "headline_white": "WHY CONSISTENCY MATTERS",
+            "headline_yellow_1": "MARATHON TRAINING",
+            "takeaways": [
+                "CONSISTENCY MATTERS MORE THAN SPEED",
+                "EASY DAYS SHOULD FEEL EASY",
+            ],
+        },
+        frame_meta={
+            "is_dual": False,
+            "best_face": {"x": 475, "y": 260, "w": 100, "h": 150, "cx": 525},
+        },
+        accent_color="#22C55E",
+    )
+
+    image = np.asarray(Image.open(output_path).convert("RGB"))
+    assert image.shape == (1920, 1080, 3)
+    speaker_pixels = (image[:, :, 0] > 220) & (image[:, :, 2] > 220) & (image[:, :, 1] < 40)
+    speaker_y, speaker_x = np.where(speaker_pixels)
+    assert len(speaker_x) > 1000
+    assert 0.65 * image.shape[1] < speaker_x.mean() < 0.8 * image.shape[1]
+    assert 180 < speaker_y.mean() < 900
+    bright_text = np.all(image > 225, axis=2)
+    assert np.count_nonzero(bright_text[180:1600]) > 500
+    assert np.count_nonzero(bright_text[:180]) == 0
+    assert np.count_nonzero(bright_text[1600:]) == 0
+
+
+def test_speaker_crop_keeps_split_layout_subject_on_the_left(tmp_path):
+    base_path = tmp_path / "speaker.jpg"
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    frame[240:500, 450:600] = (255, 0, 255)
+    Image.fromarray(frame).save(base_path)
+
+    portrait = np.asarray(TikTokThumbnailDesigner._load_speaker_portrait(
+        str(base_path),
+        {
+            "is_dual": False,
+            "best_face": {"x": 475, "y": 260, "w": 100, "h": 150, "cx": 525},
+        },
+        face_target_ratio=0.30,
+    ))
+    speaker_pixels = (
+        (portrait[:, :, 0] > 220)
+        & (portrait[:, :, 2] > 220)
+        & (portrait[:, :, 1] < 40)
+    )
+    _, speaker_x = np.where(speaker_pixels)
+    assert 0.2 * portrait.shape[1] < speaker_x.mean() < 0.4 * portrait.shape[1]
+
+
+def test_thumbnail_generator_renders_two_distinct_9_by_16_styles(monkeypatch, tmp_path):
+    def fake_extract(
+        _cls, video_path, output_frame_path, **_kwargs
+    ):
+        del video_path
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[150:360, 390:510] = (230, 120, 40)
+        Image.fromarray(frame).save(output_frame_path)
+        return {
+            "success": True,
+            "is_dual": False,
+            "best_face": {"x": 400, "y": 170, "w": 100, "h": 150, "cx": 450},
+        }
+
+    monkeypatch.setattr(
+        SmartFrameSelector,
+        "select_best_speaker_frame",
+        classmethod(fake_extract),
+    )
+    copy_data = {
+        "archetype": "curiosity",
+        "exact_topic": "MARATHON TRAINING",
+        "pill_badge": "RUNNING",
+        "headline_white": "WHY CONSISTENCY MATTERS",
+        "headline_yellow_1": "MARATHON TRAINING",
+        "headline_yellow_2": "EASY DAYS FEEL EASY",
+        "takeaways": [
+            "CONSISTENCY MATTERS MORE THAN SPEED",
+            "EASY DAYS SHOULD FEEL EASY",
+        ],
+        "accent_color": "#22C55E",
+        "visual_concept": "general_studio",
+        "speaker_name": "PODCAST GUEST",
+        "speaker_tag": "PODCAST CLIP",
+    }
+    outputs = []
+    for suffix, style in (
+        ("editorial", "editorial_premium"),
+        ("takeaways", "takeaway_card"),
+    ):
+        output_path = tmp_path / f"{suffix}.jpg"
+        TikTokThumbnailDesigner.create_tiktok_thumbnail(
+            video_path="unused.mp4",
+            output_jpg_path=str(output_path),
+            topic="Marathon training",
+            title="Marathon training",
+            transcript="Consistency matters more than speed. Easy days should feel easy.",
+            copy_data=copy_data,
+            style=style,
+        )
+        outputs.append(np.asarray(Image.open(output_path).convert("RGB")))
+
+    assert all(image.shape == (1920, 1080, 3) for image in outputs)
+    assert not np.array_equal(outputs[0], outputs[1])
+
+
+def test_accent_color_fallback_matches_supported_content():
+    assert TikTokThumbnailDesigner._fallback_accent_color(
+        "side effects", "", "", "The risk is discussed."
+    ) == "#EF4444"
+    assert TikTokThumbnailDesigner._fallback_accent_color(
+        "AI research", "", "", "The study looks at data."
+    ) == "#00CFE8"
+    assert TikTokThumbnailDesigner._fallback_accent_color(
+        "Marathon training", "", "", "Build strength and improve."
+    ) == "#22C55E"
+
+
+def test_ffmpeg_frame_fallback_does_not_report_success_without_an_image(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    import core.thumbnail_designer as thumbnail_module
+
+    monkeypatch.setattr(
+        thumbnail_module.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(returncode=0),
+    )
+    output_path = tmp_path / "missing-frame.jpg"
+
+    result = thumbnail_module.SmartFrameSelector._extract_ffmpeg_frame(
+        "unreadable-video.mp4",
+        str(output_path),
+        1.0,
+    )
+
+    assert result["success"] is False
+    assert not output_path.exists()
 
 
 def test_thumbnail_hooks_api_returns_ai_source_and_four_archetypes(monkeypatch):

@@ -103,10 +103,14 @@ class GoogleDriveManager:
     ) -> Dict[str, Any]:
         """Updates Google OAuth credentials and destination folder name."""
         if client_id is not None:
-            self.config["client_id"] = client_id.strip()
+            cid_clean = client_id.strip()
+            if cid_clean and not cid_clean.endswith("..."):
+                self.config["client_id"] = cid_clean
         if client_secret is not None:
-            self.config["client_secret"] = client_secret.strip()
-        if redirect_uri is not None:
+            sec_clean = client_secret.strip()
+            if sec_clean:
+                self.config["client_secret"] = sec_clean
+        if redirect_uri is not None and redirect_uri.strip():
             self.config["redirect_uri"] = redirect_uri.strip()
         if folder_name is not None and folder_name.strip():
             self.config["folder_name"] = folder_name.strip()
@@ -309,11 +313,11 @@ class GoogleDriveManager:
         Uploads a vertical MP4 clip to Google Drive in the dedicated folder.
         Uses multipart upload for fast single-turn transfer.
         """
+        access_token = self.get_valid_access_token()
         p = Path(file_path)
         if not p.exists() or not p.is_file():
             raise FileNotFoundError(f"Video file not found: {file_path}")
 
-        access_token = self.get_valid_access_token()
         folder_info = self.get_or_create_folder(folder_name)
         folder_id = folder_info["id"]
 

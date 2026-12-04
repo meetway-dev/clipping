@@ -87,7 +87,8 @@ class HistoryManager:
                 "ALTER TABLE clips ADD COLUMN bottom_padding REAL DEFAULT 0.0",
                 "ALTER TABLE clips ADD COLUMN cover TEXT DEFAULT ''",
                 "ALTER TABLE clips ADD COLUMN covers_json TEXT DEFAULT ''",
-                "ALTER TABLE clips ADD COLUMN folder_name TEXT DEFAULT ''"
+                "ALTER TABLE clips ADD COLUMN folder_name TEXT DEFAULT ''",
+                "ALTER TABLE clips ADD COLUMN top_caption TEXT DEFAULT ''"
             ]:
                 try:
                     cursor.execute(alter_sql)
@@ -140,21 +141,23 @@ class HistoryManager:
                 covers_json = json.dumps(raw_covers) if isinstance(raw_covers, list) else ""
                 cover_val = c.get("cover") or (raw_covers[0] if raw_covers else "")
                 folder_val = c.get("folder_name") or ""
+                top_caption_val = c.get("top_caption") or (raw_sk.get("top_caption", "") if isinstance(raw_sk, dict) else "")
 
                 cursor.execute("""
                 INSERT OR REPLACE INTO clips (
-                    id, project_id, filename, title, hook, virality_score,
+                    id, project_id, filename, title, hook, top_caption, virality_score,
                     hook_score, story_score, conclusion_score, duration,
                     start_sec, end_sec, subtitle_style, layout_mode,
                     social_kit, full_transcript, part_info, series_id, words_json,
                     top_padding, bottom_padding, cover, covers_json, folder_name, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     clip_id,
                     project_id,
                     c.get("filename", ""),
                     c.get("title", f"Viral Clip {idx + 1}"),
                     c.get("hook", ""),
+                    top_caption_val,
                     int(c.get("virality_score", 90)),
                     int(breakdown.get("hook_score", 90)),
                     int(breakdown.get("story_score", 90)),
@@ -261,6 +264,8 @@ class HistoryManager:
 
                     c_dict["top_padding"] = float(c_dict.get("top_padding") or 0.0)
                     c_dict["bottom_padding"] = float(c_dict.get("bottom_padding") or 0.0)
+                    if not c_dict.get("top_caption") and isinstance(c_dict.get("social_kit"), dict):
+                        c_dict["top_caption"] = c_dict["social_kit"].get("top_caption", "")
 
                     clips_list.append(c_dict)
 
@@ -347,6 +352,8 @@ class HistoryManager:
                         c_dict["words"] = []
                 else:
                     c_dict["words"] = []
+                if not c_dict.get("top_caption") and isinstance(c_dict.get("social_kit"), dict):
+                    c_dict["top_caption"] = c_dict["social_kit"].get("top_caption", "")
 
                 clips_list.append(c_dict)
 
@@ -389,6 +396,8 @@ class HistoryManager:
                     c_dict["words"] = []
             else:
                 c_dict["words"] = []
+            if not c_dict.get("top_caption") and isinstance(c_dict.get("social_kit"), dict):
+                c_dict["top_caption"] = c_dict["social_kit"].get("top_caption", "")
             c_dict["top_padding"] = float(c_dict.get("top_padding") or 0.0)
             c_dict["bottom_padding"] = float(c_dict.get("bottom_padding") or 0.0)
 
@@ -441,7 +450,7 @@ class HistoryManager:
         """Updates specific fields of a clip."""
         cls.init_db()
         allowed = [
-            "filename", "title", "hook", "virality_score", "duration",
+            "filename", "title", "hook", "top_caption", "virality_score", "duration",
             "start_sec", "end_sec", "subtitle_style", "layout_mode",
             "social_kit", "full_transcript", "part_info", "words_json",
             "top_padding", "bottom_padding", "cover", "covers_json", "folder_name"

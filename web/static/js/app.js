@@ -6,6 +6,36 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const CAPTION_STYLE_OPTIONS = [
+  { id: "hormozi", label: "Hormozi Impact", lead: "ALEX", accent: "HORMOZI", font: "Impact, 'Arial Black', sans-serif", fontSize: 76, color: "#FFFFFF", accentColor: "#FFE500" },
+  { id: "hype", label: "MrBeast Glow", lead: "MRBEAST", accent: "NEON", font: "Anton, 'Arial Black', sans-serif", fontSize: 72, color: "#FFFFFF", accentColor: "#00FF66" },
+  { id: "cyber", label: "Cyber Synth", lead: "CYBER", accent: "NEON", font: "Geist, sans-serif", fontSize: 70, color: "#00E5FF", accentColor: "#FF007F" },
+  { id: "clean", label: "Clean Modern", lead: "CLEAN", accent: "MODERN", font: "Poppins, sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#FFB800" },
+  { id: "real_estate", label: "Real Estate", lead: "OPEN", accent: "HOUSES", font: "Arial, sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#6BE6B0" },
+  { id: "viral_3d", label: "Viral 3D", lead: "GO", accent: "BIG", font: "Impact, 'Arial Black', sans-serif", fontSize: 78, color: "#FFFFFF", accentColor: "#FFE500" },
+  { id: "gradient", label: "Gradient Text", lead: "FIND", accent: "FOCUS", font: "Poppins, sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#FF4DCE" },
+  { id: "slide_up", label: "Multiple Word Slide Up", lead: "WORDS", accent: "RISE", font: "Anton, 'Arial Black', sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#FFE500" },
+  { id: "apple", label: "Apple Style", lead: "SIMPLE", accent: "WORDS", font: "Arial, sans-serif", fontSize: 62, color: "#FFFFFF", accentColor: "#FFFFFF" },
+  { id: "pop", label: "Pop Animated", lead: "MAKE", accent: "NOISE", font: "Anton, 'Arial Black', sans-serif", fontSize: 72, color: "#FFFFFF", accentColor: "#FF4DCE" },
+  { id: "highlighter", label: "Text Highlighter", lead: "KEY", accent: "POINT", font: "Arial, sans-serif", fontSize: 68, color: "#161616", accentColor: "#161616" },
+  { id: "shine", label: "Shine Effect", lead: "CATCH", accent: "LIGHT", font: "Poppins, sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#FFE500" },
+  { id: "flicker", label: "Flicker Effect", lead: "STAY", accent: "READY", font: "Trebuchet MS, sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#00E5FF" },
+  { id: "premium_stack", label: "Premium Caption Stack", lead: "STAY", accent: "CURIOUS", font: "Impact, 'Arial Black', sans-serif", fontSize: 74, color: "#FFFFFF", accentColor: "#FFE500" }
+];
+const normalizeCaptionStyleId = styleId => ["beast", "mrbeast"].includes(styleId) ? "hype" : styleId;
+const CAPTION_PREVIEW_SCRIPT = "Start with one small change. Take a short walk after meals, drink water, and protect your sleep. Simple habits, repeated daily, can improve how you feel and help you build lasting health.";
+const CAPTION_PREVIEW_MAX_SECONDS = 15;
+const CAPTION_PREVIEW_WORDS = CAPTION_PREVIEW_SCRIPT.match(/\S+/g) || [];
+const CAPTION_PREVIEW_WORD_OFFSETS = [...CAPTION_PREVIEW_SCRIPT.matchAll(/\S+/g)].map(match => match.index);
+const CAPTION_PREVIEW_PLAYBACK = {
+  active: false,
+  startedAt: 0,
+  utterance: null,
+  interval: 0,
+  timeout: 0,
+  wordIndex: 0,
+  gotBoundary: false
+};
 
 const I = {
   "github": `<path fill-rule="evenodd" transform="scale(16)" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>`,
@@ -358,6 +388,11 @@ function drawAdd(variant) {
   if (!box) return;
   const isYt = DRAFT.activeTab === "youtube";
   const aiMode = (S.status && S.status.ai && S.status.ai.processing_mode) || "maximum_quality";
+  const captionStyleTiles = CAPTION_STYLE_OPTIONS.map(style => `
+    <button type="button" class="tile-o" data-seg="o_style" data-v="${style.id}" aria-pressed="${style.id === "clean"}">
+      <span class="cap-prev cap-look-${style.id}">${esc(style.lead)} <b>${esc(style.accent)}</b></span>
+      ${esc(style.label)}
+    </button>`).join("");
 
   box.innerHTML = `
     <form class="composer ${variant === "hero" ? "big" : "compact"}" id="addform">
@@ -548,27 +583,29 @@ function drawAdd(variant) {
           <!-- Caption Styles Selection -->
           <div class="ob wide options-compact">
             <div class="ot cap-head">
-              <span>Caption style</span>
+              <div class="caption-style-heading">
+                <span>Caption style</span>
+                <button type="button" class="btn sm caption-preview-open-btn" data-act="opencaptionpreview" aria-label="Preview caption styles">
+                  ${ic("play")}Preview captions
+                </button>
+              </div>
               <label><input type="checkbox" id="o_captions" checked>Generate animated captions</label>
             </div>
             <input type="hidden" id="o_style" value="clean">
-            <div class="tiles3" role="group">
-              <button type="button" class="tile-o" data-seg="o_style" data-v="hormozi" aria-pressed="false">
-                <span class="cap-prev" style="font-family:'Archivo Black',sans-serif;font-weight:800;letter-spacing:1px">ALEX <b style="color:#FFFF00">&nbsp;HORMOZI</b></span>
-                Hormozi Impact
-              </button>
-              <button type="button" class="tile-o" data-seg="o_style" data-v="hype" aria-pressed="false">
-                <span class="cap-prev" style="font-family:'Anton',sans-serif;font-size:15px;letter-spacing:1px">MRBEAST <b style="color:#00FF66">&nbsp;NEON</b></span>
-                MrBeast Glow
-              </button>
-              <button type="button" class="tile-o" data-seg="o_style" data-v="cyber" aria-pressed="false">
-                <span class="cap-prev" style="font-family:'Geist',sans-serif;color:#00E5FF;font-weight:700">CYBER <b style="color:#FF007F">&nbsp;NEON</b></span>
-                Cyber Synth
-              </button>
-              <button type="button" class="tile-o" data-seg="o_style" data-v="clean" aria-pressed="true">
-                <span class="cap-prev" style="font-family:'Poppins',sans-serif;font-weight:700">Clean <b style="color:#FFB800">&nbsp;Modern</b></span>
-                Clean Modern
-              </button>
+            <div class="tiles3 caption-style-tiles" role="group" aria-label="Caption styles">
+              ${captionStyleTiles}
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)">
+              <div>
+                <div style="font-size:12.5px;font-weight:700;color:var(--text)">Top Explanatory Caption Style</div>
+                <small class="setting-help">AI reads the whole clip transcript to craft engaging top captions; lengthy captions smoothly overlap the video.</small>
+              </div>
+              <select id="o_top_caption_style" style="min-width:210px" onchange="if(typeof updateComposerCaptionPreview==='function') updateComposerCaptionPreview();">
+                <option value="editorial_glass" selected>Editorial Glass Card (Gold)</option>
+                <option value="neon_cinema">Neon Cinema Card (Cyan)</option>
+                <option value="clean_light">Clean Editorial Light</option>
+                <option value="bold_impact">Bold Floating Text</option>
+              </select>
             </div>
           </div>
 
@@ -685,7 +722,7 @@ function drawAdd(variant) {
                     <div class="phone-dynamic-island"><span class="island-lens"></span><span class="island-mic"></span></div>
 
                     <div class="preview-banner-wrap" id="composerPreviewBanner">
-                      <span class="preview-banner-viral-pill">THE 'OUTLIVE' METHOD: THE 3 EXERCISES YOU NEED</span>
+                      <span class="preview-banner-viral-pill style-editorial_glass"><b class="banner-hook-line">Why Deep Sleep Clears Brain Waste:</b><span class="banner-body-line">Slow-wave sleep flushes metabolic toxins out while you rest.</span></span>
                     </div>
 
                     <!-- Top Safe Area Overlay -->
@@ -845,11 +882,11 @@ function drawAdd(variant) {
                           <span class="pad-label">Headline Margin from Top</span>
                         </div>
                         <div class="pad-val-box">
-                          <input type="number" id="o_headline_top_num" class="pad-num-input" min="80" max="240" step="4" value="152">
+                          <input type="number" id="o_headline_top_num" class="pad-num-input" min="80" max="240" step="2" value="110">
                           <span class="pad-unit">px</span>
                         </div>
                       </div>
-                      <input type="range" id="o_headline_top" class="pad-slider" min="80" max="240" step="4" value="152">
+                      <input type="range" id="o_headline_top" class="pad-slider" min="80" max="240" step="2" value="110">
                       <small class="setting-help">How far the top hook headline sits below the very top edge of the frame (clears TikTok nav bar).</small>
                     </div>
                   </div>
@@ -1146,8 +1183,8 @@ function clipHtml(j, c) {
       </button>
       <div class="clip-body">
         ${folderName ? `<div class="clip-folder-badge" title="Organized in dedicated folder: ${esc(folderName)}"><span class="f-icon">${ic("folder")}</span><span class="f-name">${esc(folderName)}</span></div>` : ""}
-        <div class="hook">${esc(c.hook || c.title || "Viral Highlight")}</div>
-        <div class="ttl">${esc(c.title || c.full_transcript || "")}</div>
+        <div class="hook">${esc(c.top_caption || c.title || c.hook || "Viral Highlight")}</div>
+        <div class="ttl">${esc((c.hook && c.hook !== (c.top_caption || c.title)) ? c.hook : (c.full_transcript || c.title || ""))}</div>
         <div class="clip-foot">
           <label class="selck" title="Select clip"><input type="checkbox" data-sel="${key}" ${S.sel.has(key) ? "checked" : ""}></label>
           ${videoSrc ? `<a class="btn sm icon ghost" href="${videoSrc}" download title="Download MP4">${ic("down")}</a>` : ""}
@@ -1605,37 +1642,30 @@ function restoreComposerLivePreview() {
 }
 
 function updateComposerCaptionPreview() {
-  const styleKey = $("#o_style")?.value || "clean";
-  const captionStyles = {
-    hormozi: { fontSize: 76, font: "Impact, 'Arial Black', sans-serif", accent: "#FFE500", color: "#FFFFFF" },
-    hype: { fontSize: 72, font: "Anton, 'Arial Black', sans-serif", accent: "#00FF66", color: "#FFFFFF" },
-    cyber: { fontSize: 70, font: "Geist, sans-serif", accent: "#FF007F", color: "#00E5FF" },
-    clean: { fontSize: 68, font: "Poppins, sans-serif", accent: "#FFB800", color: "#FFFFFF" }
-  };
-  const selectedStyle = captionStyles[styleKey] || captionStyles.hormozi;
+  const styleKey = normalizeCaptionStyleId($("#o_style")?.value || "clean");
+  const selectedStyle = CAPTION_STYLE_OPTIONS.find(style => style.id === styleKey) || CAPTION_STYLE_OPTIONS[0];
   const sizeCustomized = $("#o_caption_size_customized")?.value === "1";
   const sizeInput = $("#o_caption_size");
   const fontSize = sizeCustomized
     ? Number(sizeInput?.value) || selectedStyle.fontSize
     : selectedStyle.fontSize;
   const lift        = Number($("#o_caption_lift")?.value)  || 460;
-  const headlineTop = Number($("#o_headline_top")?.value)  || 152;
+  const headlineTop = Number($("#o_headline_top")?.value)  || 110;
 
   const phone = $("#composerPhoneMockup");
   const scale = phone ? phone.clientWidth / 1080 : 0.25;
-  const topPad = Number($("#o_pad_top")?.value || 15);
   const bottomPad = Number($("#o_pad_bottom")?.value || 15);
   const effectiveCaptionBottom = Math.max(lift, Math.round(1920 * bottomPad / 100) + 10);
-  const effectiveHeadlineTop = Math.max(headlineTop, Math.round(1920 * topPad / 100) + 20);
 
   // ── Caption chip font-size ──────────────────────────────────
   const capChip = document.querySelector("#composerPreviewCaptions .preview-caption-chip");
   if (capChip) {
+    capChip.className = `preview-caption-chip caption-look-${selectedStyle.id}`;
     capChip.style.fontSize = Math.round(fontSize * scale) + "px";
     capChip.style.fontFamily = selectedStyle.font;
     capChip.style.color = selectedStyle.color;
     const accent = $("b", capChip);
-    if (accent) accent.style.color = selectedStyle.accent;
+    if (accent) accent.style.color = selectedStyle.accentColor;
   }
 
   // ── Caption wrap bottom offset ──────────────────────────────
@@ -1646,12 +1676,17 @@ function updateComposerCaptionPreview() {
     capWrap.style.display = phone?.classList.contains("has-exact-frame") || $("#o_captions")?.checked === false ? "none" : "";
   }
 
-  // ── Headline banner top position ────────────────────────────
+  // ── Headline banner top position & style ────────────────────
   // .preview-banner-wrap is absolute inside .tiktok-phone-mockup
   // headlineTop is in render-pixels; scale to preview-pixels
   const bannerWrap = $("#composerPreviewBanner");
   if (bannerWrap) {
-    bannerWrap.style.top = Math.round(effectiveHeadlineTop * scale) + "px";
+    const tcStyle = $("#o_top_caption_style")?.value || "editorial_glass";
+    const pill = $(".preview-banner-viral-pill", bannerWrap);
+    if (pill) {
+      pill.className = `preview-banner-viral-pill style-${tcStyle}`;
+    }
+    bannerWrap.style.top = Math.round(headlineTop * scale) + "px";
     bannerWrap.style.display = phone?.classList.contains("has-exact-frame") || $("#o_captions")?.checked === false ? "none" : "";
   }
 
@@ -1664,6 +1699,269 @@ function updateComposerCaptionPreview() {
   const topNum  = $("#o_headline_top_num");
   if (topNum  && document.activeElement !== topNum)  topNum.value  = headlineTop;
   restoreComposerLivePreview();
+}
+
+function updateCaptionPreviewWords(wordIndex = 0, styleId = null) {
+  const phone = $("#captionPreviewPhone");
+  const chip = phone?.querySelector(".preview-caption-chip");
+  if (!chip) return;
+
+  const styleKey = normalizeCaptionStyleId(styleId || $("#captionPreviewDlg")?.dataset.style || $("#o_style")?.value || "clean");
+  const style = CAPTION_STYLE_OPTIONS.find(option => option.id === styleKey) || CAPTION_STYLE_OPTIONS[0];
+  const safeIndex = Math.max(0, Math.min(CAPTION_PREVIEW_WORDS.length - 1, wordIndex));
+  const firstWord = Math.floor(safeIndex / 3) * 3;
+  const phrase = CAPTION_PREVIEW_WORDS.slice(firstWord, firstWord + 3);
+  chip.innerHTML = phrase.map((word, index) => {
+    const safeWord = esc(word);
+    return firstWord + index === safeIndex ? `<b>${safeWord}</b>` : safeWord;
+  }).join(" ");
+  chip.className = `preview-caption-chip caption-look-${style.id}`;
+  const scale = phone.clientWidth / 1080;
+  const customizedSize = $("#o_caption_size_customized")?.value === "1";
+  const fontSize = customizedSize ? Number($("#o_caption_size")?.value) || style.fontSize : style.fontSize;
+  chip.style.fontSize = `${Math.max(9, Math.round(fontSize * scale))}px`;
+  chip.style.fontFamily = style.font;
+  chip.style.color = style.color;
+  const bottomPad = Number($("#o_pad_bottom")?.value || 15);
+  const captionLift = Number($("#o_caption_lift")?.value) || 460;
+  const headlineTop = Number($("#o_headline_top")?.value) || 110;
+  const effectiveCaptionBottom = Math.max(captionLift, Math.round(1920 * bottomPad / 100) + 10);
+  const captionWrap = phone.querySelector(".preview-caption-wrap");
+  if (captionWrap) {
+    captionWrap.style.bottom = `${Math.round((effectiveCaptionBottom - Math.round(1920 * bottomPad / 100)) * scale)}px`;
+    captionWrap.style.display = $("#o_captions")?.checked === false ? "none" : "flex";
+  }
+  const bannerWrap = phone.querySelector(".preview-banner-wrap");
+  if (bannerWrap) bannerWrap.style.top = `${Math.round(headlineTop * scale)}px`;
+  const accent = chip.querySelector("b");
+  if (accent) accent.style.color = style.accentColor;
+  CAPTION_PREVIEW_PLAYBACK.wordIndex = safeIndex;
+}
+
+function stopCaptionPreview() {
+  clearInterval(CAPTION_PREVIEW_PLAYBACK.interval);
+  clearTimeout(CAPTION_PREVIEW_PLAYBACK.timeout);
+  CAPTION_PREVIEW_PLAYBACK.interval = 0;
+  CAPTION_PREVIEW_PLAYBACK.timeout = 0;
+  CAPTION_PREVIEW_PLAYBACK.active = false;
+  CAPTION_PREVIEW_PLAYBACK.utterance = null;
+  CAPTION_PREVIEW_PLAYBACK.startedAt = 0;
+  CAPTION_PREVIEW_PLAYBACK.gotBoundary = false;
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+
+  const playButton = $("#captionPreviewPlay");
+  const stopButton = $("#captionPreviewStop");
+  const progress = $("#captionPreviewProgress");
+  const time = $("#captionPreviewTime");
+  if (playButton) playButton.disabled = false;
+  if (stopButton) stopButton.disabled = true;
+  if (progress) progress.style.width = "0%";
+  if (time) time.textContent = `0:00 / 0:${String(CAPTION_PREVIEW_MAX_SECONDS).padStart(2, "0")}`;
+  $("#captionPreviewPhone video")?.pause();
+  updateCaptionPreviewWords(0);
+}
+
+function finishCaptionPreview() {
+  const elapsed = Math.min(CAPTION_PREVIEW_MAX_SECONDS, (performance.now() - CAPTION_PREVIEW_PLAYBACK.startedAt) / 1000);
+  clearInterval(CAPTION_PREVIEW_PLAYBACK.interval);
+  clearTimeout(CAPTION_PREVIEW_PLAYBACK.timeout);
+  CAPTION_PREVIEW_PLAYBACK.interval = 0;
+  CAPTION_PREVIEW_PLAYBACK.timeout = 0;
+  CAPTION_PREVIEW_PLAYBACK.active = false;
+  CAPTION_PREVIEW_PLAYBACK.utterance = null;
+
+  const playButton = $("#captionPreviewPlay");
+  const stopButton = $("#captionPreviewStop");
+  const progress = $("#captionPreviewProgress");
+  const time = $("#captionPreviewTime");
+  if (playButton) playButton.disabled = false;
+  if (stopButton) stopButton.disabled = true;
+  if (progress) progress.style.width = `${elapsed / CAPTION_PREVIEW_MAX_SECONDS * 100}%`;
+  if (time) time.textContent = `0:${String(Math.floor(elapsed)).padStart(2, "0")} / 0:${String(CAPTION_PREVIEW_MAX_SECONDS).padStart(2, "0")}`;
+}
+
+function syncCaptionPreviewControl(target) {
+  const sourceId = target.dataset.captionSource;
+  const source = sourceId ? $(`#${sourceId}`) : null;
+  if (!source) return;
+
+  if (source.type === "checkbox") source.checked = target.checked;
+  else source.value = target.value;
+  source.dispatchEvent(new Event("input", { bubbles: true }));
+  target.value = source.value;
+
+  const pairedSourceId = {
+    o_caption_lift: "o_caption_lift_num",
+    o_caption_lift_num: "o_caption_lift",
+    o_headline_top: "o_headline_top_num",
+    o_headline_top_num: "o_headline_top"
+  }[sourceId];
+  if (pairedSourceId) {
+    const pairedTarget = $(`#captionPreviewDlg [data-caption-source="${pairedSourceId}"]`);
+    const pairedSource = $(`#${pairedSourceId}`);
+    if (pairedTarget && pairedSource) pairedTarget.value = pairedSource.value;
+  }
+
+  if (sourceId === "o_captions") {
+    const wrap = $("#captionPreviewPhone .preview-caption-wrap");
+    if (wrap) wrap.style.display = source.checked ? "flex" : "none";
+  } else {
+    updateCaptionPreviewWords(CAPTION_PREVIEW_PLAYBACK.wordIndex);
+  }
+}
+
+function playCaptionPreview() {
+  if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) {
+    toast("Voice preview is not supported by this browser.", "bad");
+    return;
+  }
+
+  stopCaptionPreview();
+  $("#captionPreviewPhone video")?.play().catch(() => {});
+  const utterance = new SpeechSynthesisUtterance(CAPTION_PREVIEW_SCRIPT);
+  const englishVoice = window.speechSynthesis.getVoices().find(voice => /^en([-_]|$)/i.test(voice.lang));
+  utterance.lang = englishVoice?.lang || "en-US";
+  if (englishVoice) utterance.voice = englishVoice;
+  utterance.rate = 1.05;
+  utterance.pitch = 1;
+  utterance.volume = 1;
+  utterance.onboundary = event => {
+    if (event.name && event.name !== "word") return;
+    const charIndex = Number(event.charIndex);
+    if (!Number.isFinite(charIndex)) return;
+    CAPTION_PREVIEW_PLAYBACK.gotBoundary = true;
+    let wordIndex = CAPTION_PREVIEW_WORD_OFFSETS.findIndex(offset => offset > charIndex) - 1;
+    if (wordIndex < 0) wordIndex = CAPTION_PREVIEW_WORDS.length - 1;
+    updateCaptionPreviewWords(wordIndex);
+  };
+  utterance.onend = finishCaptionPreview;
+  utterance.onerror = event => {
+    if (event.error === "canceled" || event.error === "interrupted") return;
+    finishCaptionPreview();
+    toast(`Voice preview failed: ${event.error || "speech synthesis error"}`, "bad");
+  };
+
+  CAPTION_PREVIEW_PLAYBACK.active = true;
+  CAPTION_PREVIEW_PLAYBACK.startedAt = performance.now();
+  CAPTION_PREVIEW_PLAYBACK.utterance = utterance;
+  CAPTION_PREVIEW_PLAYBACK.gotBoundary = false;
+  $("#captionPreviewPlay").disabled = true;
+  $("#captionPreviewStop").disabled = false;
+  window.speechSynthesis.speak(utterance);
+
+  CAPTION_PREVIEW_PLAYBACK.interval = window.setInterval(() => {
+    const elapsed = Math.min(CAPTION_PREVIEW_MAX_SECONDS, (performance.now() - CAPTION_PREVIEW_PLAYBACK.startedAt) / 1000);
+    if (!CAPTION_PREVIEW_PLAYBACK.gotBoundary && CAPTION_PREVIEW_WORDS.length) {
+      updateCaptionPreviewWords(Math.min(CAPTION_PREVIEW_WORDS.length - 1, Math.floor(elapsed / CAPTION_PREVIEW_MAX_SECONDS * CAPTION_PREVIEW_WORDS.length)));
+    }
+    const progress = $("#captionPreviewProgress");
+    const time = $("#captionPreviewTime");
+    if (progress) progress.style.width = `${elapsed / CAPTION_PREVIEW_MAX_SECONDS * 100}%`;
+    if (time) time.textContent = `0:${String(Math.floor(elapsed)).padStart(2, "0")} / 0:${String(CAPTION_PREVIEW_MAX_SECONDS).padStart(2, "0")}`;
+  }, 100);
+  CAPTION_PREVIEW_PLAYBACK.timeout = window.setTimeout(() => {
+    window.speechSynthesis.cancel();
+    finishCaptionPreview();
+  }, CAPTION_PREVIEW_MAX_SECONDS * 1000);
+}
+
+function openCaptionPreview() {
+  const dialog = $("#captionPreviewDlg");
+  const sourcePhone = $("#composerPhoneMockup");
+  if (!dialog || !sourcePhone) {
+    toast("Caption preview is unavailable on this screen.", "bad");
+    return;
+  }
+
+  stopCaptionPreview();
+  const phone = sourcePhone.cloneNode(true);
+  const previewImage = phone.querySelector("#composerImage");
+  const previewVideo = phone.querySelector("#composerVideo");
+  phone.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
+  phone.id = "captionPreviewPhone";
+  phone.classList.remove("has-exact-frame");
+
+  const sourceImage = sourcePhone.querySelector("#composerImage");
+  if (sourceImage?.dataset.previewSrc && previewImage) {
+    previewImage.src = sourceImage.dataset.previewSrc;
+    previewImage.style.display = sourceImage.dataset.previewDisplay || "";
+  }
+  const sourceVideo = sourcePhone.querySelector("#composerVideo");
+  if (sourceVideo && previewVideo) {
+    if (sourceVideo.dataset.previewDisplay !== undefined) previewVideo.style.display = sourceVideo.dataset.previewDisplay;
+    if (sourceVideo.currentSrc) previewVideo.src = sourceVideo.currentSrc;
+    previewVideo.muted = true;
+    previewVideo.loop = true;
+    if (Number.isFinite(sourceVideo.currentTime)) previewVideo.currentTime = sourceVideo.currentTime;
+  }
+  const captionWrap = phone.querySelector(".preview-caption-wrap");
+  if (captionWrap) captionWrap.style.display = "flex";
+
+  const selectedStyle = normalizeCaptionStyleId($("#o_style")?.value || "clean");
+  const captionStyleTiles = CAPTION_STYLE_OPTIONS.map(style => `
+    <button type="button" class="tile-o" data-seg="o_style" data-v="${style.id}" aria-pressed="${style.id === selectedStyle}">
+      <span class="cap-prev cap-look-${style.id}">${esc(style.lead)} <b>${esc(style.accent)}</b></span>
+      ${esc(style.label)}
+    </button>
+  `).join("");
+  const captionControlsSource = $("#addform .caption-control-grid");
+  const captionControls = captionControlsSource?.cloneNode(true);
+  captionControls?.querySelectorAll("[id]").forEach(element => {
+    element.dataset.captionSource = element.id;
+    element.id = `captionPreview_${element.id}`;
+  });
+  dialog.innerHTML = `
+    <div class="caption-preview-shell">
+      <header class="caption-preview-header">
+        <div><span class="caption-preview-eyebrow">Caption styles</span><h2>Preview your captions</h2></div>
+        <button type="button" class="btn icon ghost caption-preview-close" data-act="closecaptionpreview" aria-label="Close caption preview">${ic("x")}</button>
+      </header>
+      <div class="caption-preview-content">
+        <section class="caption-preview-stage-column" aria-label="TikTok 9 by 16 caption preview">
+          <div class="caption-preview-stage">${phone.outerHTML}</div>
+          <span class="caption-preview-stage-label">TikTok frame · 9:16</span>
+        </section>
+        <section class="caption-preview-controls">
+          <div class="caption-preview-script">
+            <div class="caption-preview-script-heading"><strong>Up to 15-second voice-over sample</strong><span>English · local browser voice</span></div>
+            <p>${esc(CAPTION_PREVIEW_SCRIPT)}</p>
+            <div class="caption-preview-audio-controls">
+              <button type="button" class="btn primary" id="captionPreviewPlay" data-act="captionpreviewplay">${ic("play")}Play voice-over</button>
+              <button type="button" class="btn ghost" id="captionPreviewStop" data-act="captionpreviewstop" disabled>Stop</button>
+              <span id="captionPreviewTime" role="timer">0:00 / 0:15</span>
+            </div>
+            <div class="caption-preview-progress" aria-hidden="true"><span id="captionPreviewProgress"></span></div>
+            <small>Spoken audio uses a voice installed in your browser. This preview does not change exported clips.</small>
+          </div>
+          <section class="ob wide options-compact caption-preview-style-settings" aria-label="Caption settings">
+            <div class="ot cap-head">
+              <div class="caption-style-heading"><span>Caption style</span></div>
+              <label><input type="checkbox" id="captionPreviewCaptions" data-caption-source="o_captions" ${$("#o_captions")?.checked === false ? "" : "checked"}>Generate animated captions</label>
+            </div>
+            <input type="hidden" id="captionPreviewStyle" value="${esc(selectedStyle)}">
+            <div class="tiles3 caption-style-tiles" role="group" aria-label="Caption styles">${captionStyleTiles}</div>
+          </section>
+          ${captionControls?.outerHTML || ""}
+        </section>
+      </div>
+    </div>
+  `;
+  dialog.dataset.style = selectedStyle;
+
+  if (!dialog.dataset.eventsBound) {
+    dialog.addEventListener("close", stopCaptionPreview);
+    dialog.addEventListener("click", event => {
+      if (event.target === dialog) dialog.close();
+    });
+    dialog.addEventListener("input", event => {
+      if (event.target?.dataset.captionSource) syncCaptionPreviewControl(event.target);
+    });
+    dialog.dataset.eventsBound = "true";
+  }
+  dialog.showModal();
+  updateCaptionPreviewWords(0, selectedStyle);
+  const video = $("#captionPreviewPhone video");
+  if (video) video.play().catch(() => {});
 }
 
 /* ============================================================ Clip Editor Dialog */
@@ -1822,6 +2120,7 @@ function openClip(jid, cid) {
   const c = j?.clips.find(x => x.id === cid);
   if (!c) return;
   const topCaption = c.top_caption || c.hook || c.title || "";
+  const clipCaptionStyle = normalizeCaptionStyleId(c.subtitle_style || "hormozi");
 
   closeClipPreview();
   const dlg = $("#clipdlg");
@@ -1978,32 +2277,39 @@ function openClip(jid, cid) {
           <div class="modal-field-group clip-hook-editor">
             <div class="clip-hook-editor-head">
               <div>
-                <label class="clip-hook-label" for="ed_hook">On-video top caption</label>
-                <p class="clip-hook-help">A short, clip-specific hook. Aim for 5–10 words and keep it true to the conversation.</p>
+                <label class="clip-hook-label" for="ed_hook">On-video top caption (AI explanatory hook)</label>
+                <p class="clip-hook-help">AI analyzes the full clip transcript with every minor detail to craft an engaging explanation. Lengthy captions smoothly overlap onto the video.</p>
               </div>
               <button type="button" class="btn sm clip-hook-generate" data-act="aihooks">
-                ✨ Generate ideas
+                ✨ AI Analyze &amp; Generate
               </button>
             </div>
-            <textarea id="ed_hook" class="clip-hook-input" rows="2" maxlength="90"
+            <textarea id="ed_hook" class="clip-hook-input" rows="3" maxlength="240"
               aria-describedby="ed_hook_help ed_hook_count"
-              placeholder="Write a concise hook for this clip...">${esc(topCaption)}</textarea>
+              placeholder="Write an engaging, explanatory caption telling viewers what this clip reveals...">${esc(topCaption)}</textarea>
             <div class="clip-hook-meta">
-              <span id="ed_hook_help">This caption belongs to this clip only.</span>
-              <span id="ed_hook_count">${topCaption.length}/90</span>
+              <span id="ed_hook_help">Shown at the top of the video; overflows smoothly onto the video frame if lengthy.</span>
+              <span id="ed_hook_count">${topCaption.length}/240</span>
             </div>
             <div id="ai_hooks_panel" class="clip-hook-suggestions" style="display:none"></div>
           </div>
 
           <div class="two">
-            <label class="f">Caption Style
+            <label class="f">Spoken Caption Style
               <select id="ed_style">
-                <option value="hormozi" ${c.subtitle_style === "hormozi" ? "selected" : ""}>Hormozi Impact (Yellow & White)</option>
-                <option value="hype" ${c.subtitle_style === "hype" ? "selected" : ""}>MrBeast Neon (High Energy)</option>
-                <option value="cyber" ${c.subtitle_style === "cyber" ? "selected" : ""}>Cyber Glow (Neon Cyan)</option>
-                <option value="clean" ${c.subtitle_style === "clean" ? "selected" : ""}>Clean Amber (Editorial)</option>
+                ${CAPTION_STYLE_OPTIONS.map(style => `<option value="${style.id}" ${clipCaptionStyle === style.id ? "selected" : ""}>${esc(style.label)}</option>`).join("")}
               </select>
             </label>
+            <label class="f">Top Caption Style
+              <select id="ed_top_caption_style">
+                <option value="editorial_glass" ${(c.top_caption_style || "editorial_glass") === "editorial_glass" ? "selected" : ""}>Editorial Glass Card (Gold)</option>
+                <option value="neon_cinema" ${c.top_caption_style === "neon_cinema" ? "selected" : ""}>Neon Cinema Card (Cyan)</option>
+                <option value="clean_light" ${c.top_caption_style === "clean_light" ? "selected" : ""}>Clean Editorial Light</option>
+                <option value="bold_impact" ${c.top_caption_style === "bold_impact" ? "selected" : ""}>Bold Floating Text</option>
+              </select>
+            </label>
+          </div>
+          <div class="two" style="grid-template-columns:1fr">
             <label class="f">Camera Layout & Framing
               <select id="ed_layout" onchange="const fb=document.getElementById('ed_fit_options'); if(fb) fb.style.display=(this.value==='fit_canvas'?'block':'none'); const v=document.getElementById('editorVideo'); if(v) v.style.objectFit=(this.value==='fit_canvas'?'contain':'cover');">
                 <option value="fit_canvas" ${c.layout_mode === "fit_canvas" ? "selected" : ""}>Fit Full Video (Zero Crop)</option>
@@ -2667,11 +2973,11 @@ function gdriveSettingsHtml() {
           </label>
 
           <label class="f" style="color:#EDE4DE">Google OAuth Client ID
-            <input id="gd_client_id" placeholder="e.g. 123456789-xxxx.apps.googleusercontent.com" value="${esc(g.client_id || "")}" style="background:#241A14;border:1px solid rgba(255,255,255,0.15);color:#FFFFFF">
+            <input id="gd_client_id" placeholder="${g.has_credentials ? `Saved (${esc(g.client_id || "")}) — paste new ID to replace` : "e.g. 123456789-xxxx.apps.googleusercontent.com"}" value="" style="background:#241A14;border:1px solid rgba(255,255,255,0.15);color:#FFFFFF">
           </label>
 
           <label class="f" style="color:#EDE4DE">Google OAuth Client Secret
-            <input id="gd_client_secret" type="password" placeholder="e.g. GOCSPX-xxxx" style="background:#241A14;border:1px solid rgba(255,255,255,0.15);color:#FFFFFF">
+            <input id="gd_client_secret" type="password" placeholder="${g.has_credentials ? "Saved — leave blank to keep existing secret" : "e.g. GOCSPX-xxxx"}" style="background:#241A14;border:1px solid rgba(255,255,255,0.15);color:#FFFFFF">
           </label>
 
           <div class="row" style="margin-top:8px;gap:10px">
@@ -2684,12 +2990,12 @@ function gdriveSettingsHtml() {
 
       <div class="pad-explanation-box">
         <div style="font-size:12px;font-weight:700;color:var(--text);display:flex;align-items:center;gap:6px">
-          <span>💡</span> Quick 3-Step Setup Instructions:
+          <span>💡</span> Quick 4-Step Setup Instructions (Fixes Error 403: access_denied):
         </div>
         <div style="font-size:11.5px;color:var(--dim);line-height:1.55;margin-top:6px">
           1. Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" style="color:#00E5FF;text-decoration:underline">Google Cloud Console</a> & enable the <b>Google Drive API</b>.<br>
-          2. Click <b>Create Credentials</b> → <b>OAuth client ID</b> → Application type: <b>Web application</b>.<br>
-          3. Under <b>Authorized redirect URIs</b>, enter:<br>
+          2. Under <b>Google Auth Platform → Audience</b> (OAuth consent screen), scroll to <b>Test users</b> → click <b>+ Add users</b> → add your Gmail (e.g. <code>meetway.tech@gmail.com</code>) & Save. <i>(Required while app is in Testing mode, otherwise Google blocks login with 403 access_denied!)</i><br>
+          3. Click <b>Clients / Credentials → Create OAuth client ID → Web application</b> and under <b>Authorized redirect URIs</b>, enter:<br>
              <code style="background:#110E0C;padding:3px 8px;border-radius:4px;color:#FFB800;display:inline-block;margin:4px 0">http://localhost:8000/api/gdrive/callback</code><br>
           4. Copy your <b>Client ID</b> and <b>Client Secret</b> into the boxes above and click Connect!
         </div>
@@ -2834,7 +3140,6 @@ const TL_STATE = {
   mode: "individual",
   saveStatus: "Saved",
   isDirty: false,
-  clipboard: null,
   tracks: [],
   clips: [],
   activeClipIdx: 0,
@@ -2846,13 +3151,19 @@ const TL_STATE = {
   showTikTokGuides: false,
   volume: 1.0,
   isMuted: false,
+  outputPreviewUrl: null,
+  outputPreviewRequestId: 0,
+  previewResizeObserver: null,
   isCustomProject: false,
   defaultClipSettings: {
-    subtitle_style: "hormozi",
+    subtitle_style: "clean",
     layout_mode: "speaker_focus",
-    top_padding: 0,
-    bottom_padding: 0,
+    top_padding: 15,
+    bottom_padding: 15,
     canvas_top_space: 450,
+    caption_bottom_margin: 460,
+    headline_top_margin: 110,
+    show_headline_banner: true,
     canvas_bg: "solid_black",
     color_preset: "none",
     watermark: "",
@@ -2943,9 +3254,6 @@ function ccReflowTimeline() {
   TL_STATE.selectedClipIds = TL_STATE.clips
     .filter(clip => selectedIds.has(clip.id))
     .map(clip => clip.id);
-  if (!TL_STATE.selectedClipIds.length && TL_STATE.clips[TL_STATE.activeClipIdx]) {
-    TL_STATE.selectedClipIds = [TL_STATE.clips[TL_STATE.activeClipIdx].id];
-  }
   TL_STATE.clips.forEach(clip => {
     clip.timelineStartSec = framesToSec(secToFrames(ccSourceStart(clip)));
   });
@@ -2998,6 +3306,9 @@ function ccTimelineToSource(time) {
 }
 
 function ccSeekTimeline(time, updateSelection = true) {
+  if (TL_STATE.outputPreviewUrl || document.getElementById("ccExactPreviewBtn")?.disabled) {
+    ccClearOutputPreview();
+  }
   const sourceTime = Math.max(0, Math.min(TL_STATE.duration, Number(time) || 0));
   TL_STATE.playheadSourceTime = sourceTime;
   const video = document.getElementById("ccVideo");
@@ -3240,6 +3551,244 @@ function ccZoomToSelection() {
   ccSetZoom(availableWidth / selectedDuration / 60, ccTimelineStart(clip));
 }
 
+function ccFormatPreviewHeadline(text, maxChars = 36) {
+  const clean = String(text || "").replace(/[\[\]]/g, "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  if (clean.length <= maxChars) return [clean];
+
+  const wrapWords = (str, limit) => {
+    const lines = [];
+    let line = "";
+    for (const word of String(str || "").split(/\s+/)) {
+      if (line && line.length + word.length + 1 > limit) {
+        lines.push(line);
+        line = word;
+      } else {
+        line += `${line ? " " : ""}${word}`;
+      }
+    }
+    if (line) lines.push(line);
+    return lines;
+  };
+
+  for (const separator of [": ", " — ", " - ", "? ", "! "]) {
+    const splitAt = clean.indexOf(separator);
+    if (splitAt < 0) continue;
+    const first = clean.slice(0, splitAt).trim();
+    const rest = clean.slice(splitAt + separator.length).trim();
+    if (!first || !rest || first.split(/\s+/).length < 2) continue;
+    const sepChar = separator.trim();
+    const lead = [":", "?", "!"].includes(sepChar) ? `${first}${sepChar}` : `${first} ${sepChar}`;
+    return [...wrapWords(lead, maxChars), ...wrapWords(rest, maxChars)];
+  }
+
+  return wrapWords(clean, maxChars);
+}
+
+function ccPreviewRenderGeometry(clip) {
+  const defaults = TL_STATE.defaultClipSettings;
+  const topPadding = Math.max(0, Math.min(45, Number(clip.top_padding ?? defaults.top_padding) || 0));
+  const bottomPadding = Math.max(0, Math.min(45, Number(clip.bottom_padding ?? defaults.bottom_padding) || 0));
+  let topRatio = topPadding / 100;
+  let bottomRatio = bottomPadding / 100;
+  if (topRatio + bottomRatio > 0.8) {
+    const scale = 0.8 / (topRatio + bottomRatio);
+    topRatio *= scale;
+    bottomRatio *= scale;
+  }
+
+  const topPadPx = Math.round(1920 * topRatio);
+  const bottomPadPx = Math.round(1920 * bottomRatio);
+  const availableHeight = Math.max(100, 1920 - topPadPx - bottomPadPx);
+  const hasPadding = topPadPx > 0 || bottomPadPx > 0;
+  const layout = clip.layout_mode || defaults.layout_mode || "speaker_focus";
+  const headline = String(clip.top_caption || clip.hook || clip.title || "").trim();
+  const headlineLines = ccFormatPreviewHeadline(headline, 36);
+  const lineCount = Math.max(1, headlineLines.length);
+  const headlineFontSize = lineCount >= 6 ? 36 : lineCount === 5 ? 40 : lineCount === 4 ? 43 : lineCount === 3 ? 46 : lineCount === 2 ? 50 : 54;
+  const estimatedHeadlineHeight = lineCount * Math.round(headlineFontSize * 1.05) + 44;
+  const fitVideoHeight = Math.min(608, availableHeight);
+  let captionMargin = 0;
+  let headlineMargin = 104;
+
+  if (["fit_canvas", "fit_center", "fit_hook", "fit_video"].includes(layout)) {
+    const topSpace = hasPadding
+      ? topPadPx
+      : Math.max(80, Math.min(950, Number(clip.canvas_top_space ?? defaults.canvas_top_space) || 450));
+    const bottomSpace = Math.max(160, 1920 - (topSpace + fitVideoHeight));
+    captionMargin = Math.max(120, Math.floor(bottomSpace / 2));
+    if (bottomPadPx > 0) {
+      const videoBottom = topPadPx + (availableHeight + fitVideoHeight) / 2;
+      captionMargin = Math.max(0, Math.round(1920 - videoBottom));
+    }
+    if (estimatedHeadlineHeight <= Math.max(0, topSpace - 60)) {
+      headlineMargin = Math.max(35, Math.floor((topSpace - estimatedHeadlineHeight) / 2)) + (topPadPx > 0 ? 20 : 0);
+    } else {
+      headlineMargin = 104;
+    }
+  } else if (layout === "split_screen") {
+    captionMargin = bottomPadPx > 0
+      ? bottomPadPx
+      : Math.max(240, bottomPadPx + Math.floor(availableHeight / 2) - 70);
+    if (topPadPx > 0 && estimatedHeadlineHeight <= Math.max(0, topPadPx - 60)) {
+      headlineMargin = Math.max(35, Math.floor((topPadPx - estimatedHeadlineHeight) / 2)) + 20;
+    } else {
+      headlineMargin = topPadPx > 0 ? 104 : 124;
+    }
+  } else {
+    const styleMargin = clip.subtitle_style === "clean" ? 330 : 340;
+    captionMargin = bottomPadPx > 0 ? bottomPadPx : styleMargin;
+    if (topPadPx >= 180 && estimatedHeadlineHeight <= Math.max(0, topPadPx - 60)) {
+      headlineMargin = Math.max(35, Math.floor((topPadPx - estimatedHeadlineHeight) / 2)) + 20;
+    } else {
+      headlineMargin = topPadPx > 0 ? 104 : 124;
+    }
+  }
+
+  if (bottomPadPx > 0) captionMargin += 10;
+  captionMargin += 120;
+
+  const captionOverride = clip.caption_bottom_margin ?? defaults.caption_bottom_margin;
+  if (captionOverride != null && Number.isFinite(Number(captionOverride))) {
+    captionMargin = Math.max(0, Math.min(1000, Math.trunc(Number(captionOverride))), bottomPadPx + 10);
+  }
+  const headlineOverride = clip.headline_top_margin ?? defaults.headline_top_margin;
+  if (headlineOverride != null && Number.isFinite(Number(headlineOverride))) {
+    headlineMargin = Math.max(0, Math.min(800, Math.trunc(Number(headlineOverride))));
+  }
+
+  return {
+    layout,
+    topPadPx,
+    bottomPadPx,
+    captionMargin,
+    headlineMargin,
+    headlineLines,
+    headlineFontSize,
+    showHeadline: clip.show_headline_banner !== false && defaults.show_headline_banner !== false
+  };
+}
+
+function ccCurrentCaptionWords(clip, currentTime) {
+  const words = Array.isArray(clip.words) ? clip.words : [];
+  const batches = [];
+  let batch = [];
+  words.forEach(word => {
+    batch.push(word);
+    const text = String(word.word || "");
+    if (batch.length >= 3 || (/[.?!,]/.test(text) && batch.length >= 2)) {
+      batches.push(batch);
+      batch = [];
+    }
+  });
+  if (batch.length) batches.push(batch);
+  const activeBatch = batches.find(group =>
+    Number(group[0].start) <= currentTime && Number(group[group.length - 1].end) >= currentTime
+  );
+  if (activeBatch) {
+    const activeIndex = activeBatch.findIndex(word =>
+      Number(word.start) <= currentTime && Number(word.end) >= currentTime
+    );
+    return { words: activeBatch.map(word => String(word.word || "")), activeIndex };
+  }
+
+  const segment = (TL_STATE.project?.transcript_segments || []).find(item =>
+    Number(item.start) <= currentTime && Number(item.end) >= currentTime
+  );
+  return {
+    words: String(segment?.text || clip.full_transcript || "CAPTION PREVIEW").split(/\s+/).filter(Boolean),
+    activeIndex: -1
+  };
+}
+
+function ccClearOutputPreview() {
+  TL_STATE.outputPreviewRequestId += 1;
+  if (TL_STATE.outputPreviewUrl) URL.revokeObjectURL(TL_STATE.outputPreviewUrl);
+  TL_STATE.outputPreviewUrl = null;
+  const image = document.getElementById("ccExactPreview");
+  if (image) {
+    image.hidden = true;
+    image.removeAttribute("src");
+  }
+  const button = document.getElementById("ccExactPreviewBtn");
+  if (button) {
+    button.disabled = false;
+    button.textContent = "Render exact frame";
+    button.setAttribute("aria-pressed", "false");
+  }
+}
+
+async function ccRenderOutputPreview() {
+  const button = document.getElementById("ccExactPreviewBtn");
+  const image = document.getElementById("ccExactPreview");
+  const video = document.getElementById("ccVideo");
+  if (!button || !image || !video) return;
+  if (TL_STATE.outputPreviewUrl) {
+    ccClearOutputPreview();
+    return;
+  }
+
+  const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
+  if (!clip || !TL_STATE.projectId) {
+    toast("Select a clip before rendering the output preview.", "bad");
+    return;
+  }
+
+  video.pause();
+  const frameTime = Number(video.currentTime || ccSourceStart(clip));
+  const requestId = ++TL_STATE.outputPreviewRequestId;
+  const defaults = TL_STATE.defaultClipSettings;
+  const params = new URLSearchParams({
+    source: String(TL_STATE.projectId),
+    time_sec: String(frameTime),
+    layout: clip.layout_mode || defaults.layout_mode || "speaker_focus",
+    top_padding: String(clip.top_padding ?? defaults.top_padding),
+    bottom_padding: String(clip.bottom_padding ?? defaults.bottom_padding),
+    canvas_bg: clip.canvas_bg || defaults.canvas_bg || "solid_black",
+    banner_text: clip.top_caption || clip.hook || clip.title || "",
+    show_banner: String(clip.show_headline_banner !== false && defaults.show_headline_banner !== false),
+    subtitle_style: clip.subtitle_style || defaults.subtitle_style || "hormozi",
+    caption_text: ccCurrentCaptionWords(clip, frameTime).words.join(" "),
+    show_caption: "true",
+    caption_bottom_margin: String(clip.caption_bottom_margin ?? defaults.caption_bottom_margin),
+    headline_top_margin: String(clip.headline_top_margin ?? defaults.headline_top_margin)
+  });
+
+  button.disabled = true;
+  button.textContent = "Rendering…";
+  try {
+    const response = await fetch(`/api/preview/layout_frame?${params.toString()}`);
+    if (!response.ok) {
+      let message = `Request failed (${response.status})`;
+      try {
+        const body = await response.json();
+        message = body.detail || message;
+      } catch {}
+      throw new Error(message);
+    }
+
+    const objectUrl = URL.createObjectURL(await response.blob());
+    if (requestId !== TL_STATE.outputPreviewRequestId) {
+      URL.revokeObjectURL(objectUrl);
+      return;
+    }
+    TL_STATE.outputPreviewUrl = objectUrl;
+    image.src = objectUrl;
+    image.hidden = false;
+    button.textContent = "Live video";
+    button.setAttribute("aria-pressed", "true");
+  } catch (error) {
+    if (requestId === TL_STATE.outputPreviewRequestId) {
+      toast(`Exact output preview failed: ${error.message}`, "bad");
+    }
+  } finally {
+    if (requestId === TL_STATE.outputPreviewRequestId) {
+      button.disabled = false;
+      if (!TL_STATE.outputPreviewUrl) button.textContent = "Render exact frame";
+    }
+  }
+}
+
 function ccUpdatePreviewOverlays() {
   const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
   const video = document.getElementById("ccVideo");
@@ -3247,33 +3796,76 @@ function ccUpdatePreviewOverlays() {
   const subtitle = document.getElementById("ccSubtitleOverlay");
   const feedCaption = document.getElementById("ccFeedCaption");
   if (!video || !banner || !subtitle) return;
+  const frame = video.closest(".cc-preview-phone-frame");
   if (!clip) {
     banner.style.display = "none";
     subtitle.innerHTML = "";
     if (feedCaption) feedCaption.textContent = "";
+    video.style.top = "0";
+    video.style.bottom = "0";
+    video.style.height = "100%";
+    video.style.objectFit = "contain";
     return;
   }
 
-  banner.textContent = clip.hook || "";
-  banner.style.display = clip.hook ? "" : "none";
-  banner.className = `cc-overlay-banner ${clip.hook_style || "yellow"}`;
-  if (clip.hook_bold === false) banner.style.fontWeight = "500";
-  else banner.style.fontWeight = "900";
+  const geometry = ccPreviewRenderGeometry(clip);
+  const availableHeight = Math.max(100, 1920 - geometry.topPadPx - geometry.bottomPadPx);
+  video.style.top = `${geometry.topPadPx / 1920 * 100}%`;
+  video.style.bottom = `${geometry.bottomPadPx / 1920 * 100}%`;
+  video.style.height = `${availableHeight / 1920 * 100}%`;
+  video.style.objectFit = ["fit_canvas", "fit_center", "fit_hook", "fit_video", "blur"].includes(geometry.layout)
+    ? "contain"
+    : "cover";
+  video.style.objectPosition = "center";
+  if (frame) frame.style.background = clip.canvas_bg === "heavy_blur" ? "#0e0c0a" : "#07080a";
+
+  const showHeadline = geometry.showHeadline && geometry.headlineLines.length > 0;
+  const tcStyle = clip.top_caption_style || TL_STATE.defaultClipSettings.top_caption_style || "editorial_glass";
+  banner.className = `cc-overlay-banner cc-render-headline tc-${tcStyle}`;
+  banner.style.display = showHeadline ? "" : "none";
+  banner.style.top = `${geometry.headlineMargin / 1920 * 100}%`;
+  if (frame) banner.style.fontSize = `${geometry.headlineFontSize * frame.clientHeight / 1920}px`;
+  let hookSplitIdx = 1;
+  for (let i = 0; i < Math.min(2, geometry.headlineLines.length - 1); i += 1) {
+    if (/[:?!—\-]$/.test(geometry.headlineLines[i].trim())) {
+      hookSplitIdx = i + 1;
+      break;
+    }
+  }
+  banner.innerHTML = geometry.headlineLines.map((line, index) => {
+    const accent = geometry.headlineLines.length === 1 || index < hookSplitIdx;
+    return `<span class="${accent ? "cc-headline-accent" : "cc-headline-base"}">${esc(line)}</span>`;
+  }).join("");
   if (feedCaption) feedCaption.textContent = clip.title || TL_STATE.project?.title || "Your video caption";
 
   const currentTime = video.currentTime || ccSourceStart(clip);
-  const word = (clip.words || []).find(item =>
-    Number(item.start) <= currentTime && Number(item.end) >= currentTime
-  );
-  const segment = (TL_STATE.project?.transcript_segments || []).find(item =>
-    Number(item.start) <= currentTime && Number(item.end) >= currentTime
-  );
-  let caption = word?.word || segment?.text || clip.full_transcript || "CAPTION PREVIEW";
-  if (clip.word_case === "upper") caption = caption.toUpperCase();
-  else if (clip.word_case === "lower") caption = caption.toLowerCase();
-  else if (clip.word_case === "title") caption = caption.replace(/\b\w/g, char => char.toUpperCase());
-
-  subtitle.innerHTML = `<span class="cc-sub-badge ${esc(clip.subtitle_style || "hormozi")}">${esc(caption)}</span>`;
+  const caption = ccCurrentCaptionWords(clip, currentTime);
+  const formattedWords = caption.words.map(word => {
+    if (clip.word_case === "upper") return word.toUpperCase();
+    if (clip.word_case === "lower") return word.toLowerCase();
+    if (clip.word_case === "title") return word.replace(/\b\w/g, char => char.toUpperCase());
+    return word;
+  });
+  const style = clip.subtitle_style || TL_STATE.defaultClipSettings.subtitle_style || "hormozi";
+  if (style !== "clean") {
+    for (let index = 0; index < formattedWords.length; index += 1) {
+      formattedWords[index] = formattedWords[index].toUpperCase();
+    }
+  }
+  subtitle.style.bottom = `${geometry.captionMargin / 1920 * 100}%`;
+  const badge = document.createElement("span");
+  badge.className = `cc-sub-badge ${esc(style)}`;
+  const highlightColors = { hormozi: "#FFE600", hype: "#00FF55", beast: "#00FF55", cyber: "#00F2FE", clean: "#FFB71E" };
+  badge.innerHTML = formattedWords.map((word, index) => {
+    const highlighted = caption.activeIndex === index;
+    const color = highlighted ? highlightColors[style] || "#FFE600" : "#FFFFFF";
+    return `<span style="color:${color}">${esc(word)}</span>`;
+  }).join(" ");
+  if (frame) {
+    const fontSizes = { hormozi: 76, hype: 72, beast: 72, cyber: 70, clean: 68 };
+    badge.style.fontSize = `${(fontSizes[style] || 76) * frame.clientHeight / 1920}px`;
+  }
+  subtitle.replaceChildren(badge);
 }
 
 function ccSyncPreviewToClip(resetToStart = false) {
@@ -3299,11 +3891,14 @@ async function openTimelineEditor(projectId) {
     TL_STATE.duration = Math.max(1.0, Number(proj.duration || 600));
     const saved = proj.editor_project;
     TL_STATE.defaultClipSettings = {
-      subtitle_style: saved?.settings?.subtitle_style || "hormozi",
+      subtitle_style: saved?.settings?.subtitle_style || "clean",
       layout_mode: saved?.settings?.layout_mode || "speaker_focus",
-      top_padding: Number(saved?.settings?.top_padding ?? 0),
-      bottom_padding: Number(saved?.settings?.bottom_padding ?? 0),
+      top_padding: Number(saved?.settings?.top_padding ?? 15),
+      bottom_padding: Number(saved?.settings?.bottom_padding ?? 15),
       canvas_top_space: Number(saved?.settings?.canvas_top_space ?? 450),
+      caption_bottom_margin: Number(saved?.settings?.caption_bottom_margin ?? 460),
+      headline_top_margin: Number(saved?.settings?.headline_top_margin ?? 110),
+      show_headline_banner: saved?.settings?.show_headline_banner !== false,
       canvas_bg: saved?.settings?.canvas_bg || "solid_black",
       color_preset: saved?.settings?.color_preset || "none",
       watermark: saved?.settings?.watermark || "",
@@ -3385,11 +3980,11 @@ async function openTimelineEditor(projectId) {
           id: c.id || `clip_${i + 1}`,
           title: c.title || c.topic || `Clip ${i + 1}`,
           hook: c.hook || c.title || "",
-          subtitle_style: c.subtitle_style || "hormozi",
-          layout_mode: c.layout_mode || "speaker_focus",
-          top_padding: Number(c.top_padding || 0),
-          bottom_padding: Number(c.bottom_padding || 0),
-          canvas_top_space: Number(c.canvas_top_space || 450),
+          subtitle_style: c.subtitle_style || TL_STATE.defaultClipSettings.subtitle_style,
+          layout_mode: c.layout_mode || TL_STATE.defaultClipSettings.layout_mode,
+          top_padding: Number(c.top_padding ?? TL_STATE.defaultClipSettings.top_padding),
+          bottom_padding: Number(c.bottom_padding ?? TL_STATE.defaultClipSettings.bottom_padding),
+          canvas_top_space: Number(c.canvas_top_space ?? TL_STATE.defaultClipSettings.canvas_top_space),
           word_case: c.word_case || "upper",
           inject_emojis: c.inject_emojis !== false,
           words: Array.isArray(c.words) ? c.words : [],
@@ -3407,7 +4002,7 @@ async function openTimelineEditor(projectId) {
     TL_STATE.clips.sort((a, b) => ccTimelineStart(a) - ccTimelineStart(b));
     ccReflowTimeline();
     TL_STATE.activeClipIdx = 0;
-    TL_STATE.selectedClipIds = TL_STATE.clips[0] ? [TL_STATE.clips[0].id] : [];
+    TL_STATE.selectedClipIds = [];
     renderCapCutStudio();
 
     const dlg = $("#timelinedlg");
@@ -3424,8 +4019,7 @@ function renderSubInspector(tab) {
   if (!clip) {
     return `<div class="cc-insp-empty">
       <strong>No clip selected</strong>
-      <span>Add a source range to start editing.</span>
-      <button class="cc-insp-add-btn" data-act="cc_add_clip">＋ Add clip</button>
+      <span>Select a source range on the timeline and choose Make clip.</span>
     </div>`;
   }
 
@@ -3451,11 +4045,9 @@ function renderSubInspector(tab) {
         <input class="cc-time-input" data-time-field="timelineStart" value="${fmtPreciseTime(ccTimelineStart(clip))}" inputmode="numeric" aria-label="Timeline position">
       </label>
     </div>
-    <div class="cc-insp-section cc-clip-actions">
-      <button class="cc-insp-add-btn" data-act="cc_add_clip">＋ Add range</button>
-      <button class="cc-tool-btn" data-act="cc_duplicate_clip">Duplicate</button>
-      <button class="cc-insp-del-btn" data-act="cc_del_clip">Delete</button>
-    </div>
+    ${TL_STATE.selectedClipIds.includes(clip.id)
+      ? '<div class="cc-insp-section cc-clip-actions"><button class="cc-insp-del-btn" data-act="cc_del_clip">Delete</button></div>'
+      : ""}
     <div class="cc-insp-section cc-clip-meta">
       <span>Source ${fmtTimecode(ccSourceStart(clip))} – ${fmtTimecode(ccSourceEnd(clip))}</span>
       ${Number.isFinite(Number(clip.virality_score)) ? `<span class="cc-viral-badge">${Number(clip.virality_score)}% score</span>` : ""}
@@ -3463,17 +4055,19 @@ function renderSubInspector(tab) {
   }
 
   if (tab === "captions") {
-    const ss = clip.subtitle_style || "hormozi";
+    const ss = normalizeCaptionStyleId(clip.subtitle_style || TL_STATE.defaultClipSettings.subtitle_style);
     const wordCase = clip.word_case || "upper";
     const injectEmojis = clip.inject_emojis !== false;
     return `
     <div class="cc-insp-section">
       <div class="cc-insp-label">💬 Caption Style</div>
-      ${["hormozi","mrbeast","cyber","clean"].map(s => `
-        <label class="cc-style-chip ${ss===s?'active':''}">
-          <input type="radio" name="subtitle_style" value="${s}" ${ss===s?'checked':''} data-field="subtitle_style" style="display:none">
-          ${s.charAt(0).toUpperCase()+s.slice(1)}
-        </label>`).join('')}
+      <div class="cc-caption-style-grid">
+        ${CAPTION_STYLE_OPTIONS.map(({ id, label }) => `
+          <label class="cc-style-chip ${ss===id?'active':''}">
+            <input type="radio" name="subtitle_style" value="${id}" ${ss===id?'checked':''} data-field="subtitle_style" style="display:none">
+            ${esc(label)}
+          </label>`).join('')}
+      </div>
     </div>
     <div class="cc-insp-section">
       <div class="cc-insp-label">🔤 Word Case</div>
@@ -3511,6 +4105,8 @@ function renderSubInspector(tab) {
     const tp = Number(clip?.top_padding ?? defaults.top_padding);
     const bp = Number(clip?.bottom_padding ?? defaults.bottom_padding);
     const cts = Number(clip?.canvas_top_space ?? defaults.canvas_top_space);
+    const captionBottom = Number(clip?.caption_bottom_margin ?? defaults.caption_bottom_margin);
+    const headlineTop = Number(clip?.headline_top_margin ?? defaults.headline_top_margin);
     return `
     <div class="cc-insp-section">
       <div class="cc-insp-label">🎥 Layout Mode</div>
@@ -3531,7 +4127,15 @@ function renderSubInspector(tab) {
       <div class="cc-insp-label">📐 Canvas Top Space: <span id="ccCtsNum">${cts}</span>px</div>
       <input type="range" class="cc-slider" data-field="canvas_top_space" min="200" max="700" step="10" value="${cts}">
     </div>
-    <p class="cc-property-note">New clips inherit your Studio Settings. These framing controls apply to the selected clip.</p>`;
+    <div class="cc-insp-section">
+      <div class="cc-insp-label">↕ Headline margin: <span id="ccHeadlineTopNum">${headlineTop}</span>px</div>
+      <input type="range" class="cc-slider" data-field="headline_top_margin" min="80" max="800" step="2" value="${headlineTop}">
+    </div>
+    <div class="cc-insp-section">
+      <div class="cc-insp-label">↕ Caption offset: <span id="ccCaptionBottomNum">${captionBottom}</span>px</div>
+      <input type="range" class="cc-slider" data-field="caption_bottom_margin" min="80" max="1000" step="10" value="${captionBottom}">
+    </div>
+    <p class="cc-property-note">Preview and export use the same 1080 × 1920 safe-area margins. New clips inherit these settings.</p>`;
   }
 
   if (tab === "audio") {
@@ -3579,8 +4183,8 @@ function renderSubInspector(tab) {
       <input class="cc-insp-title-input" data-field="watermark" placeholder="@YourHandle" value="">
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">📸 Cover Frames (3 auto-generated per clip)</div>
-      <div style="font-size:11px;color:#888">Applied after re-render</div>
+      <div class="cc-insp-label">📸 Cover Styles (2 per clip)</div>
+      <div style="font-size:11px;color:#888">Editorial hook and key-points summary; applied after re-render</div>
     </div>`;
   }
 
@@ -3699,12 +4303,12 @@ function renderEditorMediaLibrary() {
   return `
     <aside class="cc-media-library" aria-label="Project media">
       <div class="cc-panel-heading">
-        <div><strong>Media</strong><span>Project library</span></div>
+        <div><strong>Clip bin</strong><span>Source and timeline clips</span></div>
         <span class="cc-media-count">${TL_STATE.clips.length}</span>
       </div>
       <label class="cc-media-search">
         <span aria-hidden="true">⌕</span>
-        <input id="ccMediaSearch" type="search" placeholder="Search clips" aria-label="Search clips">
+        <input id="ccMediaSearch" type="search" placeholder="Find a clip" aria-label="Find a clip">
       </label>
       <div class="cc-source-card">
         <div class="cc-source-thumb">${sourcePoster ? `<img src="${esc(sourcePoster)}" alt="">` : `<span>▶</span>`}</div>
@@ -3712,12 +4316,11 @@ function renderEditorMediaLibrary() {
           <strong>${esc(sourceName)}</strong>
           <small>Original source · ${fmtTimecode(TL_STATE.duration)}</small>
         </div>
-        <button class="cc-add-source-btn" data-act="cc_add_clip" title="Add a range at the playhead">＋</button>
+        <button class="cc-add-source-btn" data-act="cc_add_clip" title="Add a clip at the playhead">＋</button>
       </div>
       <div class="cc-media-list" id="ccMediaList">
-        ${clipsHtml || `<div class="cc-media-empty">No clips yet. Add a source range to begin.</div>`}
+        ${clipsHtml || `<div class="cc-media-empty">No clips yet. Select a range on the source track and choose Make clip.</div>`}
       </div>
-      <button class="cc-library-add-btn" data-act="cc_add_clip">＋ Add range at playhead</button>
     </aside>`;
 }
 
@@ -3725,9 +4328,17 @@ function renderEditorMediaLibrary() {
 function renderCapCutStudio() {
   const dlg = $("#timelinedlg");
   if (!dlg) return;
+  if (TL_STATE.previewResizeObserver) {
+    TL_STATE.previewResizeObserver.disconnect();
+    TL_STATE.previewResizeObserver = null;
+  }
+  if (TL_STATE.outputPreviewUrl || document.getElementById("ccExactPreviewBtn")?.disabled) {
+    ccClearOutputPreview();
+  }
 
   const proj = TL_STATE.project || {};
   const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
+  const hasSelectedClips = TL_STATE.clips.some(item => TL_STATE.selectedClipIds.includes(item.id));
   const { rulerHtml, sourceTrackHtml, videoTrackHtml, totalW } = buildTracksHtml();
   const inspHtml = renderSubInspector(TL_STATE.activeTab);
 
@@ -3756,7 +4367,7 @@ function renderCapCutStudio() {
         <button class="cc-tool-btn" data-act="cc_undo" title="Undo (Ctrl+Z)" ${TL_STATE._undoStack.length ? "" : "disabled"}>Undo</button>
         <button class="cc-tool-btn" data-act="cc_redo" title="Redo (Ctrl+Shift+Z)" ${TL_STATE._redoStack.length ? "" : "disabled"}>Redo</button>
         <button class="cc-tool-btn" data-act="cc_save" title="Save project (Ctrl+S)">Save</button>
-        <button class="cc-export-selected-btn" data-act="cc_export_selected" ${clip ? "" : "disabled"}>Export selected</button>
+        <button class="cc-export-selected-btn" data-act="cc_export_selected" ${hasSelectedClips ? "" : "disabled"}>Export selected</button>
         <button class="cc-apply-btn" data-act="cc_apply">${TL_STATE.mode === "sequence" ? "Generate sequence" : "Generate clips"}</button>
         <button class="cc-export-sequence-btn" data-act="cc_export_sequence">Export sequence</button>
       </div>
@@ -3767,9 +4378,11 @@ function renderCapCutStudio() {
 
       <div class="cc-center-canvas">
         <div class="cc-preview-heading">
-          <span>PREVIEW</span>
-          <span>${TL_STATE.width} × ${TL_STATE.height} · ${TL_STATE.fps} fps</span>
+          <strong>OUTPUT PREVIEW</strong>
+          <span>9:16 · ${TL_STATE.width} × ${TL_STATE.height} · ${TL_STATE.fps} fps</span>
+          <button id="ccExactPreviewBtn" class="cc-exact-preview-btn" data-act="cc_exact_preview" aria-pressed="false" title="Render an exact frame using the export layout and subtitles">Render exact frame</button>
         </div>
+        <div class="cc-preview-workspace">
         <div class="cc-preview-stage">
           <div class="cc-preview-phone-frame" aria-label="Video preview">
           <video id="ccVideo"
@@ -3778,6 +4391,7 @@ function renderCapCutStudio() {
             class="cc-preview-video"
             aria-label="Clip video preview"
             playsinline></video>
+          <img id="ccExactPreview" class="cc-exact-preview" alt="Exact rendered output preview" hidden>
           <div class="cc-overlay-banner" id="ccBannerOverlay" style="${clip && clip.hook ? '' : 'display:none'}">
             ${clip ? esc(clip.hook) : ''}
           </div>
@@ -3793,17 +4407,22 @@ function renderCapCutStudio() {
           </div>
         </div>
         </div>
-        <div class="cc-transport-bar">
+        <div class="cc-transport-bar" role="group" aria-label="Preview playback controls">
+        <div class="cc-transport-row">
           <button class="cc-transport-btn" data-act="cc_step" data-sec="${(-1 / TL_STATE.fps).toFixed(6)}" title="Previous frame">|‹</button>
           <button class="cc-transport-btn" data-act="cc_step" data-sec="-1" title="Back 1 second">−1s</button>
+        </div>
           <button class="cc-transport-btn cc-play-btn" id="ccPlayBtn" data-act="cc_playpause" title="Play/Pause">▶</button>
+        <div class="cc-transport-row">
           <button class="cc-transport-btn" data-act="cc_step" data-sec="1" title="Forward 1 second">+1s</button>
           <button class="cc-transport-btn" data-act="cc_step" data-sec="${(1 / TL_STATE.fps).toFixed(6)}" title="Next frame">›|</button>
+        </div>
           <span class="cc-timecode-display" id="ccTimecodeDisplay">00:00:00.000</span>
           <div class="cc-speed-group">
             ${[0.5, 1, 1.5, 2].map(r => `<button class="cc-speed-btn ${r===1?'active':''}" data-act="cc_speed" data-rate="${r}">${r}x</button>`).join('')}
           </div>
           <button class="cc-transport-btn ${TL_STATE.isMuted ? 'active' : ''}" data-act="cc_mute" title="Mute preview">Vol</button>
+        </div>
         </div>
       </div>
 
@@ -3827,9 +4446,6 @@ function renderCapCutStudio() {
         <button class="cc-tl-tool-btn" data-act="cc_zoom_fit" title="Fit entire timeline">Fit</button>
         <button class="cc-tl-tool-btn" data-act="cc_zoom_selection" title="Zoom to selected clip">Selected</button>
         <span class="cc-toolbar-spacer"></span>
-        <button class="cc-tl-tool-btn" data-act="cc_split" title="Split at playhead (S)">Split</button>
-        <button class="cc-tl-tool-btn" data-act="cc_duplicate_clip" title="Duplicate selected clip">Duplicate</button>
-        <button class="cc-tl-tool-btn" data-act="cc_del_clip" title="Delete selected clip">Delete</button>
       </div>
 
       <div class="cc-tracks-layout">
@@ -3921,6 +4537,13 @@ function attachCapCutEvents() {
       ccRefreshTracks();
     });
     ccUpdatePreviewOverlays();
+  }
+  const previewFrame = document.querySelector(".cc-preview-phone-frame");
+  if (previewFrame && typeof ResizeObserver !== "undefined") {
+    TL_STATE.previewResizeObserver = new ResizeObserver(() => {
+      if (document.getElementById("ccVideo")) ccUpdatePreviewOverlays();
+    });
+    TL_STATE.previewResizeObserver.observe(previewFrame);
   }
 
   /* Zoom slider */
@@ -4125,6 +4748,9 @@ function attachCapCutEvents() {
       if (!field) return;
       const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
       if (!clip) return;
+      if (TL_STATE.outputPreviewUrl || document.getElementById("ccExactPreviewBtn")?.disabled) {
+        ccClearOutputPreview();
+      }
       const val = e.target.type === "checkbox" ? e.target.checked : (e.target.type === "range" ? parseFloat(e.target.value) : e.target.value);
       clip[field] = val;
       ccMarkDirty();
@@ -4142,6 +4768,14 @@ function attachCapCutEvents() {
         const el = document.getElementById("ccCtsNum");
         if (el) el.textContent = val;
       }
+      if (field === "headline_top_margin") {
+        const el = document.getElementById("ccHeadlineTopNum");
+        if (el) el.textContent = val;
+      }
+      if (field === "caption_bottom_margin") {
+        const el = document.getElementById("ccCaptionBottomNum");
+        if (el) el.textContent = val;
+      }
       if (field === "audioVolume") {
         const el = inspector.querySelector(".cc-insp-value");
         if (el) el.textContent = `${Math.round(Number(val) * 100)}%`;
@@ -4149,9 +4783,14 @@ function attachCapCutEvents() {
         if (video) video.volume = Math.max(0, Math.min(1, Number(val)));
       }
 
-      /* Live banner update */
-      if (field === "hook" || field === "title") {
+      if ([
+        "hook", "title", "subtitle_style", "word_case", "layout_mode",
+        "top_padding", "bottom_padding", "canvas_top_space",
+        "headline_top_margin", "caption_bottom_margin"
+      ].includes(field)) {
         ccUpdatePreviewOverlays();
+      }
+      if (field === "hook" || field === "title") {
         ccRefreshTracks();
       }
     });
@@ -4180,6 +4819,9 @@ function attachCapCutEvents() {
       if (!field) return;
       const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
       if (!clip) return;
+      if (TL_STATE.outputPreviewUrl || document.getElementById("ccExactPreviewBtn")?.disabled) {
+        ccClearOutputPreview();
+      }
       const val = e.target.type === "checkbox" ? e.target.checked : e.target.value;
       clip[field] = val;
       ccMarkDirty();
@@ -4265,8 +4907,12 @@ function ccRefreshTracks() {
   });
   const undoButton = document.querySelector("[data-act='cc_undo']");
   const redoButton = document.querySelector("[data-act='cc_redo']");
+  const exportSelectedButton = document.querySelector("[data-act='cc_export_selected']");
   if (undoButton) undoButton.disabled = TL_STATE._undoStack.length === 0;
   if (redoButton) redoButton.disabled = TL_STATE._redoStack.length === 0;
+  if (exportSelectedButton) {
+    exportSelectedButton.disabled = !TL_STATE.clips.some(item => TL_STATE.selectedClipIds.includes(item.id));
+  }
 }
 
 function ccRefreshInspector() {
@@ -4281,6 +4927,9 @@ function ccRefreshInspector() {
 
 function ccSelectClip(idx, additive = false) {
   if (idx < 0 || idx >= TL_STATE.clips.length) return;
+  if (TL_STATE.outputPreviewUrl || document.getElementById("ccExactPreviewBtn")?.disabled) {
+    ccClearOutputPreview();
+  }
   const clipId = TL_STATE.clips[idx].id;
   if (additive) {
     const selection = new Set(TL_STATE.selectedClipIds || []);
@@ -4368,53 +5017,18 @@ function ccApplyTimeField(input) {
   ccRefreshInspector();
 }
 
-function ccSplitAtPlayhead() {
-  const v = document.getElementById("ccVideo");
-  if (!v) return;
-  const t = framesToSec(secToFrames(v.currentTime));
-  let clipIdx = TL_STATE.clips.findIndex(clip =>
-    t >= ccSourceStart(clip) && t <= ccSourceEnd(clip)
-  );
-  if (clipIdx < 0) clipIdx = TL_STATE.activeClipIdx;
-  const clip = TL_STATE.clips[clipIdx];
-  if (!clip) {
-    toast("Move the playhead inside a generated clip to split it", "bad");
-    return;
-  }
-  if (t < ccSourceStart(clip) + 3 || t > ccSourceEnd(clip) - 3) {
-    toast("Playhead must leave at least 3 seconds on both sides to split", "bad");
-    return;
-  }
-  ccSaveUndo();
-  const newClip = {
-    ...clip,
-    id: ccCreateClipId(),
-    timelineStartSec: ccTimelineStart(clip) + (t - ccSourceStart(clip)),
-    title: clip.title + " (B)"
-  };
-  ccSetSourceRange(clip, ccSourceStart(clip), t);
-  ccSetSourceRange(newClip, t, ccSourceEnd(newClip));
-  TL_STATE.clips.splice(clipIdx + 1, 0, newClip);
-  TL_STATE.activeClipIdx = clipIdx + 1;
-  TL_STATE.selectedClipIds = [newClip.id];
-  ccReflowTimeline();
-  ccMarkDirty();
-  toast("Clip split at " + fmtTimecode(t), "ok");
-  ccRefreshTracks();
-  ccRefreshInspector();
-}
-
 function ccDeleteActiveClip() {
-  if (!TL_STATE.clips.length) return;
+  if (!TL_STATE.clips.length || !TL_STATE.selectedClipIds.length) return;
+  if (TL_STATE.outputPreviewUrl || document.getElementById("ccExactPreviewBtn")?.disabled) {
+    ccClearOutputPreview();
+  }
   const firstRemovedIndex = TL_STATE.activeClipIdx;
   const selectedIds = new Set(TL_STATE.selectedClipIds || []);
-  if (selectedIds.size < 2) selectedIds.add(TL_STATE.clips[TL_STATE.activeClipIdx].id);
+  if (!TL_STATE.clips.some(clip => selectedIds.has(clip.id))) return;
   ccSaveUndo();
   TL_STATE.clips = TL_STATE.clips.filter(clip => !selectedIds.has(clip.id));
   TL_STATE.activeClipIdx = Math.min(firstRemovedIndex, TL_STATE.clips.length - 1);
-  TL_STATE.selectedClipIds = TL_STATE.clips[TL_STATE.activeClipIdx]
-    ? [TL_STATE.clips[TL_STATE.activeClipIdx].id]
-    : [];
+  TL_STATE.selectedClipIds = [];
   ccReflowTimeline();
   const video = document.getElementById("ccVideo");
   if (video && TL_STATE.clips[TL_STATE.activeClipIdx]) {
@@ -4452,25 +5066,6 @@ function ccAddClipAtPlayhead() {
   TL_STATE.selectedClipIds = [clip.id];
   ccMarkDirty();
   toast("New clip added", "ok");
-  ccRefreshTracks();
-  ccRefreshInspector();
-}
-
-function ccDuplicateActiveClip() {
-  const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
-  if (!clip) return;
-  ccSaveUndo();
-  const copy = {
-    ...JSON.parse(JSON.stringify(clip)),
-    id: ccCreateClipId(),
-    title: `${clip.title} copy`,
-    timelineStartSec: ccTimelineStart(clip) + ccClipDuration(clip)
-  };
-  TL_STATE.clips.push(copy);
-  ccReflowTimeline();
-  TL_STATE.activeClipIdx = TL_STATE.clips.findIndex(item => item.id === copy.id);
-  TL_STATE.selectedClipIds = [copy.id];
-  ccMarkDirty();
   ccRefreshTracks();
   ccRefreshInspector();
 }
@@ -4655,6 +5250,9 @@ function ccRestoreHistory(serialized) {
 
 function ccUndo() {
   if (!TL_STATE._undoStack.length) { toast("Nothing to undo", "bad"); return; }
+  if (TL_STATE.outputPreviewUrl || document.getElementById("ccExactPreviewBtn")?.disabled) {
+    ccClearOutputPreview();
+  }
   TL_STATE._redoStack.push(JSON.stringify({
     clips: TL_STATE.clips,
     tracks: TL_STATE.tracks,
@@ -4669,6 +5267,9 @@ function ccUndo() {
 
 function ccRedo() {
   if (!TL_STATE._redoStack.length) { toast("Nothing to redo", "bad"); return; }
+  if (TL_STATE.outputPreviewUrl || document.getElementById("ccExactPreviewBtn")?.disabled) {
+    ccClearOutputPreview();
+  }
   TL_STATE._undoStack.push(JSON.stringify({
     clips: TL_STATE.clips,
     tracks: TL_STATE.tracks,
@@ -4701,9 +5302,6 @@ document.addEventListener("keydown", (e) => {
   if (e.code === "Space") {
     e.preventDefault();
     document.querySelector("[data-act='cc_playpause']")?.click();
-  } else if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey) {
-    e.preventDefault();
-    ccSplitAtPlayhead();
   } else if (e.key === "Delete" || e.key === "Backspace") {
     e.preventDefault();
     ccDeleteActiveClip();
@@ -4716,28 +5314,6 @@ document.addEventListener("keydown", (e) => {
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
     ccSaveEditorProject(true);
-  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
-    const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
-    if (clip) TL_STATE.clipboard = JSON.parse(JSON.stringify(clip));
-  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && TL_STATE.clipboard) {
-    e.preventDefault();
-    ccSaveUndo();
-    const copy = JSON.parse(JSON.stringify(TL_STATE.clipboard));
-    copy.id = ccCreateClipId();
-    copy.timelineStartSec = TL_STATE.clips[TL_STATE.activeClipIdx]
-      ? ccTimelineStart(TL_STATE.clips[TL_STATE.activeClipIdx]) + ccClipDuration(TL_STATE.clips[TL_STATE.activeClipIdx])
-      : 0;
-    copy.title = `${copy.title || "Clip"} copy`;
-    TL_STATE.clips.push(copy);
-    ccReflowTimeline();
-    TL_STATE.activeClipIdx = TL_STATE.clips.findIndex(clip => clip.id === copy.id);
-    TL_STATE.selectedClipIds = [copy.id];
-    ccMarkDirty();
-    ccRefreshTracks();
-    ccRefreshInspector();
-  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
-    e.preventDefault();
-    ccDuplicateActiveClip();
   } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
     const v = document.getElementById("ccVideo");
     if (!v) return;
@@ -4809,18 +5385,35 @@ document.addEventListener("click", async e => {
     if (dlg) dlg.close();
     const v = document.getElementById("ccVideo");
     if (v) v.pause();
+    if (TL_STATE.outputPreviewUrl || document.getElementById("ccExactPreviewBtn")?.disabled) {
+      ccClearOutputPreview();
+    }
+    if (TL_STATE.previewResizeObserver) {
+      TL_STATE.previewResizeObserver.disconnect();
+      TL_STATE.previewResizeObserver = null;
+    }
     return;
   }
   if (a === "cc_playpause") {
+    if (TL_STATE.outputPreviewUrl || document.getElementById("ccExactPreviewBtn")?.disabled) {
+      ccClearOutputPreview();
+    }
     const v = document.getElementById("ccVideo");
     if (v) { if (v.paused) v.play(); else v.pause(); }
     return;
   }
   if (a === "cc_step") {
+    if (TL_STATE.outputPreviewUrl || document.getElementById("ccExactPreviewBtn")?.disabled) {
+      ccClearOutputPreview();
+    }
     const v = document.getElementById("ccVideo");
     if (v) {
       v.currentTime = Math.max(0, Math.min(TL_STATE.duration, (v.currentTime || 0) + Number(d.sec || 0)));
     }
+    return;
+  }
+  if (a === "cc_exact_preview") {
+    ccRenderOutputPreview();
     return;
   }
   if (a === "cc_speed") {
@@ -4895,10 +5488,6 @@ document.addEventListener("click", async e => {
     ccSelectClip(idx, e.ctrlKey || e.metaKey);
     return;
   }
-  if (a === "cc_duplicate_clip") {
-    ccDuplicateActiveClip();
-    return;
-  }
   if (a === "cc_del_clip") {
     e.stopPropagation();
     ccDeleteActiveClip();
@@ -4910,10 +5499,6 @@ document.addEventListener("click", async e => {
   }
   if (a === "cc_make_selection_clip") {
     ccMakeClipFromSelection();
-    return;
-  }
-  if (a === "cc_split") {
-    ccSplitAtPlayhead();
     return;
   }
   if (a === "cc_set_bound_playhead") {
@@ -5011,6 +5596,22 @@ document.addEventListener("click", async e => {
     $("#composerTikTokOverlay")?.classList.toggle("on");
     return;
   }
+  if (a === "opencaptionpreview") {
+    openCaptionPreview();
+    return;
+  }
+  if (a === "closecaptionpreview") {
+    $("#captionPreviewDlg")?.close();
+    return;
+  }
+  if (a === "captionpreviewplay") {
+    playCaptionPreview();
+    return;
+  }
+  if (a === "captionpreviewstop") {
+    stopCaptionPreview();
+    return;
+  }
   if (a === "rendercomposerframe") {
     b.disabled = true;
     try {
@@ -5026,6 +5627,7 @@ document.addEventListener("click", async e => {
                        : "speaker_focus";
       const bg = $("#o_canvas_bg")?.value || "solid_black";
       const style = $("#o_style")?.value || "clean";
+      const topCaptionStyle = $("#o_top_caption_style")?.value || "editorial_glass";
 
       const source = DRAFT.draft_name || (DRAFT.file ? "draft" : (DRAFT.link ? DRAFT.link.url : ""));
       const params = new URLSearchParams({
@@ -5034,7 +5636,8 @@ document.addEventListener("click", async e => {
         top_padding: String(topPad),
         bottom_padding: String(botPad),
         canvas_bg: bg,
-        subtitle_style: style
+        subtitle_style: style,
+        top_caption_style: topCaptionStyle
       });
       if ($("#o_caption_size_customized")?.value === "1") {
         params.set("caption_font_size", $("#o_caption_size")?.value || "76");
@@ -5043,7 +5646,7 @@ document.addEventListener("click", async e => {
         params.set("caption_bottom_margin", $("#o_caption_lift")?.value || "460");
       }
       if ($("#o_headline_top_customized")?.value === "1") {
-        params.set("headline_top_margin", $("#o_headline_top")?.value || "152");
+        params.set("headline_top_margin", $("#o_headline_top")?.value || "110");
       }
       const url = `/api/preview/layout_frame?${params.toString()}&t=${Date.now()}`;
 
@@ -5085,9 +5688,10 @@ document.addEventListener("click", async e => {
       const hook = $("#ed_hook")?.value?.trim() || "";
       const bg = $("#ed_canvas_bg")?.value || "solid_black";
       const style = $("#ed_style")?.value || "hormozi";
+      const topCaptionStyle = $("#ed_top_caption_style")?.value || "editorial_glass";
       const start = Number($("#ed_start")?.value || 0);
 
-      const url = `/api/preview/layout_frame?source=${encodeURIComponent(D.jid)}&time_sec=${start}&layout=${encodeURIComponent(layout)}&top_padding=${topPad}&bottom_padding=${botPad}&canvas_bg=${encodeURIComponent(bg)}&banner_text=${encodeURIComponent(hook)}&subtitle_style=${encodeURIComponent(style)}&t=${Date.now()}`;
+      const url = `/api/preview/layout_frame?source=${encodeURIComponent(D.jid)}&time_sec=${start}&layout=${encodeURIComponent(layout)}&top_padding=${topPad}&bottom_padding=${botPad}&canvas_bg=${encodeURIComponent(bg)}&banner_text=${encodeURIComponent(hook)}&subtitle_style=${encodeURIComponent(style)}&top_caption_style=${encodeURIComponent(topCaptionStyle)}&t=${Date.now()}`;
 
       let prevImg = $("#editorPreviewImg");
       if (!prevImg) {
@@ -5439,38 +6043,47 @@ document.addEventListener("click", async e => {
   if (a === "aihooks") {
     b.disabled = true;
     try {
-      toast("Generating clip-specific caption ideas...", "ok");
-      const transcript = (D.activeWords || []).map(w => w.word).join(" ");
+      toast("Generating 95+ humanized clip titles with AI...", "ok");
+      const transcript = (D.activeWords || []).map(w => w.word).join(" ") || c?.full_transcript || "";
       const res = await send("/api/ai/generate-hooks", {
         transcript: transcript,
-        topic: $("#ed_title")?.value || $("#ed_hook")?.value || "",
-        clip_id: D.cid
+        topic: $("#ed_title")?.value || c?.topic || $("#ed_hook")?.value || "",
+        hook: $("#ed_hook")?.value || c?.hook || "",
+        clip_id: D.cid,
+        project_id: D.jid
       });
       const panel = $("#ai_hooks_panel");
       if (panel && Array.isArray(res.hooks) && res.hooks.length) {
+        const srcBadge = res.source === "gemini"
+          ? `Gemini (${res.model || "Online"})`
+          : (res.source === "ollama" ? `Ollama (${res.model || "Local AI"})` : "Topic Fallback");
         const sourceNote = res.source === "heuristic"
           ? "Topic-based suggestions; AI generation is currently unavailable."
-          : "Generated from this clip's topic and transcript.";
+          : `Analyzed full clip & video transcript via ${srcBadge}.`;
+        const detailsHtml = Array.isArray(res.key_details) && res.key_details.length
+          ? `<div style="margin:6px 0 8px;padding:7px 10px;border-radius:8px;background:rgba(255,255,255,0.04);font-size:11px;color:#CFC6BF"><b>AI Transcript Analysis:</b> ${esc(res.analysis_summary || res.key_details.slice(0, 2).join(" • "))}</div>`
+          : (res.analysis_summary ? `<div style="margin:6px 0 8px;padding:7px 10px;border-radius:8px;background:rgba(255,255,255,0.04);font-size:11px;color:#CFC6BF"><b>AI Summary:</b> ${esc(res.analysis_summary)}</div>` : "");
         panel.style.display = "block";
         panel.innerHTML = `
           <div class="clip-hook-suggestions-head">
             <div>
-              <strong>Choose a top caption</strong>
+              <strong>Choose an AI explanatory top caption (95+)</strong>
               <small>${esc(sourceNote)}</small>
             </div>
             <button type="button" class="btn sm ghost" data-act="closehookideas" aria-label="Close caption ideas">✕</button>
           </div>
+          ${detailsHtml}
           <div class="clip-hook-suggestions-list">
-            ${res.hooks.map(h => `
+            ${res.hooks.map((h, idx) => `
               <button type="button" class="clip-hook-suggestion" data-act="pickhook" data-hook="${esc(h.hook)}">
-                <span class="clip-hook-suggestion-type">${esc(h.type || "Hook")}</span>
+                <span class="clip-hook-suggestion-type">${esc(h.type || "Hook")}${h.score ? ` · ${esc(String(h.score))}/100` : ""}${idx === 0 ? " ★ Best" : ""}</span>
                 <span class="clip-hook-suggestion-text">${esc(h.hook)}</span>
               </button>
             `).join("")}
           </div>
           ${res.warning ? `<p class="clip-hook-warning">${esc(res.warning)}</p>` : ""}
         `;
-        toast(`${res.hooks.length} caption ideas ready.`, "ok");
+        toast(`${res.hooks.length} humanized caption ideas ready.`, "ok");
       } else {
         throw new Error("No caption ideas were returned.");
       }
@@ -5895,6 +6508,7 @@ document.addEventListener("click", async e => {
         end: Number($("#ed_end").value),
         hook: $("#ed_hook").value,
         style: $("#ed_style").value,
+        top_caption_style: $("#ed_top_caption_style")?.value || "editorial_glass",
         layout: $("#ed_layout").value,
         top_space: Number($("#ed_top_space")?.value || 450),
         top_padding: topPadVal,
@@ -5929,6 +6543,7 @@ document.addEventListener("click", async e => {
             c.bottom_padding = botPadVal;
             c.layout_mode = $("#ed_layout")?.value || c.layout_mode;
             c.subtitle_style = $("#ed_style")?.value || c.subtitle_style;
+            c.top_caption_style = $("#ed_top_caption_style")?.value || c.top_caption_style || "editorial_glass";
             c.top_caption = $("#ed_hook")?.value || c.top_caption || c.hook;
           }
         }
@@ -6428,6 +7043,7 @@ function ccReadComposerStudioSettings() {
     : "speaker_focus";
   return {
     subtitle_style: $("#o_style")?.value || "clean",
+    top_caption_style: $("#o_top_caption_style")?.value || "editorial_glass",
     layout_mode: layoutMode,
     canvas_top_space: Number($("#o_top_space")?.value || 450),
     top_padding: Number($("#o_pad_top")?.value || 15),
@@ -6449,7 +7065,7 @@ function ccReadComposerStudioSettings() {
     caption_bottom_margin: $("#o_caption_lift_customized")?.value === "1"
       ? Number($("#o_caption_lift")?.value || 460) : null,
     headline_top_margin: $("#o_headline_top_customized")?.value === "1"
-      ? Number($("#o_headline_top")?.value || 152) : null
+      ? Number($("#o_headline_top")?.value || 110) : null
   };
 }
 
@@ -6534,6 +7150,7 @@ document.addEventListener("submit", async e => {
                        : "speaker_focus";
 
       fd.append("subtitle_style", $("#o_style")?.value || "clean");
+      fd.append("top_caption_style", $("#o_top_caption_style")?.value || "editorial_glass");
       fd.append("layout_mode", layoutMode);
       fd.append("canvas_top_space", $("#o_top_space")?.value || "450");
       fd.append("top_padding", $("#o_pad_top")?.value || "15");
@@ -6547,7 +7164,7 @@ document.addEventListener("submit", async e => {
         fd.append("caption_bottom_margin", $("#o_caption_lift")?.value || "460");
       }
       if ($("#o_headline_top_customized")?.value === "1") {
-        fd.append("headline_top_margin", $("#o_headline_top")?.value || "152");
+        fd.append("headline_top_margin", $("#o_headline_top")?.value || "110");
       }
       fd.append("canvas_bg", $("#o_canvas_bg")?.value || "solid_black");
       fd.append("max_clips", $("#o_max")?.value || "5");
@@ -6790,6 +7407,14 @@ document.addEventListener("click", e => {
       updateComposerPaddingPreview(topPad, botPad);
     } else if (id === "o_style") {
       updateComposerCaptionPreview();
+      const dialog = $("#captionPreviewDlg");
+      if (dialog?.open) {
+        const styleId = normalizeCaptionStyleId(sg.dataset.v);
+        dialog.dataset.style = styleId;
+        const modalStyle = $("#captionPreviewStyle");
+        if (modalStyle) modalStyle.value = styleId;
+        updateCaptionPreviewWords(CAPTION_PREVIEW_PLAYBACK.wordIndex, styleId);
+      }
     }
     return;
   }
@@ -6893,13 +7518,13 @@ document.addEventListener("input", e => {
     updateComposerCaptionPreview();
   } else if (tid === "o_headline_top") {
     $("#o_headline_top_customized").value = "1";
-    const val = Number(e.target.value) || 152;
+    const val = Number(e.target.value) || 138;
     const num = $("#o_headline_top_num");
     if (num) num.value = val;
     updateComposerCaptionPreview();
   } else if (tid === "o_headline_top_num") {
     $("#o_headline_top_customized").value = "1";
-    const val = Math.max(80, Math.min(240, Number(e.target.value) || 152));
+    const val = Math.max(80, Math.min(240, Number(e.target.value) || 138));
     const slider = $("#o_headline_top");
     if (slider) slider.value = val;
     updateComposerCaptionPreview();
@@ -6949,7 +7574,7 @@ document.addEventListener("change", e => {
     if (slider) slider.value = val;
     updateComposerCaptionPreview();
   } else if (tid === "o_headline_top_num") {
-    let val = Math.max(80, Math.min(240, Number(e.target.value) || 152));
+    let val = Math.max(80, Math.min(240, Number(e.target.value) || 138));
     e.target.value = val;
     const slider = $("#o_headline_top");
     if (slider) slider.value = val;

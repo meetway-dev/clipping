@@ -1,10 +1,10 @@
 """
-Automated Verification Test for Multi-Clip Topic Folder Organization & 3 Viral Thumbnails
+Automated Verification Test for Multi-Clip Topic Folders and Cover Packaging
 Verifies:
 1. Each clip gets organized into its own dedicated topic folder.
 2. Inside each folder:
    - 1 topic-named video file (.mp4)
-   - 3 distinct viral thumbnails (_thumb_1 Curiosity, _thumb_2 Warning, _thumb_3 Authority)
+   - 2 current covers (_thumb_1 editorial, _thumb_2 key points); legacy third covers remain packable
    - 1 clip-specific documentation file (.docx and .txt)
 3. Single clip ZIP download route (/api/clips/{id}/download-zip).
 4. Multi-clip ZIP download route (/api/clips.zip & /api/projects/{id}/download-zip).
@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 root_dir = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root_dir))
 
+import app as app_module
 from app import app, package_clips_into_zip, OUTPUTS_DIR, TEMP_DIR
 from core.history_manager import HistoryManager
 from core.docs_generator import create_clip_docs_files, generate_clip_docx, generate_clip_text
@@ -47,6 +48,11 @@ def test_single_clip_docs_generation(tmp_path):
         "duration": 65.5,
         "virality_score": 94,
         "full_transcript": "The real reason people fail at fitness is not lack of willpower. It's friction in your daily environment.",
+        "video_overview": "The episode discusses sustainable fitness habits.",
+        "clip_brief": {
+            "summary": "The speaker argues that environment, rather than willpower alone, shapes fitness consistency.",
+            "key_points": ["Reduce daily friction.", "Design habits around the environment."],
+        },
         "social_kit": {
             "viral_hashtags": ["#fitness", "#habits", "#longevity", "#discipline", "#workout"],
             "tiktok": {
@@ -77,6 +83,13 @@ def test_single_clip_docs_generation(tmp_path):
     assert "WHY 99% FAIL AT FITNESS" in txt_content
     assert "#fitness" in txt_content
     assert "friction in your daily environment" in txt_content.lower()
+    assert "environment, rather than willpower alone" in txt_content
+    assert "Reduce daily friction." in txt_content
+    assert "The episode discusses sustainable fitness habits." in txt_content
+    with zipfile.ZipFile(io.BytesIO(docx_bytes), "r") as zf:
+        docx_xml = zf.read("word/document.xml").decode("utf-8")
+    assert "Clip explanation" in docx_xml
+    assert "Reduce daily friction." in docx_xml
 
     # 3. Test saving files in dedicated directory
     saved_files = create_clip_docs_files(clip_sample, output_dir=tmp_path, base_name="01_Fitness_Fail")
@@ -145,22 +158,60 @@ def test_package_clips_into_zip_structure(tmp_path):
 
         # Check Clip 1 folder contents
         assert any("01_Mitochondria_Secret" in n and n.endswith(".mp4") for n in namelist)
-        assert any("01_Mitochondria_Secret" in n and "_thumb_1_curiosity.jpg" in n for n in namelist)
-        assert any("01_Mitochondria_Secret" in n and "_thumb_2_warning.jpg" in n for n in namelist)
+        assert any("01_Mitochondria_Secret" in n and "_thumb_1_editorial.jpg" in n for n in namelist)
+        assert any("01_Mitochondria_Secret" in n and "_thumb_2_key_points.jpg" in n for n in namelist)
         assert any("01_Mitochondria_Secret" in n and "_thumb_3_blueprint.jpg" in n for n in namelist)
         assert any("01_Mitochondria_Secret" in n and "_docs.docx" in n for n in namelist)
         assert any("01_Mitochondria_Secret" in n and "_docs.txt" in n for n in namelist)
 
         # Check Clip 2 folder contents
         assert any("02_Cold_Plunge_Protocol" in n and n.endswith(".mp4") for n in namelist)
-        assert any("02_Cold_Plunge_Protocol" in n and "_thumb_1_curiosity.jpg" in n for n in namelist)
-        assert any("02_Cold_Plunge_Protocol" in n and "_thumb_2_warning.jpg" in n for n in namelist)
+        assert any("02_Cold_Plunge_Protocol" in n and "_thumb_1_editorial.jpg" in n for n in namelist)
+        assert any("02_Cold_Plunge_Protocol" in n and "_thumb_2_key_points.jpg" in n for n in namelist)
         assert any("02_Cold_Plunge_Protocol" in n and "_thumb_3_blueprint.jpg" in n for n in namelist)
         assert any("02_Cold_Plunge_Protocol" in n and "_docs.docx" in n for n in namelist)
 
         # Check session overview docs at root
         assert any("session_clips_info.docx" in n for n in namelist)
         assert any("session_clips_info.txt" in n for n in namelist)
+
+def test_zip_package_compacts_legacy_long_names(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "OUTPUTS_DIR", tmp_path)
+    legacy_folder = "Legacy_Folder_" + "x" * 100
+    legacy_stem = "Legacy_Video_" + "y" * 100
+    clip_dir = tmp_path / legacy_folder
+    clip_dir.mkdir()
+    video_path = clip_dir / f"{legacy_stem}.mp4"
+    video_path.write_bytes(b"FAKE_MP4")
+    cover_paths = []
+    for index in range(1, 4):
+        cover_path = clip_dir / f"{legacy_stem}_thumb_{index}.jpg"
+        cover_path.write_bytes(b"FAKE_JPG")
+        cover_paths.append(f"{legacy_folder}/{cover_path.name}")
+
+    clip = {
+        "topic": "A long clip topic " * 12,
+        "title": "A long clip topic " * 12,
+        "filename": f"{legacy_folder}/{video_path.name}",
+        "folder_name": legacy_folder,
+        "covers": cover_paths,
+        "full_transcript": "Test clip transcript.",
+        "social_kit": {"viral_hashtags": ["#test"]}
+    }
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        package_clips_into_zip(zf, [clip], session_title=clip["title"])
+
+    buf.seek(0)
+    with zipfile.ZipFile(buf, "r") as zf:
+        names = zf.namelist()
+        assert any(name.endswith(".mp4") for name in names)
+        assert all(
+            len(component) <= 64
+            for name in names
+            for component in name.split("/")
+        )
 
 def test_api_single_clip_download_zip():
     """Test GET /api/clips/{clip_id}/download-zip."""

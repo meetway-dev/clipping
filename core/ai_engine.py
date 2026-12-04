@@ -1128,8 +1128,8 @@ class MultiModelAIEngine:
             f"thought, it may extend up to {max_seconds + 10.0:.1f} seconds. Start and end on the provided sentence "
             "boundaries, contain a clear hook and a complete thought, and avoid invented claims. "
             "Timestamps must be absolute seconds from the transcript. Return JSON only in this shape: "
-            '{"clips":[{"start":12.0,"end":48.5,"title":"ALL CAPS TITLE","hook":"Opening sentence",'
-            '"virality_score":80,"reason":"Why it is a complete story"}]}\n\n'
+            '{"clips":[{"start":12.0,"end":48.5,"title":"Clear Engaging Explanatory Topic Title (10-20 words)","hook":"Opening sentence",'
+            '"virality_score":95,"reason":"Why it is a complete story"}]}\n\n'
             "Transcript:\n" + "\n".join(lines)
         )
 
@@ -1166,7 +1166,7 @@ class MultiModelAIEngine:
             "start": round(start, 2),
             "end": round(end, 2),
             "duration": round(duration, 2),
-            "title": title.upper(),
+            "title": title,
             "hook": hook,
             "virality_score": score,
             "reason": str(entry.get("reason", "Selected by the assigned AI model.")),
@@ -1217,7 +1217,7 @@ class MultiModelAIEngine:
                 )
                 candidates_text.append(
                     f"{index}: {candidate['title']} | {candidate['start']:.1f}-{candidate['end']:.1f}s | "
-                    f"Hook: {candidate['hook']} | Draft reason: {candidate['reason']} | Transcript: {context[:500]}"
+                    f"Hook: {candidate['hook']} | Draft reason: {candidate['reason']} | Transcript: {context[:3000]}"
                 )
             prompt = (
                 f"Review candidate clips for completeness, context, factual support, and distinctiveness. "

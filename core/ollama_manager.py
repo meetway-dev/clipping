@@ -60,13 +60,21 @@ class OllamaManager:
             status["message"] = status.get("error") or "Ollama is offline. Start Ollama and retry."
         return status
 
-    def generate(self, prompt: str, system_prompt: str = "", model: Optional[str] = None, timeout: float = 30.0) -> Optional[str]:
+    def generate(
+        self,
+        prompt: str,
+        system_prompt: str = "",
+        model: Optional[str] = None,
+        timeout: float = 30.0,
+        json_mode: bool = False,
+    ) -> Optional[str]:
         try:
             result = self.engine.generate_text(
                 prompt,
                 system_prompt=system_prompt,
                 model=model,
                 timeout=timeout,
+                json_mode=json_mode,
             )
             self._request_state.last_generation = result
             return result["text"]
@@ -76,8 +84,42 @@ class OllamaManager:
                 "model": None,
                 "error": str(exc),
             }
-            logger.warning("Ollama inference unavailable; caller may use its explicit offline fallback: %s", exc)
+            logger.warning("AI inference unavailable; caller may use its explicit offline fallback: %s", exc)
             return None
+
+    @staticmethod
+    def _parse_json_payload(raw_text: str) -> Any:
+        clean = str(raw_text or "").strip()
+        if "```" in clean:
+            clean = re.sub(r"^```(?:json)?\s*", "", clean, flags=re.IGNORECASE)
+            clean = re.sub(r"\s*```$", "", clean).strip()
+        try:
+            return json.loads(clean)
+        except json.JSONDecodeError:
+            # Extract first JSON object or array if model added framing text
+            obj_start = clean.find("{")
+            arr_start = clean.find("[")
+            candidates = [i for i in (obj_start, arr_start) if i != -1]
+            if candidates:
+                start = min(candidates)
+                end_char = "}" if clean[start] == "{" else "]"
+                end = clean.rfind(end_char)
+                if end > start:
+                    return json.loads(clean[start:end + 1])
+            raise
+
+    @staticmethod
+    def _sample_full_transcript(full_transcript: str, max_chars: int = 14000) -> str:
+        """Sample across beginning, middle, and end so the AI sees the entire video."""
+        cleaned = " ".join(str(full_transcript or "").split())
+        if len(cleaned) <= max_chars:
+            return cleaned
+        part_len = max(1000, max_chars // 3)
+        start_part = cleaned[:part_len]
+        mid_pos = max(part_len, (len(cleaned) // 2) - (part_len // 2))
+        mid_part = cleaned[mid_pos:mid_pos + part_len]
+        end_part = cleaned[-part_len:]
+        return f"[OPENING]\n{start_part}\n\n[MIDDLE]\n{mid_part}\n\n[ENDING]\n{end_part}"
 
     def _mark_heuristic_fallback(self, reason: str) -> None:
         self._request_state.last_generation = {
@@ -89,16 +131,18 @@ class OllamaManager:
 
     def summarize_podcast(self, full_transcript: str, duration: float) -> Dict[str, Any]:
         """
-        Generates an executive podcast summary, key takeaways, and topic map.
-        Uses local Ollama LLM if available; gracefully falls back to built-in NLP.
+        Generates an executive podcast summary, main topic, key takeaways, and topic map.
+        Uses active AI routing (Gemini Free API or local Ollama) with built-in NLP fallback.
         """
+        sampled_transcript = self._sample_full_transcript(full_transcript, max_chars=24000)
         prompt = (
-            f"You are an elite podcast producer and video editor.\n"
-            f"Analyze this podcast transcript (duration: {duration/60.0:.1f} minutes) and return a structured JSON summary.\n\n"
-            f"Transcript snippet:\n{full_transcript[:3500]}\n\n"
+            f"You are an elite podcast producer and short-form video strategist.\n"
+            f"Analyze this full video transcript (duration: {duration/60.0:.1f} minutes) and explain clearly what the video is about.\n\n"
+            f"Full transcript sample:\n{sampled_transcript}\n\n"
             f"Respond with ONLY a valid JSON object matching this exact schema:\n"
             f"{{\n"
-            f'  "overview": "A concise 2-3 sentence executive synopsis of the central discussion.",\n'
+            f'  "main_topic": "A clear 4-10 word plain-English title describing what the entire video is about",\n'
+            f'  "overview": "A concise 2-3 sentence executive synopsis of the central discussion and key subject.",\n'
             f'  "key_takeaways": ["Takeaway 1", "Takeaway 2", "Takeaway 3", "Takeaway 4"],\n'
             f'  "chapters": [\n'
             f'    {{"title": "Punchy Topic Name", "start_pct": 0.05, "summary": "What is covered in this section", "energy": 94}},\n'
@@ -110,16 +154,15 @@ class OllamaManager:
 
         llm_resp = self.generate(
             prompt=prompt,
-            system_prompt="You are a JSON-only API that summarizes podcasts into viral topic briefs.",
-            timeout=45.0
+            system_prompt="You are a JSON-only API that summarizes full videos into clear topic briefs.",
+            timeout=45.0,
+            json_mode=True,
         )
 
         if llm_resp:
             try:
-                # Clean any markdown code fences if present
-                clean = llm_resp.replace("```json", "").replace("```", "").strip()
-                parsed = json.loads(clean)
-                if "overview" in parsed and "key_takeaways" in parsed:
+                parsed = self._parse_json_payload(llm_resp)
+                if isinstance(parsed, dict) and "overview" in parsed and "key_takeaways" in parsed:
                     takeaways = parsed.get("key_takeaways")
                     if not isinstance(takeaways, list):
                         takeaways = []
@@ -140,14 +183,16 @@ class OllamaManager:
                         )
                     if len(parsed["key_takeaways"]) > 4:
                         parsed["key_takeaways"] = parsed["key_takeaways"][:4]
+                    if not str(parsed.get("main_topic", "")).strip():
+                        parsed["main_topic"] = str(parsed["overview"]).split(".")[0].strip()[:80]
                     # Map start_pct to absolute timestamps
                     chapters = parsed.get("chapters", [])
                     for ch in chapters:
-                        pct = ch.get("start_pct", 0.0)
+                        pct = float(ch.get("start_pct", 0.0) or 0.0)
                         ch["start"] = round(pct * duration, 1)
                         ch["end"] = round(min(duration, (pct + 0.25) * duration), 1)
                         ch["duration"] = round(ch["end"] - ch["start"], 1)
-                    parsed["source"] = "ollama"
+                    parsed["source"] = self.last_generation.get("source", "ollama")
                     parsed["model"] = self.last_generation.get("model")
                     return parsed
             except Exception:
@@ -157,119 +202,355 @@ class OllamaManager:
         # Built-in Heuristic Fallback
         return self._heuristic_podcast_summary(full_transcript, duration)
 
-    def generate_viral_hooks(self, transcript: str, topic_title: str = "") -> List[Dict[str, str]]:
+    @staticmethod
+    def _clean_hook_candidate(raw_hook: Any) -> str:
+        hook = " ".join(str(raw_hook or "").split()).strip(" \t\r\n\"'""''")
+        # Strip accidental hashtags or leading bullet markers
+        hook = re.sub(r"^(?:[-*•\d.)]+\s+)+", "", hook).strip()
+        hook = re.sub(r"#\w+", "", hook).strip()
+        return " ".join(hook.split())
+
+    def _parse_hook_candidates(
+        self,
+        raw_resp: str,
+        *,
+        min_words: int = 6,
+        max_words: int = 28,
+        max_chars: int = 220,
+        min_score: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        parsed = self._parse_json_payload(raw_resp)
+        if isinstance(parsed, dict):
+            for key in ("hooks", "titles", "captions", "options", "candidates"):
+                if isinstance(parsed.get(key), list):
+                    parsed = parsed[key]
+                    break
+        if not isinstance(parsed, list):
+            return []
+
+        normalized: List[Dict[str, Any]] = []
+        seen = set()
+        for item in parsed[:12]:
+            if not isinstance(item, dict):
+                continue
+            hook = self._clean_hook_candidate(item.get("hook") or item.get("title") or item.get("caption"))
+            word_count = len(hook.split())
+            normalized_hook = hook.casefold()
+            if not (min_words <= word_count <= max_words and len(hook) <= max_chars and normalized_hook not in seen):
+                continue
+            raw_score = item.get("score")
+            has_explicit_score = raw_score is not None
+            try:
+                score = max(0, min(100, int(float(raw_score)))) if has_explicit_score else 96
+            except (TypeError, ValueError):
+                score = 96
+                has_explicit_score = False
+            seen.add(normalized_hook)
+            entry: Dict[str, Any] = {
+                "type": str(item.get("type", "Humanized Hook")).strip()[:32],
+                "hook": hook,
+                "style": str(item.get("style", "curiosity")).strip()[:24],
+                "score": score,
+                "_explicit_score": has_explicit_score,
+            }
+            if item.get("topic_clarity"):
+                entry["topic_clarity"] = str(item["topic_clarity"]).strip()[:160]
+            if item.get("reason"):
+                entry["reason"] = str(item["reason"]).strip()[:220]
+            normalized.append(entry)
+
+        if min_score is not None:
+            above = [item for item in normalized if item["score"] >= min_score]
+            if above:
+                normalized = above
+
+        normalized.sort(key=lambda item: item["score"], reverse=True)
+        return normalized
+
+    @staticmethod
+    def _extract_transcript_sentences(transcript: str, max_items: int = 8) -> List[str]:
+        cleaned = " ".join(str(transcript or "").split())
+        if not cleaned:
+            return []
+        sentences = [
+            s.strip()
+            for s in re.split(r"(?<=[.!?])\s+", cleaned)
+            if len(s.strip().split()) >= 5
+        ]
+        return sentences[:max_items]
+
+    @staticmethod
+    def _is_explanatory_top_caption(candidate: Dict[str, Any]) -> bool:
+        caption = str(candidate.get("hook") or "").strip()
+        word_count = len(caption.split())
+        return 12 <= word_count <= 26 and len(caption) <= 220
+
+    @classmethod
+    def _build_explanatory_top_caption(cls, transcript: str, topic: str = "") -> str:
+        sentences = cls._extract_transcript_sentences(transcript, max_items=3)
+        evidence = " ".join(sentences[:2]).strip()
+        topic_label = " ".join(str(topic or "").split()).strip(" .:-")
+        caption = f"{topic_label}: {evidence}" if topic_label and evidence else evidence or topic_label
+        if not caption:
+            caption = " ".join(str(transcript or "").split())
+        if len(caption) > 220:
+            caption = caption[:220].rsplit(" ", 1)[0].rstrip(" ,;:-")
+        return caption
+
+    def generate_viral_hooks(
+        self,
+        transcript: str,
+        topic_title: str = "",
+        video_context: str = "",
+        min_score: int = 95,
+    ) -> List[Dict[str, Any]]:
         """
-        Generates up to 10 transcript-grounded hooks for a vertical video top caption.
-        Uses the assigned local Ollama model, with an explicit built-in heuristic fallback.
+        Generates up to 10 humanized, explanatory, transcript-grounded top-of-video captions
+        after analyzing the full clip transcript and every minor detail (target score 95+/100).
+        Uses the active AI model (Gemini Free API or local Ollama), with explicit offline fallback.
         """
-        clean_transcript = " ".join(str(transcript or "").split())[:5000]
+        clean_transcript = " ".join(str(transcript or "").split())
         clean_topic = " ".join(str(topic_title or "").split())[:300]
+        clean_context = " ".join(str(video_context or "").split())[:4000]
+        context_block = f"Full video context (what the whole video is about): {clean_context}\n" if clean_context else ""
         prompt = (
-            "You write concise, compelling top-of-video captions for short-form clips.\n"
-            "Use the transcript as the source of truth and the title as topic context. Make every option "
-            "specific to the clip's actual idea, mechanism, contrast, or question. Correct an obvious "
+            "You are an expert human short-form video editor and editorial title strategist.\n"
+            "This is a video clip extracted from a longer video. First, carefully read and analyze the ENTIRE "
+            "clip transcript below, catching every minor detail, mechanism, example, number, and contrast.\n"
+            "Then write humanized, natural, engaging, and CLEARLY EXPLANATORY top-of-video captions so that "
+            "ANY viewer immediately understands both the hook AND what the clip actually explains.\n"
+            "Use the full clip transcript as the source of truth and the full video context to keep the topic crystal clear. "
+            "Make every option specific to the clip's actual idea, mechanism, contrast, or story details. Correct an obvious "
             "speech-to-text spelling error only when the intended term is unambiguous from context.\n"
-            "Create 10 genuinely different options. Keep each to 5-10 words and under 75 characters, "
-            "so it fits in a 2-3 line safe-area banner. Use plain, natural language; the renderer applies "
-            "capitalization and styling.\n"
+            f"Create 10 genuinely different humanized explanatory options that each score {min_score}-99 out of 100 on clarity, "
+            "explanatory depth, human tone, and viewer retention. Aim for 12-26 words (80-200 characters, never over 220) — "
+            "each option must identify the topic and explain a concrete detail, not just tease it. Include a punchy lead plus "
+            "a clear explanation (for example using ':' or '—'). Write naturally in mixed case, not like a template.\n"
             "Do not invent statistics, outcomes, risks, diagnoses, or advice. Avoid generic clickbait "
             "such as '99%', 'nobody talks about this', 'changes everything', and unsupported urgency. "
             "Use a warning only when the clip itself supports one. No emojis, quotation marks, or hashtags.\n\n"
+            f"{context_block}"
             f"Clip topic: {clean_topic or 'Podcast highlight'}\n"
-            f"Clip transcript:\n{clean_transcript}\n\n"
+            f"Full clip transcript:\n{clean_transcript}\n\n"
             "Return exactly 10 objects with distinct angles. Respond with ONLY a valid JSON array matching this schema:\n"
-            f"[\n"
-            f'  {{"type": "Curiosity", "hook": "A specific open-loop question", "style": "curiosity"}},\n'
-            f'  {{"type": "Contrast", "hook": "A supported contrast from the clip", "style": "contrast"}},\n'
-            f'  {{"type": "Question", "hook": "A clear question the clip answers", "style": "question"}},\n'
-            f'  {{"type": "Key Detail", "hook": "A concrete detail worth noticing", "style": "detail"}},\n'
-            f'  {{"type": "Explainer", "hook": "A concise explanation of the core idea", "style": "explainer"}},\n'
-            f'  {{"type": "Mechanism", "hook": "A supported how-it-works angle", "style": "mechanism"}},\n'
-            f'  {{"type": "Misconception", "hook": "A misconception directly addressed in the clip", "style": "misconception"}},\n'
-            f'  {{"type": "Specific Example", "hook": "A concrete example mentioned in the clip", "style": "example"}},\n'
-            f'  {{"type": "Perspective", "hook": "A useful way to reframe the topic", "style": "perspective"}},\n'
-            f'  {{"type": "Takeaway", "hook": "The clearest takeaway supported by the clip", "style": "takeaway"}}\n'
-            f"]"
+            "[\n"
+            '  {"type": "Explainer", "hook": "Punchy hook: clear 1-sentence explanation grounded in the clip details", "style": "explainer", "score": 98, "reason": "Why a viewer immediately grasps the topic and details"},\n'
+            '  {"type": "Curiosity", "hook": "Engaging curiosity angle with specific detail from the transcript", "style": "curiosity", "score": 97, "reason": "Open loop + topic clarity"},\n'
+            '  {"type": "Contrast", "hook": "A supported contrast from the clip explained clearly", "style": "contrast", "score": 96, "reason": "Clear contrast hook"},\n'
+            '  {"type": "Question", "hook": "A clear question plus what the speaker reveals in this clip", "style": "question", "score": 96, "reason": "Direct topic question"},\n'
+            '  {"type": "Key Detail", "hook": "A concrete minor detail from the transcript and why it matters", "style": "detail", "score": 96, "reason": "Concrete specificity"},\n'
+            '  {"type": "Mechanism", "hook": "How it works: the specific mechanism described in the clip", "style": "mechanism", "score": 97, "reason": "Mechanism clarity"},\n'
+            '  {"type": "Misconception", "hook": "A misconception addressed in the clip and what actually happens instead", "style": "misconception", "score": 98, "reason": "Challenges assumption"},\n'
+            '  {"type": "Specific Example", "hook": "A concrete example mentioned by the speaker and the lesson behind it", "style": "example", "score": 95, "reason": "Relatable example"},\n'
+            '  {"type": "Perspective", "hook": "A useful way to reframe the topic based on the speaker\'s point", "style": "perspective", "score": 96, "reason": "Fresh framing"},\n'
+            '  {"type": "Takeaway", "hook": "The clearest takeaway supported by the clip and how it plays out", "style": "takeaway", "score": 95, "reason": "Clear payoff"}\n'
+            "]"
         )
 
-        resp = self.generate(prompt=prompt, system_prompt="You are a JSON-only API that writes viral short-form hooks.", timeout=30.0)
+        resp = self.generate(
+            prompt=prompt,
+            system_prompt="You are a JSON-only API that analyzes full clip transcripts and writes engaging, explanatory top captions scoring 95+.",
+            timeout=50.0,
+            json_mode=True,
+        )
         if resp:
             try:
-                clean = resp.replace("```json", "").replace("```", "").strip()
-                parsed = json.loads(clean)
-                if isinstance(parsed, list):
-                    normalized = []
-                    seen = set()
-                    for item in parsed[:10]:
-                        if not isinstance(item, dict):
-                            continue
-                        hook = " ".join(str(item.get("hook", "")).split()).strip(" \t\r\n\"'")
-                        word_count = len(hook.split())
-                        normalized_hook = hook.casefold()
-                        if 5 <= word_count <= 10 and len(hook) <= 75 and normalized_hook not in seen:
-                            seen.add(normalized_hook)
-                            normalized.append({
-                                "type": str(item.get("type", "Hook")).strip()[:32],
-                                "hook": hook,
-                                "style": str(item.get("style", "curiosity")).strip()[:24]
-                            })
-                    if len(normalized) >= 5:
-                        return normalized
+                normalized = self._parse_hook_candidates(
+                    resp, min_words=12, max_words=26, max_chars=220, min_score=None
+                )
+                normalized = [item for item in normalized if self._is_explanatory_top_caption(item)]
+                if normalized:
+                    for item in normalized:
+                        item.pop("_explicit_score", None)
+                    return normalized
             except Exception:
                 pass
 
-        self._mark_heuristic_fallback("Model response did not contain valid hook JSON.")
-        context = f"{clean_topic} {clean_transcript}".casefold()
-        if any(term in context for term in ("heart rate variability", "hrv", "heartbeat", "heart rate", "r wave", "milliseconds")):
-            fallback_hooks = [
-                ("Curiosity", "Your heart rate doesn't tell the whole story", "curiosity"),
-                ("Key Detail", "Why every millisecond between beats matters", "detail"),
-                ("Question", "What happens between each heartbeat?", "question"),
-                ("Contrast", "60 BPM, but what happens between beats?", "contrast"),
-                ("Explainer", "What heart rate variability actually measures", "explainer"),
-                ("Key Detail", "Your heartbeats aren't perfectly evenly spaced", "detail"),
-                ("Curiosity", "The signal hidden between heartbeats", "curiosity"),
-                ("Explainer", "How HRV measures beat-to-beat changes", "explainer"),
-                ("Question", "Can two 60 BPM readings differ?", "question"),
-                ("Key Detail", "What those tiny changes between beats mean", "detail"),
-            ]
-        elif any(term in context for term in ("berberine", "burberine", "burberry")) and any(
-            term in context for term in ("pcsk9", "ldl", "cholesterol")
-        ):
-            fallback_hooks = [
-                ("Question", "Can berberine affect LDL for some people?", "question"),
-                ("Curiosity", "The possible link between berberine and PCSK9", "curiosity"),
-                ("Question", "Why might berberine work differently for some people?", "question"),
-                ("Explainer", "What PCSK9 has to do with LDL", "explainer"),
-                ("Key Detail", "Could PCSK9 help explain an LDL response?", "detail"),
-                ("Curiosity", "Berberine and LDL: what could explain the difference?", "curiosity"),
-                ("Question", "Why do some people respond to berberine?", "question"),
-                ("Explainer", "How PCSK9 relates to LDL receptors", "explainer"),
-                ("Question", "Is berberine's effect tied to PCSK9?", "question"),
-                ("Key Detail", "One possible link between berberine and LDL", "detail"),
-            ]
-        else:
-            title_words = [
-                word for word in re.sub(r"[^\w\s'-]", "", clean_topic).split()
-                if word.casefold() not in {"explained", "overview", "podcast", "clip"}
-            ][:3]
-            topic_phrase = " ".join(title_words) or "this topic"
-            fallback_hooks = [
-                ("Curiosity", f"What {topic_phrase} actually means", "curiosity"),
-                ("Question", f"What can {topic_phrase} tell us?", "question"),
-                ("Key Detail", f"The detail about {topic_phrase} people often miss", "detail"),
-                ("Explainer", f"A closer look at {topic_phrase}", "explainer"),
-                ("Contrast", f"The key question behind {topic_phrase}", "contrast"),
-                ("Curiosity", f"What matters most about {topic_phrase}?", "curiosity"),
-                ("Explainer", f"How to think about {topic_phrase}", "explainer"),
-                ("Key Detail", f"One point about {topic_phrase} worth knowing", "detail"),
-                ("Question", f"Why does {topic_phrase} matter here?", "question"),
-                ("Explainer", f"Let's break down {topic_phrase}", "explainer"),
-            ]
-        return [
-            {"type": hook_type, "hook": hook, "style": style}
-            for hook_type, hook, style in fallback_hooks
-        ]
+        self._mark_heuristic_fallback("Model response did not contain valid explanatory hook JSON.")
+        fallback_caption = self._build_explanatory_top_caption(clean_transcript, topic=clean_topic)
+        if not fallback_caption:
+            return []
+        return [{
+            "type": "Explainer",
+            "hook": fallback_caption,
+            "style": "explainer",
+            "score": 90,
+            "reason": "Built from the clip transcript because AI caption generation was unavailable.",
+        }]
+
+    def select_best_humanized_top_title(
+        self,
+        clip_transcript: str,
+        topic_title: str = "",
+        hook: str = "",
+        video_context: str = "",
+        min_score: int = 95,
+    ) -> Dict[str, Any]:
+        """
+        Analyzes the entire clip transcript and full-video context, then selects a clear,
+        engaging top caption that explains the clip rather than reducing it to a short hook.
+        """
+        clean_transcript = " ".join(str(clip_transcript or "").split())
+        clean_topic = " ".join(str(topic_title or "").split())[:300]
+        clean_hook = " ".join(str(hook or "").split())[:400]
+        clean_context = " ".join(str(video_context or "").split())[:4000]
+
+        prompt = (
+            "You are an elite short-form video editor and documentary storyteller selecting the single best top-of-video caption.\n"
+            "Read the COMPLETE clip transcript below before writing. Track the speaker's actual point, "
+            "specific examples, mechanisms, numbers, cause-and-effect, and contrasts; do not skip details "
+            "or rely only on the opening line. Use the full-video context only to disambiguate the subject.\n"
+            "Write 6 distinct, natural, engaging top-of-video captions. Each must tell viewers what this clip "
+            "is about and explain one concrete insight from it, not just tease the topic. Use a short hook plus "
+            "a useful explanation, preferably separated with a colon or em dash. Aim for 12-26 words and "
+            "roughly 80-200 characters (never over 220). Keep the wording conversational and mixed-case. "
+            "Avoid vague one-line hooks, generic AI phrasing, all-caps shouting, emojis, quotes, and hashtags. "
+            "Do not invent facts, numbers, outcomes, advice, or claims absent from the transcript.\n\n"
+            f"Full video context: {clean_context or clean_topic or 'Podcast episode'}\n"
+            f"Clip draft topic: {clean_topic or 'Highlight'}\n"
+            f"Clip opening line: {clean_hook or 'N/A'}\n"
+            f"Full clip transcript:\n{clean_transcript}\n\n"
+            "Return ONLY a JSON object with this exact schema:\n"
+            "{\n"
+            '  "topic_label": "Clear 2-5 word subject name",\n'
+            '  "transcript_details_found": ["Specific detail 1 from transcript", "Specific detail 2", "Specific detail 3"],\n'
+            '  "analysis_summary": "1-2 clear sentences summarizing what the speaker explains in this clip.",\n'
+            '  "best_index": 0,\n'
+            '  "candidates": [\n'
+            '    {"type": "Explainer", "hook": "12-26 word engaging hook plus a concrete transcript-grounded explanation", "style": "explainer", "score": 98, "reason": "Specific detail and clear topic"},\n'
+            '    {"type": "Curiosity", "hook": "12-26 word curiosity caption that still explains the clip", "style": "curiosity", "score": 97, "reason": "Specific open loop and clear topic"}\n'
+            "  ]\n"
+            "}"
+        )
+
+        candidates: List[Dict[str, Any]] = []
+        draft_candidates: List[Dict[str, Any]] = []
+        topic_label = ""
+        analysis_summary = ""
+        key_details: List[str] = []
+        source = "heuristic"
+        model_name: Optional[str] = None
+
+        resp = self.generate(
+            prompt=prompt,
+            system_prompt="You are a JSON-only API that deeply analyzes full clip transcripts and writes engaging, explanatory 95+ video top captions.",
+            timeout=50.0,
+            json_mode=True,
+        )
+        if resp:
+            source = self.last_generation.get("source", "ollama")
+            model_name = self.last_generation.get("model")
+            try:
+                parsed_obj = self._parse_json_payload(resp)
+                if isinstance(parsed_obj, dict):
+                    topic_label = " ".join(str(parsed_obj.get("topic_label", "")).split())[:80]
+                    analysis_summary = " ".join(str(parsed_obj.get("analysis_summary", "")).split())[:500]
+                    raw_details = parsed_obj.get("transcript_details_found")
+                    if isinstance(raw_details, list):
+                        key_details = [
+                            " ".join(str(d).split())[:220]
+                            for d in raw_details
+                            if isinstance(d, str) and d.strip()
+                        ][:6]
+                draft_candidates = self._parse_hook_candidates(
+                    resp, min_words=5, max_words=28, max_chars=220, min_score=None
+                )
+                candidates = [item for item in draft_candidates if self._is_explanatory_top_caption(item)]
+            except Exception:
+                candidates = []
+
+        needs_refinement = not candidates or max(c["score"] for c in candidates) < min_score
+        if resp and source != "heuristic" and needs_refinement:
+            weak_examples = "; ".join(
+                f'"{c["hook"]}" ({c["score"]})' for c in draft_candidates[:4]
+            ) or "The response did not contain a usable explanatory caption."
+            refine_prompt = (
+                f"These draft captions are too short, unclear, or scored below {min_score}/100: {weak_examples}\n"
+                "Rewrite them using the complete transcript so each caption tells viewers the subject AND explains "
+                "a concrete point the speaker makes. Do not return a short teaser or a vague topic label.\n"
+                f"Each caption must be natural mixed-case, 12-26 words, at most 220 characters, grounded in transcript details, "
+                f"and worthy of {min_score}-99/100.\n"
+                f"Full video context: {clean_context or clean_topic}\n"
+                f"Full clip transcript:\n{clean_transcript}\n"
+                'Return JSON only: {"topic_label":"2-5 word topic","analysis_summary":"...","transcript_details_found":["..."],"candidates":[{"type":"Explainer","hook":"12-26 word explanatory caption","style":"explainer","score":97,"reason":"..."}]}'
+            )
+            refined_resp = self.generate(
+                prompt=refine_prompt,
+                system_prompt="You are a JSON-only API that elevates short-form video top captions to 95+ clarity, explanatory depth, and engagement.",
+                timeout=50.0,
+                json_mode=True,
+            )
+            if refined_resp:
+                try:
+                    refined_obj = self._parse_json_payload(refined_resp)
+                    if isinstance(refined_obj, dict):
+                        if not topic_label:
+                            topic_label = " ".join(str(refined_obj.get("topic_label", "")).split())[:80]
+                        if not analysis_summary and refined_obj.get("analysis_summary"):
+                            analysis_summary = " ".join(str(refined_obj.get("analysis_summary", "")).split())[:500]
+                        if not key_details and isinstance(refined_obj.get("transcript_details_found"), list):
+                            key_details = [
+                                " ".join(str(d).split())[:220]
+                                for d in refined_obj["transcript_details_found"]
+                                if isinstance(d, str) and d.strip()
+                            ][:6]
+                    refined_candidates = self._parse_hook_candidates(
+                        refined_resp, min_words=5, max_words=28, max_chars=220, min_score=None
+                    )
+                    if refined_candidates:
+                        valid_refined = [
+                            item for item in refined_candidates if self._is_explanatory_top_caption(item)
+                        ]
+                        if valid_refined:
+                            candidates = valid_refined
+                            source = self.last_generation.get("source", source)
+                            model_name = self.last_generation.get("model") or model_name
+                except Exception:
+                    pass
+
+        if candidates:
+            above_threshold = [c for c in candidates if c["score"] >= min_score]
+            ranked = above_threshold if above_threshold else candidates
+            ranked.sort(key=lambda item: item["score"], reverse=True)
+            for item in ranked:
+                item.pop("_explicit_score", None)
+            best = ranked[0]
+            return {
+                "selected_title": best["hook"],
+                "score": best["score"],
+                "topic_label": topic_label or clean_topic,
+                "analysis_summary": analysis_summary,
+                "key_details": key_details,
+                "candidates": ranked,
+                "source": source,
+                "model": model_name,
+                "reason": best.get("reason", "Selected highest-scoring humanized AI title."),
+            }
+
+        # Keep offline captions grounded in the clip instead of substituting a generic short hook.
+        fallback_caption = self._build_explanatory_top_caption(
+            clean_transcript,
+            topic=topic_label or clean_topic or clean_hook,
+        )
+        best_fb = {
+            "type": "Explainer",
+            "hook": fallback_caption or clean_topic or clean_hook or "Key Insight From This Discussion",
+            "style": "explainer",
+            "score": 90,
+            "reason": "Built from the clip transcript because AI caption generation was unavailable.",
+        }
+        fallback_hooks = [best_fb]
+        return {
+            "selected_title": best_fb["hook"],
+            "score": int(best_fb.get("score", 90)),
+            "topic_label": clean_topic,
+            "analysis_summary": analysis_summary,
+            "key_details": key_details,
+            "candidates": fallback_hooks,
+            "source": self.last_generation.get("source", "heuristic"),
+            "model": self.last_generation.get("model"),
+            "reason": self.last_generation.get("error") or "Used offline topic fallback.",
+        }
 
     def translate_transcript(self, transcript: str, target_lang: str = "es") -> Dict[str, Any]:
         """
@@ -357,7 +638,7 @@ class OllamaManager:
         """
         curr_title = str(clip_data.get("title", "")).strip()
         curr_hook = str(clip_data.get("hook", "")).strip()
-        transcript = str(clip_data.get("full_transcript", curr_hook))[:1000]
+        transcript = self._sample_full_transcript(clip_data.get("full_transcript", curr_hook), max_chars=12000)
 
         # 1. Try local Ollama if connected
         prompt = f"""You are an elite AI Video Editor and Short-Form Director.
@@ -381,12 +662,16 @@ Respond with ONLY a raw JSON object matching this schema:
   "explanation": "Why this edit boosts retention and viral distribution."
 }}
 """
-        resp = self.generate(prompt=prompt, system_prompt="You are an expert short-form video editor that outputs raw JSON.", timeout=6.0)
+        resp = self.generate(
+            prompt=prompt,
+            system_prompt="You are an expert short-form video editor that outputs raw JSON.",
+            timeout=35.0,
+            json_mode=True,
+        )
         if resp:
             try:
-                clean = resp.replace("```json", "").replace("```", "").strip()
-                data = json.loads(clean)
-                if data.get("updated_title"):
+                data = self._parse_json_payload(resp)
+                if isinstance(data, dict) and data.get("updated_title"):
                     suggested_style = str(data.get("suggested_subtitle_style", "hormozi"))
                     ins_l = instruction.lower()
                     if any(w in ins_l for w in ["mrbeast", "hype", "energy", "fast"]):
@@ -454,23 +739,39 @@ Respond with ONLY a raw JSON object matching this schema:
             "explanation": f"Applied '{instruction}' optimization: updated headline, two-tone color highlights, and tuned subtitle pacing."
         }
 
-    def generate_social_distribution_kit(self, transcript: str, title: str = "", hook: str = "") -> Dict[str, Any]:
+    def generate_social_distribution_kit(
+        self,
+        transcript: str,
+        title: str = "",
+        hook: str = "",
+        video_context: str = "",
+    ) -> Dict[str, Any]:
         """
-        Generates platform-tailored social copy for TikTok, Instagram Reels, and YouTube Shorts.
-        Includes high-CTR captions, search keywords, hashtags, and posting schedule.
+        Generates platform-tailored social copy for TikTok, Instagram Reels, and YouTube Shorts,
+        grounded in the clip transcript and full-video topic context.
         """
-        clean_title = (title or "Viral Podcast Insight").strip().title()
-        clean_hook = (hook or transcript[:80]).strip()
+        clean_title = (title or "Viral Podcast Insight").strip()
+        clean_hook = (hook or transcript[:120]).strip()
+        clean_context = " ".join(str(video_context or "").split())[:3000]
+        clean_transcript = self._sample_full_transcript(transcript, max_chars=12000)
+        context_line = f"Full video context: {clean_context}\n" if clean_context else ""
 
-        # 1. Try Ollama if connected
         prompt = f"""You are a master social media manager distributing viral short-form clips.
-Title: {clean_title}
+{context_line}Title: {clean_title}
 Hook: {clean_hook}
-Transcript: {transcript[:800]}
+Full Clip Transcript: {clean_transcript}
 
-Generate a complete, high-converting social publishing kit for TikTok, Instagram Reels, and YouTube Shorts.
+Generate a complete, humanized, high-converting social publishing kit for TikTok, Instagram Reels, and YouTube Shorts.
+Make sure every caption, title, and keyword clearly reflects what this clip is actually about. Avoid generic clickbait.
 Respond ONLY with a JSON object matching this schema:
 {{
+  "topic_keyword": "Concise 2-4 word topic",
+  "titles": [
+    {{"type": "Curiosity Hook", "text": "Humanized curiosity title"}},
+    {{"type": "Clear Explainer", "text": "Topic-clear humanized title"}},
+    {{"type": "Key Takeaway", "text": "Actionable takeaway title"}}
+  ],
+  "description": "Concise 2-sentence humanized summary + question for comments",
   "tiktok": {{
     "caption": "Catchy first 2 lines with curiosity gap...",
     "seo_keywords": ["keyword 1", "keyword 2", "keyword 3"],
@@ -484,19 +785,25 @@ Respond ONLY with a JSON object matching this schema:
     "hashtags": ["#reels", "#growth", "#explorepage"]
   }},
   "youtube_shorts": {{
-    "title": "Title with emoji and #Shorts",
-    "description": "Engaging description with timestamps...",
-    "tags": ["Shorts", "podcast", "advice"]
+    "title": "Humanized title with #Shorts",
+    "description": "Engaging description grounded in the clip...",
+    "tags": ["Shorts", "podcast", "topic"]
   }},
   "best_posting_times": ["12:30 PM EST", "6:45 PM EST", "9:15 PM EST"]
 }}
 """
-        resp = self.generate(prompt=prompt, system_prompt="You are a JSON-only API that outputs social media distribution kits.", timeout=6.0)
+        resp = self.generate(
+            prompt=prompt,
+            system_prompt="You are a JSON-only API that outputs humanized social media distribution kits.",
+            timeout=40.0,
+            json_mode=True,
+        )
         if resp:
             try:
-                clean = resp.replace("```json", "").replace("```", "").strip()
-                data = json.loads(clean)
-                if data.get("tiktok") and data.get("instagram"):
+                data = self._parse_json_payload(resp)
+                if isinstance(data, dict) and data.get("tiktok") and data.get("instagram"):
+                    data["source"] = self.last_generation.get("source", "ollama")
+                    data["model"] = self.last_generation.get("model")
                     return data
             except Exception:
                 pass
@@ -504,26 +811,27 @@ Respond ONLY with a JSON object matching this schema:
         self._mark_heuristic_fallback("Model response did not contain a valid social-kit object.")
         # 2. Heuristic fallback
         return {
+            "source": "heuristic",
             "tiktok": {
-                "caption": f"Wait until the end... The brutal truth about {clean_title.lower()} nobody wants to admit. 👇",
-                "seo_keywords": [clean_title.lower(), "podcast clips", "life advice", "success habits"],
-                "hashtags": ["#podcast", "#viral", "#foryou", "#mindset", "#lifelessons"],
-                "pinned_comment": "Do you agree with this? Let me know in the comments below! 👇"
+                "caption": f"{clean_title}\n\n{clean_hook}",
+                "seo_keywords": [clean_title.lower(), "podcast clips", "key insight", "discussion"],
+                "hashtags": ["#podcast", "#viral", "#foryou", "#shorts", "#insights"],
+                "pinned_comment": "What stood out to you most in this clip?"
             },
             "instagram": {
-                "caption": f"\"{clean_hook}\"\n\nMost people get {clean_title.lower()} completely backwards. Here is the shift you need to make:\n\n• Stop relying on motivation alone\n• Build systems that remove friction\n• Protect your focus at all costs\n\nSave this for when you need a reminder 📌",
+                "caption": f"\"{clean_hook}\"\n\n{clean_title}\n\nSave this for when you need a reminder 📌",
                 "carousel_points": [
-                    f"1. The misconception around {clean_title.lower()}",
-                    "2. The psychological bottleneck",
-                    "3. The proven execution framework"
+                    f"1. Key context on {clean_title.lower()}",
+                    "2. What most people overlook",
+                    "3. Main takeaway from the discussion"
                 ],
                 "call_to_action": "Share this with someone who needs to hear it today ↗️",
-                "hashtags": ["#reels", "#podcast", "#personaldevelopment", "#discipline", "#explorepage"]
+                "hashtags": ["#reels", "#podcast", "#insights", "#shorts", "#explorepage"]
             },
             "youtube_shorts": {
-                "title": f"The Untold Truth About {clean_title} 🤯 #Shorts",
-                "description": f"\"{clean_hook}\"\n\nSubscribe for daily podcast highlights and transformative insights.\n\n#Shorts #Podcast #SelfImprovement",
-                "tags": ["Shorts", "podcast clips", "interview", clean_title.lower(), "motivation"]
+                "title": f"{clean_title} #Shorts",
+                "description": f"\"{clean_hook}\"\n\n#Shorts #Podcast",
+                "tags": ["Shorts", "podcast clips", "interview", clean_title.lower()]
             },
             "best_posting_times": ["12:00 PM EST", "5:30 PM EST", "8:15 PM EST"]
         }
@@ -537,6 +845,7 @@ Respond ONLY with a JSON object matching this schema:
         return {
             "source": "built-in",
             "model": "heuristic",
+            "main_topic": "Podcast Discussion & Key Highlights",
             "overview": (
                 f"This conversation explores high-impact insights and actionable strategies. "
                 f"The discussion opens with \"{intro_sample}...\" and covers key mental models, "

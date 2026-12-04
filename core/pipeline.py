@@ -1,6 +1,7 @@
-import time
+import hashlib
 import re
 import shutil
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Callable
@@ -13,9 +14,13 @@ from .renderer import VideoRenderer
 from .tight_cut import TightCutEngine
 from .thumbnail_designer import TikTokThumbnailDesigner
 from .docs_generator import add_session_docs_to_zip, create_clip_docs_files
+from .clip_brief_agent import ClipBriefAgent
+
+MAX_TOPIC_FILENAME_LENGTH = 40
+
 
 def sanitize_topic_filename(raw_topic: str) -> str:
-    """Sanitizes topic into a clean, safe filename."""
+    """Create a compact, stable filename stem from a topic."""
     cleaned = re.sub(r"[^\w\s\-]", "", str(raw_topic or "").strip())
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     if not cleaned:
@@ -23,7 +28,11 @@ def sanitize_topic_filename(raw_topic: str) -> str:
     if cleaned.isupper() or cleaned.islower():
         cleaned = cleaned.title()
     safe = re.sub(r"[\s\-]+", "_", cleaned).strip("_")
-    return safe[:60].strip("_") or "Video_Clip"
+    if len(safe) > MAX_TOPIC_FILENAME_LENGTH:
+        suffix = hashlib.sha256(safe.encode("utf-8")).hexdigest()[:8]
+        prefix_length = MAX_TOPIC_FILENAME_LENGTH - len(suffix) - 1
+        safe = f"{safe[:prefix_length].rstrip('_')}_{suffix}"
+    return safe or "Video_Clip"
 
 class ClipForgePipeline:
     """
@@ -44,6 +53,7 @@ class ClipForgePipeline:
             smooth_factor=self.config["smooth_factor"]
         )
         self.renderer = VideoRenderer()
+        self.clip_brief_agent = ClipBriefAgent()
 
     def process_video(
         self,
@@ -77,6 +87,7 @@ class ClipForgePipeline:
         caption_font_size: Optional[int] = None,
         caption_bottom_margin: Optional[int] = None,
         headline_top_margin: Optional[int] = None,
+        top_caption_style: str = "editorial_glass",
         language: Optional[str] = "en",
         ai_processing_mode: Optional[str] = None,
         progress_cb: Optional[Callable[[str, float], None]] = None
@@ -245,6 +256,37 @@ class ClipForgePipeline:
             allocated_filenames.add(candidate_fn)
             c["assigned_filename"] = candidate_fn
 
+        # Build full-video context & executive summary BEFORE generating clip captions/docs
+        update_progress(
+            "Analyzing full video transcript & topic context with AI...",
+            41,
+            step=2,
+            step_name="AI Research",
+            detail="Synthesizing full-video topic context so clip titles & captions stay crystal clear"
+        )
+        podcast_summary = self.viral_detector.generate_podcast_summary(
+            segments=segments,
+            total_duration=transcription_result["duration"]
+        )
+        main_video_topic = str(podcast_summary.get("main_topic") or video_p.stem.replace("_", " ")).strip()
+        video_overview = str(podcast_summary.get("overview") or "").strip()
+        takeaways_str = "; ".join(
+            str(t).strip() for t in (podcast_summary.get("key_takeaways") or [])[:4] if str(t).strip()
+        )
+        chapters_str = "; ".join(
+            f"{str(ch.get('title', '')).strip()}: {str(ch.get('summary', '')).strip()}"
+            for ch in (podcast_summary.get("chapters") or [])[:4]
+            if isinstance(ch, dict) and (ch.get("title") or ch.get("summary"))
+        )
+        video_context_summary = " | ".join(
+            part for part in (
+                f"Main topic: {main_video_topic}" if main_video_topic else "",
+                f"Overview: {video_overview}" if video_overview else "",
+                f"Key themes: {takeaways_str}" if takeaways_str else "",
+                f"Chapters: {chapters_str}" if chapters_str else "",
+            ) if part
+        )
+
         rendered_clips = []
         total_clips = len(viral_clips)
 
@@ -346,42 +388,76 @@ class ClipForgePipeline:
             )
             ass_path = TEMP_DIR / f"{video_p.stem}_clip_{idx}_{int(clip_start)}.ass"
             part_info = clip.get("part_info", "")
+            # Assemble the complete clip transcript (every spoken sentence/word) so AI analyzes all minor details
+            words_transcript = " ".join(str(w.get("word", "")).strip() for w in clip_words if str(w.get("word", "")).strip()).strip()
+            seg_transcript = " ".join(
+                str(s.get("text", "")).strip()
+                for s in segments
+                if float(s.get("end", 0)) > clip_start and float(s.get("start", 0)) < clip_end and str(s.get("text", "")).strip()
+            ).strip()
+            raw_full_transcript = str(clip.get("full_transcript") or "").strip()
+            clip_transcript = max(
+                [raw_full_transcript, seg_transcript, words_transcript],
+                key=lambda txt: len(txt),
+            )
+            if clip_transcript:
+                clip["full_transcript"] = clip_transcript
 
-            # Generate AI viral copy data for both video top headline and companion thumbnail
-            copy_data = None
+            # Select a 95+ scored humanized, explanatory top caption from the full clip transcript + video context
+            top_caption_score = 95
+            top_caption_candidates: List[Dict[str, Any]] = []
+            top_title_source = "custom"
+            top_caption_details: List[str] = []
+            top_caption_analysis = ""
+            if custom_headline:
+                banner_headline = str(custom_headline).strip()
+            else:
+                update_progress(
+                    f"Clip {idx}/{total_clips}: Analyzing full clip transcript for explanatory top caption...",
+                    base_pct + 10,
+                    step=4,
+                    step_name="Subtitles",
+                    detail="AI reading full clip transcript & minor details to craft engaging explanatory top caption"
+                )
+                top_title_res = self.viral_detector.select_best_top_caption(
+                    transcript=clip_transcript,
+                    topic_title=clip.get("topic") or clip.get("title", ""),
+                    hook=clip.get("hook", ""),
+                    video_context=video_context_summary,
+                    min_score=95,
+                )
+                banner_headline = str(top_title_res.get("selected_title") or "").strip()
+                top_caption_score = int(top_title_res.get("score") or 95)
+                top_caption_candidates = top_title_res.get("candidates") or []
+                top_title_source = str(top_title_res.get("source") or "heuristic")
+                top_caption_details = top_title_res.get("key_details") or []
+                top_caption_analysis = str(top_title_res.get("analysis_summary") or "").strip()
+                if not banner_headline:
+                    base_topic = clip.get("title") or clip.get("topic") or clip.get("hook") or "KEY HIGHLIGHT"
+                    banner_headline = self.viral_detector._extract_topic_headline(
+                        clip_transcript or base_topic,
+                        clip.get("hook", base_topic)
+                    )
+                if top_title_res.get("topic_label"):
+                    clip["topic"] = str(top_title_res["topic_label"]).strip()
+                clip["title"] = banner_headline
+                clip["top_caption"] = banner_headline
+                clip["title_score"] = top_caption_score
+                clip["title_candidates"] = top_caption_candidates
+                clip["top_caption_details"] = top_caption_details
+                clip["top_caption_analysis"] = top_caption_analysis
+
+            # Generate AI viral copy data for companion TikTok thumbnails
             copy_variations = TikTokThumbnailDesigner.generate_ai_copy_variations(
-                topic=clip.get("topic", ""),
-                title=clip.get("title", ""),
+                topic=clip.get("topic", banner_headline),
+                title=banner_headline,
                 hook=clip.get("hook", ""),
-                transcript=clip.get("full_transcript", "")
+                transcript=clip_transcript,
+                archetypes=["curiosity"],
             )
             copy_data = copy_variations.get("curiosity")
             if copy_data and copy_data.get("generation_warning"):
                 print(f"[Headline Copy Warning] {copy_data['generation_warning']}")
-
-            if custom_headline:
-                banner_headline = custom_headline
-            elif (
-                copy_data
-                and copy_data.get("generation_source") != "heuristic_fallback"
-                and 5 <= len(str(copy_data.get("video_hook", "")).split()) <= 12
-            ):
-                banner_headline = str(copy_data["video_hook"]).strip()
-            elif clip.get("title") and len(str(clip.get("title")).split()) >= 4:
-                # Prefer the rich 6-12 word topic headline designed for the top safe-area banner
-                banner_headline = str(clip.get("title")).strip()
-            elif clip.get("hook") and len(str(clip.get("hook")).split()) >= 4:
-                # Use the opening viral hook if self-contained
-                banner_headline = str(clip.get("hook")).strip()
-            elif copy_data and copy_data.get("subheadline") and len(str(copy_data.get("subheadline")).split()) >= 5:
-                banner_headline = copy_data.get("subheadline")
-            else:
-                # Synthesize a high-converting multi-word banner hook from available topic/title keywords
-                base_topic = clip.get("title") or clip.get("topic") or clip.get("hook") or "VIRAL HIGHLIGHT"
-                banner_headline = self.viral_detector._extract_topic_headline(
-                    clip.get("full_transcript", base_topic),
-                    clip.get("hook", base_topic)
-                )
 
             SubtitleGenerator.create_ass_file(
                 words=clip_words,
@@ -401,7 +477,8 @@ class ClipForgePipeline:
                 bottom_padding=bottom_padding,
                 caption_font_size=caption_font_size,
                 caption_bottom_margin=caption_bottom_margin,
-                headline_top_margin=headline_top_margin
+                headline_top_margin=headline_top_margin,
+                top_caption_style=top_caption_style
             )
 
             # Step 5: Render 1080x1920 MP4 via Hardware NVENC / CPU
@@ -412,7 +489,16 @@ class ClipForgePipeline:
                 step_name="Render & Covers",
                 detail=f"FFmpeg NVENC/CPU encoding 1080x1920 60fps vertical output"
             )
-            out_filename = clip.get("assigned_filename") or f"{video_p.stem}_viral_{idx}_{subtitle_style}.mp4"
+            requested_filename = clip.get("assigned_filename") or (
+                f"{video_p.stem}_viral_{idx}_{subtitle_style}.mp4"
+            )
+            safe_topic_name = sanitize_topic_filename(
+                Path(requested_filename).stem
+                or clip.get("topic")
+                or clip.get("title")
+                or f"Clip_{idx}"
+            )
+            out_filename = f"{safe_topic_name}.mp4"
             rendered_path = self.renderer.render_clip(
                 video_path=render_src_video,
                 start_sec=render_start_sec,
@@ -435,8 +521,7 @@ class ClipForgePipeline:
             )
 
             # Create dedicated topic folder for this clip
-            safe_topic_name = Path(out_filename).stem or sanitize_topic_filename(clip.get("topic") or clip.get("title") or f"Clip_{idx}")
-            clip_folder_name = clip.get("folder_name") or safe_topic_name
+            clip_folder_name = sanitize_topic_filename(clip.get("folder_name") or safe_topic_name)
             clip_dir = OUTPUTS_DIR / clip_folder_name
             clip_dir.mkdir(parents=True, exist_ok=True)
 
@@ -448,18 +533,17 @@ class ClipForgePipeline:
                 except Exception as cpy_err:
                     print(f"[Folder Video Warning] {cpy_err}")
 
-            # Generate 3 Distinct High-Converting TikTok Thumbnails (Top Hook Infographic, Viral Split Hook, Authority Blueprint)
+            # Generate two distinct TikTok covers: an editorial hook and a grounded clip summary.
             thumb_configs = [
-                ("thumb_1", "curiosity", "top_hook_infographic", "#FFE600", "Top Hook + Infographic"),
-                ("thumb_2", "warning", "viral_split", "#EF4444", "Viral Split Hook"),
-                ("thumb_3", "formula", "editorial_premium", "#00E5FF", "Authority Blueprint")
+                ("thumb_1", "editorial_premium", "Editorial cover"),
+                ("thumb_2", "takeaway_card", "Key-points cover"),
             ]
             generated_covers = []
-            for t_suffix, t_arch, t_style, t_accent, t_label in thumb_configs:
+            for t_suffix, t_style, t_label in thumb_configs:
                 t_filename = f"{safe_topic_name}_{t_suffix}.jpg"
                 t_folder_path = clip_dir / t_filename
                 t_flat_path = OUTPUTS_DIR / t_filename
-                cover_copy = copy_variations.get(t_arch)
+                cover_copy = copy_data
                 copy_source = (
                     f"copy by {cover_copy.get('model') or cover_copy.get('generation_source', 'AI')}"
                     if cover_copy and cover_copy.get("generation_source") in ("gemini", "ollama") and (cover_copy.get("model") or cover_copy.get("generation_source"))
@@ -482,11 +566,11 @@ class ClipForgePipeline:
                         transcript=clip.get("full_transcript", ""),
                         crop_filter=crop_filter,
                         source_clean_video=render_src_video,
-                        timestamp_sec=min(2.0, max(0.8, render_dur * 0.2)),
+                        timestamp_sec=render_start_sec + min(2.0, max(0.8, render_dur * 0.2)),
                         copy_data=cover_copy,
                         style=t_style,
-                        accent_color=t_accent,
-                        archetype=t_arch
+                        accent_color=(cover_copy or {}).get("accent_color", "#FFE600"),
+                        archetype="curiosity"
                     )
                     if t_folder_path.exists():
                         shutil.copy2(str(t_folder_path), str(t_flat_path))
@@ -511,18 +595,31 @@ class ClipForgePipeline:
 
             # Step 6: Generate AI Social Media Kit
             social_kit = self.viral_detector.generate_social_kit(
-                title=clip.get("title", banner_headline or "PODCAST HIGHLIGHT"),
+                title=banner_headline or clip.get("title", "PODCAST HIGHLIGHT"),
                 hook=clip.get("hook", ""),
-                transcript=clip.get("full_transcript", ""),
-                series_part=part_info
+                transcript=clip_transcript,
+                series_part=part_info,
+                video_context=video_context_summary,
+                top_caption_candidates=top_caption_candidates,
             )
             social_kit["top_caption"] = banner_headline
+            social_kit["top_caption_score"] = top_caption_score
+            social_kit["top_caption_source"] = top_title_source
+            social_kit["video_overview"] = video_overview or main_video_topic
 
             # Step 7: Generate Dedicated Clip Document (.docx, .txt, .md) inside folder
+            clip_brief = self.clip_brief_agent.create_brief(
+                transcript=clip_transcript,
+                topic=clip.get("topic") or clip.get("title", ""),
+                title=banner_headline,
+                hook=clip.get("hook", ""),
+                video_context=video_context_summary,
+            )
+            social_kit["clip_brief"] = clip_brief
             clip_data_for_docs = {
                 **clip,
                 "topic": clip.get("topic", banner_headline),
-                "title": clip.get("title", banner_headline),
+                "title": banner_headline or clip.get("title", ""),
                 "filename": f"{safe_topic_name}.mp4",
                 "part_info": part_info,
                 "start_sec": clip_start,
@@ -530,6 +627,9 @@ class ClipForgePipeline:
                 "duration": render_dur,
                 "hook": clip.get("hook", ""),
                 "top_caption": banner_headline,
+                "title_score": top_caption_score,
+                "video_overview": video_overview or main_video_topic,
+                "clip_brief": clip_brief,
                 "social_kit": social_kit
             }
             try:
@@ -541,7 +641,7 @@ class ClipForgePipeline:
             rendered_clips.append({
                 **clip,
                 "topic": clip.get("topic", banner_headline),
-                "title": clip.get("title", banner_headline),
+                "title": banner_headline or clip.get("title", ""),
                 "start": clip_start,
                 "end": clip_end,
                 "duration": round(render_dur, 2),
@@ -556,8 +656,14 @@ class ClipForgePipeline:
                 "part_info": part_info,
                 "series_id": clip.get("series_id", ""),
                 "subtitle_style": subtitle_style,
+                "top_caption_style": top_caption_style,
                 "layout_mode": current_layout,
                 "top_caption": banner_headline,
+                "title_score": top_caption_score,
+                "title_candidates": top_caption_candidates,
+                "top_caption_details": top_caption_details,
+                "top_caption_analysis": top_caption_analysis,
+                "clip_brief": clip_brief,
                 "top_padding": float(top_padding),
                 "bottom_padding": float(bottom_padding),
                 "social_kit": social_kit,
@@ -578,15 +684,11 @@ class ClipForgePipeline:
         )
 
         update_progress(
-            "Generating executive podcast summary & topic map...",
+            "Finalizing executive podcast summary & topic map...",
             98,
             step=5,
             step_name="Render & Covers",
-            detail="Generating chapter outlines and social media kit"
-        )
-        podcast_summary = self.viral_detector.generate_podcast_summary(
-            segments=segments,
-            total_duration=transcription_result["duration"]
+            detail="Syncing chapter outlines and social media kit"
         )
 
         transcript_segments = [

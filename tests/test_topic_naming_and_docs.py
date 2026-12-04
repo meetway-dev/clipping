@@ -24,6 +24,15 @@ def test_topic_sanitization():
     assert sanitize_topic_filename("") == "Video_Clip"
     print("      -> Topic sanitization PASSED")
 
+def test_long_topic_names_are_compact_and_collision_resistant():
+    first = sanitize_topic_filename("A long shared topic prefix " + "x" * 60 + " alpha")
+    second = sanitize_topic_filename("A long shared topic prefix " + "x" * 60 + " beta")
+
+    assert len(first) <= 40
+    assert len(second) <= 40
+    assert first != second
+    assert first == sanitize_topic_filename("A long shared topic prefix " + "x" * 60 + " alpha")
+
 def test_multi_part_topic_naming():
     print("[2/5] Testing topic grouping and part_1 / part_2 naming...")
     viral_clips = [
@@ -95,7 +104,12 @@ def test_docs_metadata_extraction():
                 {"type": "Curiosity Hook", "text": "Why Nobody Talks About Dividends 🤯"}
             ],
             "hashtags": ["#dividends", "#investing", "#wealth", "#shorts"],
-            "hashtags_string": "#dividends #investing #wealth #shorts"
+            "hashtags_string": "#dividends #investing #wealth #shorts",
+            "clip_brief": {
+                "summary": "The clip compares recurring dividend income with wealth accumulation.",
+                "key_points": ["Dividends can create recurring income."],
+            },
+            "video_overview": "The episode compares several passive income strategies.",
         }
     }
     meta = extract_clip_metadata(clip, 1)
@@ -103,6 +117,9 @@ def test_docs_metadata_extraction():
     assert meta["title"] == "Why Nobody Talks About Dividends"
     assert "#dividends" in meta["hashtags_string"]
     assert meta["filename"] == "Passive_Income_part_1.mp4"
+    assert "recurring dividend income" in meta["clip_summary"]
+    assert meta["clip_key_points"] == ["Dividends can create recurring income."]
+    assert "passive income strategies" in meta["video_overview"]
     print("      -> Metadata extraction PASSED")
 
 def test_docs_files_generation():
@@ -284,13 +301,13 @@ def test_yellow_viral_headline_banner():
     content = ass_test_file.read_text(encoding="utf-8")
     ass_test_file.unlink(missing_ok=True)
 
-    # Validate Yellow styling: &H0000E5FF, Impact font, Outline 4.5, Shadow 2.0
-    assert "Style: TopicHeader,Impact," in content, "Style must use bold Impact font"
-    assert "&H0000E5FF" in content, "Must use bright Yellow color &H0000E5FF in ASS"
-    assert "&H00000000" in content, "Must use deep black outline"
+    # Validate Editorial Glass styling: &H0000E5FF gold hook, crisp Segoe UI font, and dark glass card
+    assert "Style: TopicHeader,Segoe UI," in content, "Style must use clean legible Segoe UI font"
+    assert "Style: TopicHeaderBg," in content, "Style must include rounded glass card backdrop"
+    assert "&H0000E5FF" in content, "Must use bright Gold/Yellow accent &H0000E5FF in ASS"
     assert "0:00:00.00,0:00:30.00,TopicHeader" in content, "Must be visible from 0.0 to end of clip"
     assert "[  " not in content and "  ]" not in content, "Square brackets must not be in dialogue line"
-    print("      -> ASS Yellow Banner Styling & Lifetime PASSED")
+    print("      -> ASS Editorial Top Caption Card Styling & Lifetime PASSED")
 
 if __name__ == "__main__":
     print("=" * 60)

@@ -202,7 +202,7 @@ class TestPaddingAndCameraLayouts(unittest.TestCase):
         default_style = next(line for line in content.splitlines() if line.startswith("Style: Default,"))
         self.assertEqual(int(default_style.split(",")[21]), 460)
 
-    def test_custom_caption_and_headline_positions_respect_safe_areas(self):
+    def test_custom_caption_and_headline_positions(self):
         ass_path = TEMP_DIR / "test_custom_caption_positions.ass"
         SubtitleGenerator.create_ass_file(
             words=[{"word": "CUSTOM", "start": 0.0, "end": 1.0}],
@@ -219,7 +219,21 @@ class TestPaddingAndCameraLayouts(unittest.TestCase):
         headline_style = next(line for line in content.splitlines() if line.startswith("Style: TopicHeader,"))
         self.assertEqual(int(caption_style.split(",")[2]), 88)
         self.assertEqual(int(caption_style.split(",")[21]), 394)
-        self.assertEqual(int(headline_style.split(",")[21]), 212)
+        self.assertEqual(int(headline_style.split(",")[21]), 100)
+
+    def test_headline_offset_is_measured_from_the_top_edge(self):
+        ass_path = TEMP_DIR / "test_headline_offset_from_top.ass"
+        SubtitleGenerator.create_ass_file(
+            words=[{"word": "TOP", "start": 0.0, "end": 1.0}],
+            output_path=ass_path,
+            style_key="hormozi",
+            layout_mode="speaker_focus",
+            top_padding=15.0,
+            headline_top_margin=110
+        )
+        content = ass_path.read_text(encoding="utf-8")
+        headline_style = next(line for line in content.splitlines() if line.startswith("Style: TopicHeader,"))
+        self.assertEqual(int(headline_style.split(",")[21]), 110)
 
     def test_hype_style_uses_beast_caption_style(self):
         ass_path = TEMP_DIR / "test_hype_caption_style.ass"

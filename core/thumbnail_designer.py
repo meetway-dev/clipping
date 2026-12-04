@@ -106,6 +106,43 @@ class SmartFrameSelector:
     """
 
     @classmethod
+    def _extract_ffmpeg_frame(
+        cls,
+        video_path: str,
+        output_frame_path: str,
+        timestamp_sec: float
+    ) -> Dict[str, Any]:
+        output_path = Path(output_frame_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            FFMPEG_PATH, "-y",
+            "-ss", f"{max(0.0, timestamp_sec):.2f}",
+            "-i", str(video_path),
+            "-vframes", "1",
+            "-q:v", "2",
+            str(output_path)
+        ]
+        try:
+            result = subprocess.run(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"success": False, "reason": f"FFmpeg frame extraction failed: {exc}"}
+        if (
+            result.returncode != 0
+            or not output_path.is_file()
+            or output_path.stat().st_size == 0
+            or cv2.imread(str(output_path)) is None
+        ):
+            return {"success": False, "reason": "FFmpeg did not produce a speaker frame"}
+        return {
+            "success": True,
+            "timestamp": max(0.0, timestamp_sec),
+            "is_dual": False,
+            "faces": [],
+        }
+
+    @classmethod
     def select_best_speaker_frame(
         cls,
         video_path: str,
@@ -128,7 +165,11 @@ class SmartFrameSelector:
 
         cap = cv2.VideoCapture(str(vid_p))
         if not cap.isOpened():
-            return {"success": False, "reason": "Could not open video stream"}
+            cap.release()
+            fallback_ts = max(0.0, start_sec + min(2.0, duration * 0.25))
+            return cls._extract_ffmpeg_frame(
+                str(video_path), output_frame_path, fallback_ts
+            )
 
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
         total_video_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -206,18 +247,10 @@ class SmartFrameSelector:
         cap.release()
 
         if not candidates:
-            # Fallback to direct ffmpeg frame extraction
             fallback_ts = clip_start + min(2.0, clip_dur * 0.25)
-            cmd = [
-                FFMPEG_PATH, "-y",
-                "-ss", f"{fallback_ts:.2f}",
-                "-i", str(video_path),
-                "-vframes", "1",
-                "-q:v", "2",
-                str(output_frame_path)
-            ]
-            subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
-            return {"success": True, "timestamp": fallback_ts, "is_dual": False, "faces": []}
+            return cls._extract_ffmpeg_frame(
+                str(video_path), output_frame_path, fallback_ts
+            )
 
         # Select highest-scoring candidate
         candidates.sort(key=lambda c: c["score"], reverse=True)
@@ -225,7 +258,8 @@ class SmartFrameSelector:
 
         best_ts = winner["timestamp"]
         # Save winner frame directly
-        cv2.imwrite(str(output_frame_path), winner["frame"])
+        if not cv2.imwrite(str(output_frame_path), winner["frame"]):
+            return {"success": False, "reason": "Could not save the selected speaker frame"}
 
         return {
             "success": True,
@@ -407,6 +441,13 @@ class TikTokThumbnailDesigner:
         "callout": "Audience Callout (If You Want Results In 2026)"
     }
 
+    ACCENT_COLORS = {
+        "red": "#EF4444",
+        "yellow": "#FFE600",
+        "cyan": "#00CFE8",
+        "green": "#22C55E",
+    }
+
     @classmethod
     def fit_text_font(
         cls,
@@ -429,6 +470,115 @@ class TikTokThumbnailDesigner:
             tw = bbox[2] - bbox[0]
             th = bbox[3] - bbox[1]
         return font, tw, th
+
+    @classmethod
+    def _fallback_accent_color(
+        cls, topic: str, title: str, hook: str, transcript: str
+    ) -> str:
+        context = f"{topic} {title} {hook} {transcript}".casefold()
+        def has_term(terms: Tuple[str, ...]) -> bool:
+            return any(re.search(rf"\b{re.escape(term)}\b", context) for term in terms)
+
+        if has_term((
+            "risk", "warning", "danger", "side effect", "harmful", "mistake",
+            "unsafe", "avoid", "killer", "threat",
+        )):
+            return cls.ACCENT_COLORS["red"]
+        if has_term((
+            "research", "study", "science", "evidence", "algorithm", "technology",
+            "artificial intelligence", "data",
+        )):
+            return cls.ACCENT_COLORS["cyan"]
+        if has_term((
+            "progress", "growth", "strength", "fitness", "training", "wealth",
+            "revenue", "improve", "improving", "build",
+        )):
+            return cls.ACCENT_COLORS["green"]
+        return cls.ACCENT_COLORS["yellow"]
+
+    @classmethod
+    def _extract_grounded_takeaways(
+        cls, topic: str, title: str, hook: str, transcript: str, candidates: Optional[List[Any]] = None
+    ) -> List[str]:
+        context = re.sub(r"\s+", " ", f"{topic} {title} {hook} {transcript}")
+        source_phrases = list(candidates or [])
+        source_phrases.extend(
+            sentence
+            for sentence in re.split(r"(?<=[.!?])\s+|[\r\n]+", str(transcript or ""))
+            if sentence.strip()
+        )
+
+        takeaways: List[str] = []
+        seen = set()
+        for value in source_phrases:
+            phrase = cls._clean_copy_field(value, max_words=6, max_chars=46)
+            phrase = re.sub(r"[^\w\s'-]", "", phrase).strip()
+            normalized = phrase.casefold()
+            if (
+                len(phrase.split()) < 3
+                or normalized in seen
+                or not cls._copy_is_grounded(phrase, context)
+            ):
+                continue
+            seen.add(normalized)
+            takeaways.append(phrase)
+            if len(takeaways) == 3:
+                break
+        if len(takeaways) < 2:
+            for value in (hook, title, topic):
+                phrase = cls._clean_copy_field(value, max_words=6, max_chars=46)
+                phrase = re.sub(r"[^\w\s'-]", "", phrase).strip()
+                normalized = phrase.casefold()
+                if (
+                    len(phrase.split()) >= 3
+                    and normalized not in seen
+                    and cls._copy_is_grounded(phrase, context)
+                ):
+                    seen.add(normalized)
+                    takeaways.append(phrase)
+                if len(takeaways) == 2:
+                    break
+        return takeaways
+
+    @classmethod
+    def _load_speaker_portrait(
+        cls,
+        base_frame_path: str,
+        frame_meta: Dict[str, Any],
+        width: int = 1080,
+        height: int = 1920,
+        face_target_ratio: Optional[float] = 0.72
+    ) -> Image.Image:
+        raw_bgr = cv2.imread(str(base_frame_path))
+        if raw_bgr is None:
+            raise RuntimeError(f"Could not read extracted speaker frame: {base_frame_path}")
+        raw_bgr = cv2.convertScaleAbs(raw_bgr, alpha=1.06, beta=3)
+        portrait = Image.fromarray(cv2.cvtColor(raw_bgr, cv2.COLOR_BGR2RGB))
+        image_width, image_height = portrait.size
+        scale = max(width / float(image_width), height / float(image_height))
+        resized_width = int(round(image_width * scale))
+        resized_height = int(round(image_height * scale))
+        portrait = portrait.resize(
+            (resized_width, resized_height), Image.Resampling.LANCZOS
+        )
+
+        crop_x = (resized_width - width) // 2
+        crop_y = (resized_height - height) // 2
+        face = frame_meta.get("best_face")
+        if (
+            face_target_ratio is not None
+            and not frame_meta.get("is_dual")
+            and isinstance(face, dict)
+        ):
+            face_center_x = face.get("cx")
+            if face_center_x is None:
+                face_center_x = float(face.get("x", 0)) + float(face.get("w", 0)) / 2.0
+            scaled_face_center_x = float(face_center_x) * scale
+            target_face_x = width * face_target_ratio
+            crop_x = round(scaled_face_center_x - target_face_x)
+            crop_x = max(0, min(resized_width - width, crop_x))
+
+        return portrait.crop((crop_x, crop_y, crop_x + width, crop_y + height))
 
     @classmethod
     def extract_clean_topic(
@@ -673,6 +823,8 @@ class TikTokThumbnailDesigner:
                 "headline_yellow_2": "useful supporting phrase, up to 4 words or empty",
                 "contradiction_banner": "paradigm shift formula (e.g., 'NORMAL ≠ HEALTHY'), 2-4 words",
                 "urgency_badge": "high-stakes urgency badge (e.g., 'WATCH BEFORE YOUR NEXT APPT'), 3-5 words",
+                "takeaways": ["2-3 short, specific ideas stated in the clip"],
+                "accent_color": "red, yellow, cyan, or green",
             }
             for arch in requested
         }
@@ -691,8 +843,11 @@ class TikTokThumbnailDesigner:
             "urgency_badge must be a concise, grounded action warning (e.g., 'WATCH BEFORE YOUR NEXT APPT', 'BEFORE YOU START'). "
             "Use curiosity for a specific open loop, warning only for a risk actually discussed, formula only for "
             "steps or a framework present in the clip, and callout only for an audience supported by the context. "
+            "Give 2-3 takeaways that summarize distinct, concrete points actually made in the clip; keep each to "
+            "3-6 words. Choose one accent_color token: red for a real risk or warning, yellow for a practical "
+            "insight or solution, cyan for science or technology, and green for progress or growth. "
             "Avoid generic slogans (including 'unlock your potential'), fake statistics, credentials, promises, "
-            "false urgency, and claims not stated in the context. Do not invent a speaker name. "
+            "false urgency, and claims not stated in the context. Do not invent a speaker name or numeric data. "
             f"Requested archetypes: {', '.join(requested)}.\n\nClip context:\n{context}"
         )
 
@@ -803,12 +958,24 @@ class TikTokThumbnailDesigner:
             speaker_tag = cls._clean_copy_field(data.get("speaker_tag"), 3, 28) or "PODCAST CLIP"
             if speaker_name != "PODCAST GUEST" and speaker_name.casefold() not in source_context.casefold():
                 speaker_name = "PODCAST GUEST"
-            accent = {
-                "curiosity": "#FFE600",
-                "warning": "#EF4444",
-                "formula": "#00E5FF",
-                "callout": "#22C55E",
-            }[arch]
+            color_token = str(data.get("accent_color") or "").strip().lower()
+            accent = cls.ACCENT_COLORS.get(color_token) or cls._fallback_accent_color(
+                topic, title, hook, transcript
+            )
+            ai_takeaways = data.get("takeaways")
+            if not isinstance(ai_takeaways, list):
+                ai_takeaways = []
+            takeaways = cls._extract_grounded_takeaways(
+                topic, title, hook, transcript, ai_takeaways
+            )
+            if len(takeaways) < 2:
+                for phrase in cls._extract_grounded_takeaways(
+                    topic, title, hook, transcript
+                ):
+                    if phrase not in takeaways:
+                        takeaways.append(phrase)
+                    if len(takeaways) == 3:
+                        break
             contradiction_banner = (
                 cls._clean_copy_field(data.get("contradiction_banner"), 5, 34)
                 or fallback.get("contradiction_banner", "NORMAL ≠ HEALTHY")
@@ -838,7 +1005,7 @@ class TikTokThumbnailDesigner:
                 "speaker_tag": speaker_tag,
                 "category": badge,
                 "subheadline": headline_yellow_2,
-                "takeaways": [headline_white, headline_yellow_1, headline_yellow_2 or exact_topic],
+                "takeaways": takeaways or [exact_topic],
                 "tag_badge": badge,
                 "stat_badge": "",
                 "accent_color": accent,
@@ -929,19 +1096,7 @@ class TikTokThumbnailDesigner:
             "callout": ("FOR YOU", "START HERE", "A USEFUL IDEA"),
         }
         badge, headline_white, headline_yellow_2 = fallback_lines[archetype]
-        combined = f"{title} {hook} {transcript}".lower()
         speaker = "PODCAST GUEST"
-        for needle, name in (
-            ("peter attia", "PETER ATTIA"),
-            ("philip ovadia", "PHILIP OVADIA"),
-            ("andrew huberman", "ANDREW HUBERMAN"),
-            ("alex hormozi", "ALEX HORMOZI"),
-            ("joe rogan", "JOE ROGAN"),
-            ("steven bartlett", "STEVEN BARTLETT"),
-        ):
-            if needle in combined:
-                speaker = name
-                break
 
         # Derive grounded psychological contradiction formula & urgency badge
         contradiction = "NORMAL ≠ HEALTHY"
@@ -977,6 +1132,9 @@ class TikTokThumbnailDesigner:
             }.get(archetype, "NORMAL ≠ HEALTHY")
             urgency = "DO NOT IGNORE THIS"
 
+        takeaways = cls._extract_grounded_takeaways(
+            topic, title, hook, transcript
+        ) or [exact_topic]
         return {
             "archetype": archetype,
             "exact_topic": exact_topic,
@@ -992,15 +1150,10 @@ class TikTokThumbnailDesigner:
             "speaker_tag": "PODCAST CLIP",
             "category": badge,
             "subheadline": headline_yellow_2,
-            "takeaways": [headline_white, exact_topic, headline_yellow_2],
+            "takeaways": takeaways,
             "tag_badge": badge,
             "stat_badge": "",
-            "accent_color": {
-                "curiosity": "#FFE600",
-                "warning": "#EF4444",
-                "formula": "#00E5FF",
-                "callout": "#22C55E",
-            }[archetype],
+            "accent_color": cls._fallback_accent_color(topic, title, hook, transcript),
             "generation_source": "heuristic_fallback",
             "model": "",
             "generation_warning": warning,
@@ -1064,6 +1217,8 @@ class TikTokThumbnailDesigner:
         sample_vid = source_clean_video if (source_clean_video and Path(source_clean_video).exists()) else video_path
 
         # 1. Smart Real Speaker Frame Extraction
+        if temp_speaker_frame.exists():
+            temp_speaker_frame.unlink()
         frame_meta = SmartFrameSelector.select_best_speaker_frame(
             video_path=str(sample_vid),
             output_frame_path=str(temp_speaker_frame),
@@ -1071,6 +1226,21 @@ class TikTokThumbnailDesigner:
             duration=45.0,
             crop_filter=crop_filter
         )
+        if (
+            not temp_speaker_frame.exists()
+            and Path(video_path).is_file()
+            and Path(video_path).resolve() != Path(sample_vid).resolve()
+        ):
+            frame_meta = SmartFrameSelector.select_best_speaker_frame(
+                video_path=str(video_path),
+                output_frame_path=str(temp_speaker_frame),
+                start_sec=0.0,
+                duration=45.0,
+                crop_filter=crop_filter
+            )
+        if not temp_speaker_frame.is_file():
+            reason = frame_meta.get("reason", "No frame was extracted")
+            raise RuntimeError(f"Could not extract a thumbnail speaker frame: {reason}")
 
         # 2. Topic-Aware Editorial Headline Copy with Archetype Specialization
         if (
@@ -1090,6 +1260,7 @@ class TikTokThumbnailDesigner:
 
         # 3. Detect Genre for Procedural Scientific / Technical Backdrop
         genre = TopicAwareBackdrop.detect_topic_genre(topic=topic, transcript=transcript)
+        accent_color = copy_data.get("accent_color") or accent_color
 
         # Detect visual concept if not already present in copy_data
         if not copy_data.get("visual_concept"):
@@ -1108,16 +1279,24 @@ class TikTokThumbnailDesigner:
         # 4. Render Master Composition (Top Infographic vs Viral Split vs Editorial Master)
         if style in ("editorial_premium", "editorial_dark", "classic_editorial"):
             cls._render_editorial_master_composition(
-                base_frame_path=str(temp_speaker_frame) if temp_speaker_frame.exists() else str(video_path),
+                base_frame_path=str(temp_speaker_frame),
                 output_path=str(out_p),
                 copy_data=copy_data,
                 genre=genre,
                 frame_meta=frame_meta,
                 accent_color=accent_color
             )
+        elif style == "takeaway_card":
+            cls._render_takeaway_card_composition(
+                base_frame_path=str(temp_speaker_frame),
+                output_path=str(out_p),
+                copy_data=copy_data,
+                frame_meta=frame_meta,
+                accent_color=accent_color
+            )
         elif style in ("viral_split", "evidence_split", "split_hook"):
             cls._render_diagonal_split_composition(
-                base_frame_path=str(temp_speaker_frame) if temp_speaker_frame.exists() else str(video_path),
+                base_frame_path=str(temp_speaker_frame),
                 output_path=str(out_p),
                 copy_data=copy_data,
                 genre=genre,
@@ -1127,7 +1306,7 @@ class TikTokThumbnailDesigner:
             )
         else:
             cls._render_top_infographic_composition(
-                base_frame_path=str(temp_speaker_frame) if temp_speaker_frame.exists() else str(video_path),
+                base_frame_path=str(temp_speaker_frame),
                 output_path=str(out_p),
                 copy_data=copy_data,
                 genre=genre,
@@ -1138,10 +1317,7 @@ class TikTokThumbnailDesigner:
 
         # Cleanup temporary frame
         if temp_speaker_frame.exists():
-            try:
-                temp_speaker_frame.unlink()
-            except Exception:
-                pass
+            temp_speaker_frame.unlink()
 
         return out_p
 
@@ -1425,30 +1601,9 @@ class TikTokThumbnailDesigner:
         """
         W, H = 1080, 1920
         accent_rgb = parse_color(accent_color, default_rgb=(255, 230, 0))
-
-        # 1. Load Speaker Frame & Enhance
-        speaker_img = None
-        if base_frame_path and Path(base_frame_path).exists():
-            try:
-                raw_bgr = cv2.imread(str(base_frame_path))
-                if raw_bgr is not None:
-                    # Subtle contrast and sharpness boost for social media pop
-                    raw_bgr = cv2.convertScaleAbs(raw_bgr, alpha=1.08, beta=3)
-                    speaker_img = Image.fromarray(cv2.cvtColor(raw_bgr, cv2.COLOR_BGR2RGB))
-            except Exception as e:
-                print(f"[ThumbnailDesigner] Speaker load error: {e}")
-
-        if speaker_img is None:
-            speaker_img = Image.new("RGB", (W, H), (18, 20, 26))
-
-        # Fit speaker into 1080x1920
-        iw, ih = speaker_img.size
-        scale = max(W / float(iw), H / float(ih))
-        nw, nh = int(round(iw * scale)), int(round(ih * scale))
-        speaker_img = speaker_img.resize((nw, nh), Image.Resampling.LANCZOS)
-        cx = (nw - W) // 2
-        cy = (nh - H) // 2
-        speaker_img = speaker_img.crop((cx, cy, cx + W, cy + H))
+        speaker_img = cls._load_speaker_portrait(
+            base_frame_path, frame_meta, W, H, face_target_ratio=0.30
+        )
 
         # Base canvas with speaker on the left
         canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
@@ -1525,30 +1680,7 @@ class TikTokThumbnailDesigner:
         """
         W, H = 1080, 1920
         accent_rgb = parse_color(accent_color, default_rgb=(255, 214, 0))
-
-        # 1. Load Real Speaker Photo
-        speaker_img = None
-        if base_frame_path and Path(base_frame_path).exists():
-            try:
-                raw_bgr = cv2.imread(str(base_frame_path))
-                if raw_bgr is not None:
-                    # Apply professional subtle color grading & sharpness boost (preserving skin texture)
-                    raw_bgr = cv2.convertScaleAbs(raw_bgr, alpha=1.06, beta=4)
-                    speaker_img = Image.fromarray(cv2.cvtColor(raw_bgr, cv2.COLOR_BGR2RGB))
-            except Exception as e:
-                print(f"[ThumbnailDesigner] Speaker load error: {e}")
-
-        if speaker_img is None:
-            speaker_img = Image.new("RGB", (W, H), (14, 16, 22))
-
-        # Fit speaker into 1080x1920
-        iw, ih = speaker_img.size
-        scale = max(W / float(iw), H / float(ih))
-        nw, nh = int(round(iw * scale)), int(round(ih * scale))
-        speaker_img = speaker_img.resize((nw, nh), Image.Resampling.LANCZOS)
-        cx = (nw - W) // 2
-        cy = (nh - H) // 2
-        speaker_img = speaker_img.crop((cx, cy, cx + W, cy + H))
+        speaker_img = cls._load_speaker_portrait(base_frame_path, frame_meta, W, H)
 
         # Check if dual-speaker layout
         is_dual = frame_meta.get("is_dual", False)
@@ -2451,6 +2583,131 @@ class TikTokThumbnailDesigner:
         cls._draw_curved_red_arrow(canvas, start=(cx - 140, cy - 140), end=(cx - 20, cy - 20), control=(cx - 120, cy - 40), width=18)
 
     @classmethod
+    def _render_takeaway_card_composition(
+        cls,
+        base_frame_path: str,
+        output_path: str,
+        copy_data: Dict[str, Any],
+        frame_meta: Dict[str, Any],
+        accent_color: str = "#FFE600"
+    ) -> None:
+        width, height = 1080, 1920
+        accent_rgb = parse_color(accent_color, default_rgb=(255, 230, 0))
+        canvas = cls._load_speaker_portrait(
+            base_frame_path, frame_meta, width, height
+        ).convert("RGBA")
+
+        overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        for y in range(600, height):
+            alpha = min(170, int((y - 600) * 0.22))
+            draw.line([(0, y), (width, y)], fill=(5, 7, 11, alpha))
+
+        badge = cls._clean_copy_field(
+            copy_data.get("pill_badge") or "PODCAST CLIP", 2, 20
+        )
+        badge_font = get_font(FONT_SEGOE_BOLD, 23)
+        badge_width = badge_font.getbbox(badge)[2] + 42
+        draw.rounded_rectangle(
+            [64, 210, 64 + badge_width, 264],
+            radius=14,
+            fill=(8, 10, 14, 220),
+            outline=(*accent_rgb, 255),
+            width=2,
+        )
+        draw.text((84, 222), badge, font=badge_font, fill=(255, 255, 255, 255))
+
+        panel_top = 760
+        panel_bottom = 1580
+        draw.rounded_rectangle(
+            [48, panel_top, width - 48, panel_bottom],
+            radius=34,
+            fill=(8, 10, 14, 238),
+            outline=(*accent_rgb, 210),
+            width=2,
+        )
+        draw.text(
+            (82, 808),
+            "CLIP SUMMARY",
+            font=get_font(FONT_SEGOE_BOLD, 22),
+            fill=(*accent_rgb, 255),
+        )
+
+        headline = " ".join(
+            phrase
+            for phrase in (
+                copy_data.get("headline_white"),
+                copy_data.get("headline_yellow_1"),
+            )
+            if phrase
+        )
+        headline_font, headline_lines = cls._fit_wrapped_lines(
+            headline or copy_data.get("exact_topic") or "PODCAST HIGHLIGHT",
+            max_w=910,
+            base_size=66,
+            min_size=44,
+            max_lines=2,
+        )
+        line_y = 866
+        for index, line in enumerate(headline_lines):
+            draw.text(
+                (82, line_y),
+                line,
+                font=headline_font,
+                fill=(255, 255, 255, 255) if index == 0 else (*accent_rgb, 255),
+                stroke_width=2,
+                stroke_fill=(0, 0, 0, 220),
+            )
+            line_y += 78
+
+        takeaway_label_y = max(1038, line_y + 18)
+        draw.text(
+            (82, takeaway_label_y),
+            "KEY POINTS",
+            font=get_font(FONT_SEGOE_BOLD, 20),
+            fill=(190, 196, 206, 255),
+        )
+        takeaway_y = takeaway_label_y + 42
+        raw_takeaways = copy_data.get("takeaways")
+        takeaways = [
+            str(item).strip()
+            for item in (raw_takeaways if isinstance(raw_takeaways, list) else [])
+            if str(item).strip()
+        ][:3]
+        if not takeaways:
+            takeaways = [str(copy_data.get("exact_topic") or "PODCAST HIGHLIGHT")]
+
+        for index, takeaway in enumerate(takeaways):
+            row_y = takeaway_y + index * 108
+            draw.rounded_rectangle(
+                [76, row_y, width - 76, row_y + 86],
+                radius=17,
+                fill=(255, 255, 255, 13),
+                outline=(255, 255, 255, 34),
+                width=1,
+            )
+            draw.ellipse(
+                [98, row_y + 31, 120, row_y + 53],
+                fill=(*accent_rgb, 255),
+            )
+            takeaway_font, _, _ = cls.fit_text_font(
+                takeaway,
+                max_w=840,
+                base_size=36,
+                min_size=27,
+                font_path=FONT_SEGOE_BOLD,
+            )
+            draw.text(
+                (144, row_y + 23),
+                takeaway,
+                font=takeaway_font,
+                fill=(255, 255, 255, 255),
+            )
+
+        canvas = Image.alpha_composite(canvas, overlay)
+        canvas.convert("RGB").save(output_path, "JPEG", quality=95)
+
+    @classmethod
     def _render_top_infographic_composition(
         cls,
         base_frame_path: str,
@@ -2471,29 +2728,9 @@ class TikTokThumbnailDesigner:
         """
         W, H = 1080, 1920
         accent_rgb = parse_color(accent_color, default_rgb=(255, 230, 0))
-
-        # 1. Load Speaker Frame & Enhance
-        speaker_img = None
-        if base_frame_path and Path(base_frame_path).exists():
-            try:
-                raw_bgr = cv2.imread(str(base_frame_path))
-                if raw_bgr is not None:
-                    raw_bgr = cv2.convertScaleAbs(raw_bgr, alpha=1.08, beta=3)
-                    speaker_img = Image.fromarray(cv2.cvtColor(raw_bgr, cv2.COLOR_BGR2RGB))
-            except Exception as e:
-                print(f"[ThumbnailDesigner] Speaker load error: {e}")
-
-        if speaker_img is None:
-            speaker_img = Image.new("RGB", (W, H), (18, 22, 30))
-
-        # Fit speaker into 1080x1920
-        iw, ih = speaker_img.size
-        scale = max(W / float(iw), H / float(ih))
-        nw, nh = int(round(iw * scale)), int(round(ih * scale))
-        speaker_img = speaker_img.resize((nw, nh), Image.Resampling.LANCZOS)
-        cx = (nw - W) // 2
-        cy = (nh - H) // 2
-        speaker_img = speaker_img.crop((cx, cy, cx + W, cy + H))
+        speaker_img = cls._load_speaker_portrait(
+            base_frame_path, frame_meta, W, H, face_target_ratio=None
+        )
 
         # Canvas with speaker
         canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))

@@ -15,6 +15,69 @@ class SubtitleGenerator:
 
     CAPTION_BASELINE_LIFT_PX = 120  # Lifts bottom captions further above the bottom edge
 
+    TOP_CAPTION_STYLES = {
+        "editorial_glass": {
+            "name": "Editorial Glass Card",
+            "fontname": "Segoe UI",
+            "has_card": True,
+            "card_bg": "&H220A0C10",        # ~87% opaque deep obsidian glass
+            "card_border": "&H5500E5FF",    # Subtle gold border
+            "accent_bar": "&H0000E5FF",     # Vivid gold top accent bar
+            "hook_color": "&H0000E5FF",     # Vivid gold hook line
+            "body_color": "&H00F8F9FA",     # Crisp white explanatory lines
+            "outline_color": "&H00080808",
+            "back_color": "&H88000000",
+            "outline": 2.0,
+            "shadow": 1.2,
+            "uppercase": False,
+        },
+        "neon_cinema": {
+            "name": "Neon Cinema Card",
+            "fontname": "Segoe UI",
+            "has_card": True,
+            "card_bg": "&H22080E18",
+            "card_border": "&H55FFFF00",    # Electric cyan border
+            "accent_bar": "&H00FFFF00",     # Electric cyan top bar
+            "hook_color": "&H00FFFF00",     # Electric cyan hook
+            "body_color": "&H00FFFFFF",
+            "outline_color": "&H00080A12",
+            "back_color": "&H88000000",
+            "outline": 2.0,
+            "shadow": 1.2,
+            "uppercase": False,
+        },
+        "clean_light": {
+            "name": "Clean Editorial Light",
+            "fontname": "Segoe UI",
+            "has_card": True,
+            "card_bg": "&H14F4F2ED",        # Frosted warm ivory
+            "card_border": "&H35181818",
+            "accent_bar": "&H002635D9",     # Deep editorial crimson
+            "hook_color": "&H001C27B8",     # Rich crimson hook
+            "body_color": "&H00181818",     # Crisp dark charcoal
+            "outline_color": "&H40FFFFFF",
+            "back_color": "&H20000000",
+            "outline": 0.6,
+            "shadow": 0.0,
+            "uppercase": False,
+        },
+        "bold_impact": {
+            "name": "Bold Floating Text",
+            "fontname": "Arial",
+            "has_card": False,
+            "card_bg": "&H00000000",
+            "card_border": "&H00000000",
+            "accent_bar": "&H0000E5FF",
+            "hook_color": "&H0000E5FF",
+            "body_color": "&H00FFFFFF",
+            "outline_color": "&H00000000",
+            "back_color": "&H90000000",
+            "outline": 4.2,
+            "shadow": 2.2,
+            "uppercase": False,
+        },
+    }
+
     STYLES = {
         "hormozi": {
             "name": "Hormozi",
@@ -71,8 +134,161 @@ class SubtitleGenerator:
             "shadow": 2.5,
             "margin_v": 330,
             "uppercase": False
+        },
+        "real_estate": {
+            "name": "Real Estate",
+            "fontname": "Arial",
+            "fontsize": 68,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H00B0E66B",
+            "outline_color": "&H00111111",
+            "back_color": "&H70000000",
+            "bold": 1,
+            "outline": 3.0,
+            "shadow": 1.5,
+            "margin_v": 340,
+            "uppercase": False,
+            "words_per_batch": 3
+        },
+        "viral_3d": {
+            "name": "Viral 3D",
+            "fontname": "Impact",
+            "fontsize": 82,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H0000E5FF",
+            "outline_color": "&H00101010",
+            "back_color": "&H60000000",
+            "bold": 1,
+            "outline": 7.0,
+            "shadow": 7.0,
+            "margin_v": 340,
+            "uppercase": True
+        },
+        "gradient": {
+            "name": "Gradient Text",
+            "fontname": "Poppins",
+            "fontsize": 68,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H00CE4DFF",
+            "outline_color": "&H00101010",
+            "back_color": "&H50000000",
+            "bold": 1,
+            "outline": 3.5,
+            "shadow": 2.0,
+            "margin_v": 340,
+            "uppercase": False,
+            "word_gradient": ["&H00CE4DFF", "&H00FF5C9B", "&H00FFD942", "&H004DB8FF"]
+        },
+        "slide_up": {
+            "name": "Multiple Word Slide Up",
+            "fontname": "Anton",
+            "fontsize": 70,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H0000E5FF",
+            "outline_color": "&H00101010",
+            "back_color": "&H70000000",
+            "bold": 1,
+            "outline": 4.5,
+            "shadow": 2.5,
+            "margin_v": 340,
+            "uppercase": True,
+            "animation": "slide_up",
+            "words_per_batch": 3
+        },
+        "apple": {
+            "name": "Apple Style",
+            "fontname": "Arial",
+            "fontsize": 62,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H00FFFFFF",
+            "outline_color": "&H70000000",
+            "back_color": "&H70000000",
+            "bold": 0,
+            "outline": 8.0,
+            "shadow": 0.0,
+            "margin_v": 360,
+            "uppercase": False,
+            "border_style": 3
+        },
+        "pop": {
+            "name": "Pop Animated",
+            "fontname": "Anton",
+            "fontsize": 76,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H00CE4DFF",
+            "outline_color": "&H00101010",
+            "back_color": "&H70000000",
+            "bold": 1,
+            "outline": 5.0,
+            "shadow": 2.5,
+            "margin_v": 340,
+            "uppercase": True,
+            "animation": "pop"
+        },
+        "highlighter": {
+            "name": "Text Highlighter",
+            "fontname": "Arial",
+            "fontsize": 64,
+            "primary_color": "&H00161616",
+            "secondary_color": "&H00161616",
+            "outline_color": "&H0000E5FF",
+            "back_color": "&H0000E5FF",
+            "bold": 1,
+            "outline": 9.0,
+            "shadow": 0.0,
+            "margin_v": 340,
+            "uppercase": False,
+            "border_style": 3
+        },
+        "shine": {
+            "name": "Shine Effect",
+            "fontname": "Poppins",
+            "fontsize": 68,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H0000E5FF",
+            "outline_color": "&H00101010",
+            "back_color": "&H60000000",
+            "bold": 1,
+            "outline": 4.0,
+            "shadow": 3.0,
+            "margin_v": 340,
+            "uppercase": False,
+            "animation": "shine"
+        },
+        "flicker": {
+            "name": "Flicker Effect",
+            "fontname": "Trebuchet MS",
+            "fontsize": 68,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H00FFFF00",
+            "outline_color": "&H00202020",
+            "back_color": "&H60000000",
+            "bold": 1,
+            "outline": 4.0,
+            "shadow": 2.5,
+            "margin_v": 340,
+            "uppercase": True,
+            "animation": "flicker"
+        },
+        "premium_stack": {
+            "name": "Premium Caption Stack",
+            "fontname": "Arial Black",
+            "fontsize": 70,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H0000E5FF",
+            "outline_color": "&H00101010",
+            "back_color": "&H80000000",
+            "bold": 1,
+            "outline": 5.0,
+            "shadow": 4.0,
+            "margin_v": 340,
+            "uppercase": True,
+            "animation": "premium_stack",
+            "words_per_batch": 4,
+            "stack_after": 2
         }
     }
+    STYLE_ALIASES = {"hype": "beast", "mrbeast": "beast"}
 
     # High-impact emotional and contextual keyword categories
     POWER_CATEGORIES = {
@@ -128,47 +344,134 @@ class SubtitleGenerator:
         return {"is_power": False, "color": None, "emoji": None}
 
     @classmethod
-    def format_multiline_headline(cls, text: str, max_chars_per_line: int = 28) -> str:
-        """Formats the top viral headline into punchy, balanced lines for 9:16 vertical video."""
+    def format_multiline_headline(
+        cls,
+        text: str,
+        max_chars_per_line: int = 36,
+        max_lines: int = 8,
+    ) -> str:
+        """
+        Formats top-of-video explanatory captions into balanced, readable lines for 9:16 video.
+        Never drops trailing text when a caption is lengthy.
+        """
         if not text:
             return ""
-        clean = re.sub(r"[\[\]]", "", str(text)).strip()
+        clean = " ".join(re.sub(r"[\[\]]", "", str(text)).split()).strip()
         if not clean:
             return ""
 
         if len(clean) <= max_chars_per_line:
             return clean
 
-        # Natural punctuation splits (: - — ?)
-        for sep in [": ", " - ", " — "]:
+        # Natural hook-to-explanation split (: — - ? !)
+        for sep in [": ", " — ", " - ", "? ", "! "]:
             if sep in clean:
-                parts = clean.split(sep, 1)
-                p0 = parts[0].strip()
-                p1 = parts[1].strip()
-                if len(p0) <= max_chars_per_line and len(p1) <= max_chars_per_line * 1.8:
-                    sep_char = ":" if sep == ": " else " -"
-                    if len(p1) > max_chars_per_line:
-                        sub_wrapped = cls.format_multiline_headline(p1, max_chars_per_line=max_chars_per_line)
-                        return f"{p0}{sep_char}\\N{sub_wrapped}"
-                    return f"{p0}{sep_char}\\N{p1}"
+                idx = clean.find(sep)
+                p0 = clean[:idx].strip()
+                p1 = clean[idx + len(sep):].strip()
+                sep_char = sep.strip()
+                lead = f"{p0}{sep_char}" if sep_char in {":", "?", "!"} else f"{p0} {sep_char}"
+                if p0 and p1 and len(p0.split()) >= 2:
+                    lead_wrapped = cls._wrap_balanced_lines(
+                        lead, max_chars_per_line=max_chars_per_line, max_lines=2
+                    )
+                    lead_line_count = len(lead_wrapped.split("\\N"))
+                    body_wrapped = cls._wrap_balanced_lines(
+                        p1,
+                        max_chars_per_line=max_chars_per_line,
+                        max_lines=max(1, max_lines - lead_line_count),
+                    )
+                    return f"{lead_wrapped}\\N{body_wrapped}"
 
-        # Word wrapping into balanced lines
+        return cls._wrap_balanced_lines(clean, max_chars_per_line=max_chars_per_line, max_lines=max_lines)
+
+    @classmethod
+    def _wrap_balanced_lines(cls, text: str, max_chars_per_line: int = 36, max_lines: int = 6) -> str:
+        clean = " ".join(str(text or "").split()).strip()
+        if not clean or len(clean) <= max_chars_per_line:
+            return clean
+
         words = clean.split()
-        lines = []
-        curr = []
+        if len(words) <= 1:
+            return clean
+
+        # Try 2 balanced lines first if total length fits comfortably
+        if len(clean) <= max_chars_per_line * 2 - 2:
+            best_split = None
+            best_diff = 9999
+            for i in range(1, len(words)):
+                l1 = " ".join(words[:i])
+                l2 = " ".join(words[i:])
+                if len(l1) <= max_chars_per_line and len(l2) <= max_chars_per_line:
+                    diff = abs(len(l1) - len(l2))
+                    if diff < best_diff:
+                        best_diff = diff
+                        best_split = f"{l1}\\N{l2}"
+            if best_split:
+                return best_split
+
+        # Wrap into balanced lines without truncating any words
+        est_lines = max(2, math.ceil(len(clean) / max(18, max_chars_per_line - 3)))
+        target_len = max(16, min(max_chars_per_line, math.ceil(len(clean) / est_lines) + 4))
+        lines: List[str] = []
+        curr: List[str] = []
         curr_len = 0
         for w in words:
-            if curr and (curr_len + len(w) + 1 > max_chars_per_line):
+            next_len = curr_len + len(w) + (1 if curr else 0)
+            if curr and (next_len > max_chars_per_line or (next_len > target_len and len(curr) >= 2)):
                 lines.append(" ".join(curr))
                 curr = [w]
                 curr_len = len(w)
             else:
                 curr.append(w)
-                curr_len += len(w) + (1 if curr_len > 0 else 0)
+                curr_len = next_len
         if curr:
             lines.append(" ".join(curr))
 
-        return "\\N".join(lines[:3])
+        # Avoid a single-word orphan on the final line when possible
+        if len(lines) >= 2 and len(lines[-1].split()) == 1:
+            prev_words = lines[-2].split()
+            if len(prev_words) >= 3:
+                moved = prev_words.pop()
+                candidate_last = f"{moved} {lines[-1]}"
+                if len(candidate_last) <= max_chars_per_line + 4:
+                    lines[-2] = " ".join(prev_words)
+                    lines[-1] = candidate_last
+
+        # Merge excess lines only if strictly above max_lines by widening gently, never dropping words
+        while len(lines) > max_lines:
+            lines[-2] = f"{lines[-2]} {lines[-1]}"
+            lines.pop()
+
+        return "\\N".join(lines)
+
+    @staticmethod
+    def _split_hook_and_body_lines(line_elements: List[str]) -> tuple[List[str], List[str]]:
+        if not line_elements:
+            return [], []
+        if len(line_elements) == 1:
+            return line_elements, []
+        for idx in range(min(2, len(line_elements) - 1)):
+            stripped = line_elements[idx].rstrip()
+            if stripped.endswith((":", "?", "!", "—", " -")):
+                return line_elements[: idx + 1], line_elements[idx + 1 :]
+        return [line_elements[0]], line_elements[1:]
+
+    @staticmethod
+    def _rounded_rect_ass_path(left: int, top: int, right: int, bottom: int, radius: int = 24) -> str:
+        r = max(4, min(radius, (right - left) // 3, (bottom - top) // 3))
+        c = max(2, int(round(r * 0.45)))
+        return (
+            f"m {left + r} {top} "
+            f"l {right - r} {top} "
+            f"b {right - c} {top} {right} {top + c} {right} {top + r} "
+            f"l {right} {bottom - r} "
+            f"b {right} {bottom - c} {right - c} {bottom} {right - r} {bottom} "
+            f"l {left + r} {bottom} "
+            f"b {left + c} {bottom} {left} {bottom - c} {left} {bottom - r} "
+            f"l {left} {top + r} "
+            f"b {left} {top + c} {left + c} {top} {left + r} {top}"
+        )
 
     @classmethod
     def create_ass_file(
@@ -190,21 +493,22 @@ class SubtitleGenerator:
         bottom_padding: float = 0.0,
         caption_font_size: Optional[int] = None,
         caption_bottom_margin: Optional[int] = None,
-        headline_top_margin: Optional[int] = None
+        headline_top_margin: Optional[int] = None,
+        top_caption_style: str = "editorial_glass"
     ) -> Path:
         """
         Creates an animated .ass subtitle file with:
         1. Word-by-word kinetic karaoke highlighting in the lower third or dedicated bottom canvas.
         2. Submagic-style Power Keyword Highlighting and Auto-Emojis.
-        3. Top Topic Headline Banner (Opus Clip style) visible across the whole clip.
+        3. Styled Explanatory Top Caption Card/Banner visible across the whole clip.
         4. Multi-part series indicator (e.g. PART 1/2) if in parting mode.
-        5. Adaptive vertical alignment respecting Top and Bottom Safe Area Padding:
-           - In fit_canvas mode: Top hook centered in top canvas, captions centered in bottom canvas.
-           - In split-screen mode: Captions positioned at center dividing line or dedicated bottom padding.
-           - In speaker focus / face center / crop mode: Dedicated safe zones or cinematic lower third.
+        5. Adaptive vertical alignment respecting Top and Bottom Safe Area Padding,
+           automatically allowing lengthy top captions to overlap smoothly onto the video.
         """
-        normalized_style_key = "beast" if style_key == "hype" else style_key
+        normalized_style_key = cls.STYLE_ALIASES.get(style_key, style_key)
         style = cls.STYLES.get(normalized_style_key, cls.STYLES["hormozi"])
+        tc_style_key = str(top_caption_style or "editorial_glass").strip().lower()
+        tc_style = cls.TOP_CAPTION_STYLES.get(tc_style_key, cls.TOP_CAPTION_STYLES["editorial_glass"])
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -222,44 +526,65 @@ class SubtitleGenerator:
 
         is_fit_canvas = layout_mode in ["fit_canvas", "fit_center", "fit_hook", "fit_video"]
 
-        # 1. Pre-format Top Viral Hook Headline to dynamically compute adaptive dimensions
+        # 1. Pre-format Top Explanatory Caption to dynamically compute adaptive dimensions
         line_count = 1
+        line_elements: List[str] = []
+        hook_lines: List[str] = []
+        body_lines: List[str] = []
         formatted_headline = ""
-        banner_dialogue_line = ""
+        raw_headline = ""
         if show_headline_banner:
-            raw_headline = re.sub(r"[\[\]]", "", str(topic_headline or "VIRAL PODCAST TOPIC")).strip().upper()
-            if part_info and part_info.upper() not in raw_headline:
-                raw_headline = f"{raw_headline} ({part_info.upper()})"
-            formatted_headline = cls.format_multiline_headline(raw_headline, max_chars_per_line=28)
-            line_elements = formatted_headline.split("\\N")
+            raw_headline = " ".join(re.sub(r"[\[\]]", "", str(topic_headline or "Viral Podcast Highlight")).split()).strip()
+            if tc_style.get("uppercase"):
+                raw_headline = raw_headline.upper()
+            if part_info and part_info.lower() not in raw_headline.lower():
+                part_badge = part_info.upper() if tc_style.get("uppercase") else part_info
+                raw_headline = f"{raw_headline} ({part_badge})"
+            max_chars = 30 if tc_style["fontname"] == "Impact" else 36
+            formatted_headline = cls.format_multiline_headline(raw_headline, max_chars_per_line=max_chars, max_lines=8)
+            line_elements = [ln for ln in formatted_headline.split("\\N") if ln.strip()]
             line_count = max(1, len(line_elements))
+            hook_lines, body_lines = cls._split_hook_and_body_lines(line_elements)
 
-            # Style: Line 1 crisp white, Line 2 high-CTR neon yellow punch, Line 3 white
-            # &H0000E5FF is neon bright yellow in ASS BGR, &H00FFFFFF is crisp white, Outline &H00000000 (black 4.5px)
-            if len(line_elements) == 2:
-                banner_dialogue_line = (
-                    f"{{\\fad(250,0)\\3c&H00000000&}}"
-                    f"{{\\c&H00FFFFFF&}}{line_elements[0]}\\N"
-                    f"{{\\c&H0000E5FF&}}{line_elements[1]}"
-                )
-            elif len(line_elements) >= 3:
-                banner_dialogue_line = (
-                    f"{{\\fad(250,0)\\3c&H00000000&}}"
-                    f"{{\\c&H00FFFFFF&}}{line_elements[0]}\\N"
-                    f"{{\\c&H0000E5FF&}}{line_elements[1]}\\N"
-                    f"{{\\c&H00FFFFFF&}}{'\\N'.join(line_elements[2:])}"
-                )
-            else:
-                banner_dialogue_line = f"{{\\fad(250,0)\\c&H0000E5FF&\\3c&H00000000&}}{formatted_headline}"
-
-        # Adaptive header font size based on line count and canvas space
-        if line_count >= 3:
-            header_font_size = 52
-        elif line_count == 2:
-            header_font_size = 56
-        else:
+        # Adaptive header font size based on line count so lengthy explanations stay clear & balanced
+        is_compact_single = (line_count == 1 and len(raw_headline) <= 28)
+        if is_compact_single:
             header_font_size = 60
-        est_banner_h = line_count * (header_font_size + 14)
+            body_font_size = 52
+            est_text_h = 74
+            est_banner_h = 74
+        else:
+            if line_count >= 6:
+                header_font_size, body_font_size = 36, 32
+            elif line_count == 5:
+                header_font_size, body_font_size = 40, 35
+            elif line_count == 4:
+                header_font_size, body_font_size = 43, 37
+            elif line_count == 3:
+                header_font_size, body_font_size = 46, 40
+            elif line_count == 2:
+                header_font_size, body_font_size = 50, 43
+            else:
+                header_font_size, body_font_size = 54, 46
+            est_text_h = int(
+                round(
+                    len(hook_lines) * (header_font_size * 0.94)
+                    + len(body_lines) * (body_font_size * 0.98)
+                )
+            )
+            card_pad_v = 44 if tc_style["has_card"] else 0
+            est_banner_h = est_text_h + card_pad_v
+
+        banner_dialogue_line = ""
+        if show_headline_banner and formatted_headline:
+            hook_tag = f"\\fs{header_font_size}\\b1\\c{tc_style['hook_color']}&\\3c{tc_style['outline_color']}&"
+            body_tag = f"\\fs{body_font_size}\\b0\\c{tc_style['body_color']}&\\3c{tc_style['outline_color']}&"
+            parts = []
+            if hook_lines:
+                parts.append(f"{{{hook_tag}}}" + "\\N".join(hook_lines))
+            if body_lines:
+                parts.append(f"{{{body_tag}}}" + "\\N".join(body_lines))
+            banner_dialogue_line = "\\N".join(parts)
 
         if is_fit_canvas:
             actual_top_space = top_pad_px if has_padding else max(80, min(950, top_space))
@@ -269,7 +594,13 @@ class SubtitleGenerator:
                 fit_video_h = min(max(1, video_h), available_h)
                 video_bottom_px = top_pad_px + (available_h + fit_video_h) / 2
                 active_margin_v = max(0, int(round(1920 - video_bottom_px)))
-            header_margin_v = max(35, int((actual_top_space - est_banner_h) / 2))
+            if est_banner_h <= max(0, actual_top_space - 60):
+                header_margin_v = max(35, int((actual_top_space - est_banner_h) / 2))
+                if top_pad_px > 0:
+                    header_margin_v += 20
+            else:
+                # Lengthy caption exceeds free top space: anchor cleanly and let it overlap onto the video
+                header_margin_v = 104
         elif layout_mode == "split_screen":
             if bottom_pad_px > 0:
                 active_margin_v = bottom_pad_px
@@ -277,23 +608,22 @@ class SubtitleGenerator:
                 split_h = available_h // 2
                 active_margin_v = max(240, bottom_pad_px + split_h - 70)
 
-            if top_pad_px > 0:
-                header_margin_v = max(35, int((top_pad_px - est_banner_h) / 2))
+            if top_pad_px > 0 and est_banner_h <= max(0, top_pad_px - 60):
+                header_margin_v = max(35, int((top_pad_px - est_banner_h) / 2)) + 20
             else:
-                header_margin_v = 140
+                header_margin_v = 104 if top_pad_px > 0 else 124
         else:
             if bottom_pad_px > 0:
                 active_margin_v = bottom_pad_px
             else:
                 active_margin_v = style.get("margin_v", 340)
 
-            if top_pad_px >= 180:
-                header_margin_v = max(35, int((top_pad_px - est_banner_h) / 2))
+            if top_pad_px >= 180 and est_banner_h <= max(0, top_pad_px - 60):
+                header_margin_v = max(35, int((top_pad_px - est_banner_h) / 2)) + 20
             else:
-                header_margin_v = 140
+                # Either little/no top padding or lengthy caption: anchor near top safe zone and overlap video
+                header_margin_v = 104 if top_pad_px > 0 else 124
 
-        if top_pad_px > 0:
-            header_margin_v += 20   # Extra breathing room below top safe-area edge
         if bottom_pad_px > 0:
             active_margin_v += 10
         active_margin_v += cls.CAPTION_BASELINE_LIFT_PX
@@ -311,8 +641,7 @@ class SubtitleGenerator:
         if headline_top_margin is not None:
             header_margin_v = max(
                 0,
-                min(800, int(headline_top_margin)),
-                top_pad_px + 20
+                min(800, int(headline_top_margin))
             )
 
         header = f"""[Script Info]
@@ -326,8 +655,10 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{style['fontname']},{caption_font_size},{style['primary_color']},{style['secondary_color']},{style['outline_color']},{style['back_color']},{style['bold']},0,0,0,100,100,2,0,1,{style['outline']},{style['shadow']},2,50,50,{active_margin_v},1
-Style: TopicHeader,Impact,{header_font_size},&H0000E5FF,&H0000FFFF,&H00000000,&H80000000,1,0,0,0,100,100,2,0,1,4.5,2.0,8,40,40,{header_margin_v},1
+Style: Default,{style['fontname']},{caption_font_size},{style['primary_color']},{style['secondary_color']},{style['outline_color']},{style['back_color']},{style['bold']},{style.get('italic', 0)},0,0,100,100,{style.get('spacing', 2)},0,{style.get('border_style', 1)},{style['outline']},{style['shadow']},2,50,50,{active_margin_v},1
+Style: TopicHeaderBg,Arial,20,{tc_style['card_bg']},{tc_style['card_bg']},{tc_style['card_border']},&H00000000,0,0,0,0,100,100,0,0,1,2.0,0,7,0,0,0,1
+Style: TopicHeaderAccent,Arial,20,{tc_style['accent_bar']},{tc_style['accent_bar']},{tc_style['accent_bar']},&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: TopicHeader,{tc_style['fontname']},{header_font_size},{tc_style['hook_color']},{tc_style['body_color']},{tc_style['outline_color']},{tc_style['back_color']},1,0,0,0,100,100,0.4,0,1,{tc_style['outline']},{tc_style['shadow']},8,68,68,{header_margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -336,11 +667,30 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         events = []
         total_duration = clip_duration if clip_duration and clip_duration > 0 else 60.0
 
-        # 1. Top Viral Hook Engaging Headline Banner (High-CTR Yellow Impact Text, 0:00 to End)
+        # 1. Top Explanatory Caption Card & Text (0:00 to End; overlaps video cleanly if lengthy)
         if show_headline_banner and formatted_headline:
             h_start = cls.format_timestamp(0.0)
             h_end = cls.format_timestamp(total_duration)
-            events.append(f"Dialogue: 1,{h_start},{h_end},TopicHeader,,0,0,0,,{banner_dialogue_line}")
+            if tc_style["has_card"] and line_elements:
+                longest_chars = max(len(ln) for ln in line_elements)
+                est_text_w = int(longest_chars * (header_font_size * 0.56))
+                card_w = max(620, min(996, est_text_w + 116))
+                card_left = (1080 - card_w) // 2
+                card_right = card_left + card_w
+                card_top = max(14, header_margin_v - 22)
+                card_bottom = min(1900, header_margin_v + est_text_h + 18)
+                rect_path = cls._rounded_rect_ass_path(card_left, card_top, card_right, card_bottom, radius=24)
+                events.append(
+                    f"Dialogue: 0,{h_start},{h_end},TopicHeaderBg,,0,0,0,,{{\\pos(0,0)\\p1}}{rect_path}{{\\p0}}"
+                )
+                bar_left = card_left + 72
+                bar_right = card_right - 72
+                if bar_right > bar_left + 40:
+                    bar_path = f"m {bar_left} {card_top} l {bar_right} {card_top} l {bar_right} {card_top + 6} l {bar_left} {card_top + 6}"
+                    events.append(
+                        f"Dialogue: 1,{h_start},{h_end},TopicHeaderAccent,,0,0,0,,{{\\pos(0,0)\\p1}}{bar_path}{{\\p0}}"
+                    )
+            events.append(f"Dialogue: 2,{h_start},{h_end},TopicHeader,,0,0,0,,{banner_dialogue_line}")
 
         # 2. Filter and normalize spoken words relative to clip start
         normalized_words = []
@@ -366,17 +716,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         # Group words into short punchy spoken batches (2-3 words for vertical)
         batches = []
         curr_batch = []
+        batch_size = max(1, min(6, int(style.get("words_per_batch", words_per_batch))))
         for w in normalized_words:
             curr_batch.append(w)
             has_break = any(p in w["word"] for p in [".", "?", "!", ","])
-            if len(curr_batch) >= words_per_batch or (has_break and len(curr_batch) >= 2):
+            if len(curr_batch) >= batch_size or (has_break and len(curr_batch) >= 2):
                 batches.append(curr_batch)
                 curr_batch = []
         if curr_batch:
             batches.append(curr_batch)
 
         # Generate karaoke events for each batch
-        for batch in batches:
+        for batch_index, batch in enumerate(batches):
             batch_start = batch[0]["start"]
             batch_end = batch[-1]["end"]
             batch_end = max(batch_end, batch_start + 0.35)
@@ -407,13 +758,53 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     karaoke_text_parts.append(f"{{\\kf{dur_cs}{color_tag}}}{display_word}{{\\1c{style['primary_color']}}}")
                 elif emph.get("is_power"):
                     color_tag = f"\\1c{emph['color']}"
-                    karaoke_text_parts.append(f"{{\\kf{dur_cs}{color_tag}}}{display_word}{{\\1c{style['primary_color']}}}")
+                    karaoke_text_parts.append(
+                        f"{{\\kf{dur_cs}{color_tag}}}{display_word}"
+                        f"{{\\1c{style['primary_color']}\\2c{style['secondary_color']}}}"
+                    )
+                elif style.get("word_gradient"):
+                    gradient = style["word_gradient"][(batch_index + w_idx) % len(style["word_gradient"])]
+                    karaoke_text_parts.append(
+                        f"{{\\kf{dur_cs}\\2c{gradient}}}{display_word}"
+                        f"{{\\1c{style['primary_color']}\\2c{style['secondary_color']}}}"
+                    )
                 else:
                     karaoke_text_parts.append(f"{{\\kf{dur_cs}}}{display_word}")
 
-            batch_text = " ".join(karaoke_text_parts)
-            # Subtle bounce scale animation on active speech batch
-            animated_line = f"{{\\fscx106\\fscy106\\t(0,70,\\fscx100\\fscy100)}}{batch_text}"
+            stack_after = int(style.get("stack_after", 0))
+            if stack_after:
+                batch_text = "".join(
+                    ("" if idx == 0 else ("\\N" if idx == stack_after else " "))
+                    + part
+                    for idx, part in enumerate(karaoke_text_parts)
+                )
+            else:
+                batch_text = " ".join(karaoke_text_parts)
+
+            animation = style.get("animation")
+            if animation == "slide_up":
+                end_y = max(0, 1920 - active_margin_v)
+                start_y = min(1919, end_y + 36)
+                animated_line = (
+                    f"{{\\move(540,{start_y},540,{end_y},0,170)\\fad(0,100)"
+                    f"\\fscx94\\fscy94\\t(0,170,\\fscx100\\fscy100)}}{batch_text}"
+                )
+            elif animation == "pop":
+                animated_line = (
+                    f"{{\\fscx72\\fscy72\\t(0,120,\\fscx112\\fscy112)"
+                    f"\\t(120,210,\\fscx100\\fscy100)}}{batch_text}"
+                )
+            elif animation == "shine":
+                animated_line = f"{{\\blur3\\t(0,240,\\blur0)\\fscx98\\t(0,240,\\fscx100)}}{batch_text}"
+            elif animation == "flicker":
+                animated_line = (
+                    f"{{\\alpha&H80&\\t(0,55,\\alpha&H00&)\\t(95,135,\\alpha&H90&)"
+                    f"\\t(165,205,\\alpha&H00&)}}{batch_text}"
+                )
+            elif animation == "premium_stack":
+                animated_line = f"{{\\fad(90,120)\\fscx96\\t(0,130,\\fscx100)}}{batch_text}"
+            else:
+                animated_line = f"{{\\fscx106\\fscy106\\t(0,70,\\fscx100\\fscy100)}}{batch_text}"
 
             events.append(f"Dialogue: 0,{start_str},{end_str},Default,,0,0,0,,{animated_line}")
 

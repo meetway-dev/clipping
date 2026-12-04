@@ -1,5 +1,8 @@
+import tempfile
 import unittest
 import urllib.parse
+from pathlib import Path
+import core.gdrive_manager as gdrive_mod
 from core.gdrive_manager import GoogleDriveManager
 
 class TestGoogleDriveIntegration(unittest.TestCase):
@@ -8,7 +11,20 @@ class TestGoogleDriveIntegration(unittest.TestCase):
     """
 
     def setUp(self):
+        self._tmp_dir = tempfile.TemporaryDirectory()
+        self._orig_config = gdrive_mod.CONFIG_FILE
+        self._orig_token = gdrive_mod.TOKEN_FILE
+        self._orig_instance = GoogleDriveManager._instance
+        gdrive_mod.CONFIG_FILE = Path(self._tmp_dir.name) / "gdrive_config.json"
+        gdrive_mod.TOKEN_FILE = Path(self._tmp_dir.name) / "gdrive_token.json"
+        GoogleDriveManager._instance = None
         self.gdm = GoogleDriveManager.get_instance()
+
+    def tearDown(self):
+        gdrive_mod.CONFIG_FILE = self._orig_config
+        gdrive_mod.TOKEN_FILE = self._orig_token
+        GoogleDriveManager._instance = self._orig_instance
+        self._tmp_dir.cleanup()
 
     def test_gdrive_status(self):
         data = self.gdm.get_status()

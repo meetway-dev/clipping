@@ -178,11 +178,10 @@ class ViralDetector:
 
     def _extract_topic_headline(self, full_text: str, fallback_hook: str) -> str:
         """
-        Extracts or synthesizes an engaging, high-retention multi-word topic headline (6-12 words)
-        specifically formatted for the spacious top safe-area banner in 9:16 vertical video.
-        Uses curiosity gaps, contrarian statements, and the core insight to hook viewers.
+        Extracts or synthesizes an engaging, explanatory multi-word topic caption
+        grounded in the clip transcript for top-of-video display.
         """
-        clean_hook = re.sub(r"[^\w\s\-\'\?\!]", "", str(fallback_hook or "")).strip()
+        clean_hook = re.sub(r"[^\w\s\-\'\?\!.,:;]", "", str(fallback_hook or "")).strip()
 
         # 1. Clean conversational filler words from opening spoken sentences
         clean_hook = re.sub(
@@ -192,61 +191,42 @@ class ViralDetector:
             flags=re.IGNORECASE
         ).strip()
 
-        # If fallback hook contains an opening question, transform or retain it
-        lower_hook = clean_hook.lower()
-        if any(lower_hook.startswith(q) for q in ["do you know why", "did you know that", "have you ever wondered why", "can you explain why"]):
-            clean_hook = re.sub(r"^(do you know why|did you know that|have you ever wondered why|can you explain why)\s*", "WHY ", clean_hook, flags=re.IGNORECASE).strip()
-
         hook_words = clean_hook.split()
 
-        # If the cleaned opening sentence is already a strong, self-contained hook (6 to 14 words), use it
-        if 5 <= len(hook_words) <= 14:
-            return clean_hook.upper()
+        # If the cleaned opening sentence is already a strong, self-contained hook (6 to 22 words), use it
+        if 6 <= len(hook_words) <= 22 and len(clean_hook) <= 170:
+            return clean_hook
 
-        # If it's longer than 14 words, extract the primary clause (up to 10-12 words)
-        if len(hook_words) > 14:
-            # Cut at natural clause boundaries if present
-            for delim in [",", " because ", " which ", " that ", " but ", " and "]:
+        # If it's longer than 22 words, extract up to 20 words at a natural clause boundary
+        if len(hook_words) > 22:
+            for delim in [". ", "? ", "! ", "; ", ", because ", ", which "]:
                 if delim in clean_hook:
                     clause = clean_hook.split(delim)[0].strip()
-                    c_words = clause.split()
-                    if 5 <= len(c_words) <= 12:
-                        return clause.upper()
-            return " ".join(hook_words[:11]).upper()
+                    if 6 <= len(clause.split()) <= 22:
+                        return clause
+            return " ".join(hook_words[:20]).rstrip(",;:")
 
-        # 2. If opening sentence is too short or missing, extract top keywords and apply proven viral hooks
+        # 2. If opening sentence is too short or missing, combine topic keywords with an explanatory transcript sentence
         try:
             keywords = self.kw_extractor.extract_keywords(full_text)
+            tx_sentences = [
+                s.strip()
+                for s in re.split(r"(?<=[.!?])\s+", " ".join(str(full_text or "").split()))
+                if len(s.strip().split()) >= 5
+            ]
+            lead_detail = tx_sentences[0][:120].rstrip(" .") if tx_sentences else ""
             if keywords:
                 best_kw = keywords[0][0].strip().title()
-                kw2 = keywords[1][0].strip().title() if len(keywords) > 1 else ""
-                kw_clean = best_kw.upper()
-
-                lower_text = full_text.lower()
-                # Negative / Warning
-                if any(w in lower_text for w in ["mistake", "wrong", "fail", "failure", "danger", "stop", "never", "ruin", "destroy"]):
-                    return f"STOP MAKING THIS CRITICAL {kw_clean} MISTAKE RIGHT NOW"
-                # Question / Why
-                if any(w in lower_text for w in ["why", "how", "reason", "because"]):
-                    return f"THE REAL REASON 99% OF PEOPLE FAIL AT {kw_clean}"
-                # Health / Body / Mind
-                if any(w in lower_text for w in ["body", "brain", "sleep", "diet", "sugar", "cells", "health", "aging"]):
-                    return f"WHAT HAPPENS TO YOUR BODY WHEN YOU MASTER {kw_clean}"
-                # Habit / Success / Secret
-                if kw2:
-                    return f"THE UNTOLD TRUTH ABOUT {kw_clean} AND {kw2.upper()}"
-                return f"THE #1 SECRET TO {kw_clean} NOBODY TALKS ABOUT"
+                if lead_detail:
+                    return f"{best_kw}: {lead_detail}"[:180]
+                return f"How {best_kw} works and why it matters"
         except Exception:
             pass
 
-        # 3. Final fallback: combine whatever words exist into an engaging hook phrase
         if hook_words:
-            core_words = [w for w in hook_words if len(w) > 1][:10]
-            if len(core_words) >= 4:
-                return " ".join(core_words).upper()
-            return f"THE UNTOLD TRUTH ABOUT {' '.join(core_words).upper()}"
+            return " ".join(hook_words[:20])
 
-        return "THE SECRET TO HIGH PERFORMANCE AND SUCCESS"
+        return "Key Insight From This Discussion"
 
     def _snap_llm_clips(
         self,
@@ -311,7 +291,7 @@ class ViralDetector:
                 "start": round(max(0.0, start - 0.15), 2),
                 "end": round(end + 0.25, 2),
                 "duration": round((end + 0.25) - max(0.0, start - 0.15), 2),
-                "title": str(title).upper(),
+                "title": str(title).strip(),
                 "hook": clip_sentences[0]["text"],
                 "full_transcript": transcript,
                 "narrative_breakdown": {
@@ -798,15 +778,32 @@ class ViralDetector:
         title: str,
         hook: str,
         transcript: str,
-        series_part: Optional[str] = None
+        series_part: Optional[str] = None,
+        video_context: str = "",
+        top_caption_candidates: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
-        Generates 1-click viral publishing assets for TikTok, Instagram Reels, and YouTube Shorts:
-        - 3 CTR-Optimized Title Hooks (Curiosity, Negative/Warning, Direct Action)
-        - High-Engagement Social Description with Call to Action
-        - 12 Targeted SEO Hashtags
+        Generates 1-click viral publishing assets for TikTok, Instagram Reels, and YouTube Shorts,
+        powered by the active AI engine (Gemini Free API / Ollama) when available, with an explicit
+        topic-grounded heuristic fallback.
         """
-        # Extract prominent keywords from transcript
+        part_prefix = f"[{series_part.upper()}] " if series_part else ""
+
+        # Try AI-powered social kit first (Gemini / Ollama)
+        ai_kit: Dict[str, Any] = {}
+        try:
+            from core.ollama_manager import OllamaManager
+            ollama = OllamaManager.get_instance()
+            ai_kit = ollama.generate_social_distribution_kit(
+                transcript=transcript,
+                title=title,
+                hook=hook,
+                video_context=video_context,
+            ) or {}
+        except Exception:
+            ai_kit = {}
+
+        # Extract prominent keywords from transcript for hashtag / fallback grounding
         kws = []
         try:
             raw_kws = self.kw_extractor.extract_keywords(transcript)
@@ -817,60 +814,95 @@ class ViralDetector:
         except Exception:
             pass
 
-        topic_kw = kws[0] if kws else title.title()
-        sec_kw = kws[1] if len(kws) > 1 else "Success"
+        topic_kw = str(ai_kit.get("topic_keyword") or (kws[0] if kws else title.title())).strip()
+        sec_kw = kws[1] if len(kws) > 1 else "Key Insights"
 
-        part_prefix = f"[{series_part.upper()}] " if series_part else ""
-
-        # 3 High-CTR Title Formulas
-        title_curiosity = f"{part_prefix}Why Nobody Talks About {topic_kw} (Watch Till End) 🤯"
-        title_warning = f"{part_prefix}Stop Making This Costly {topic_kw} Mistake ⚠️"
-        title_action = f"{part_prefix}The 1 Rule For {topic_kw} You Need To Know 🚀"
+        # Prefer 95+ humanized top caption candidates or AI social titles when available
+        titles_list: List[Dict[str, Any]] = []
+        if top_caption_candidates:
+            for item in top_caption_candidates[:5]:
+                if isinstance(item, dict) and item.get("hook"):
+                    titles_list.append({
+                        "type": item.get("type", "Humanized Hook"),
+                        "text": f"{part_prefix}{item['hook']}".strip(),
+                        "score": item.get("score", 95),
+                    })
+        if not titles_list and isinstance(ai_kit.get("titles"), list):
+            for item in ai_kit["titles"][:5]:
+                if isinstance(item, dict) and item.get("text"):
+                    titles_list.append({
+                        "type": str(item.get("type", "AI Title")).strip(),
+                        "text": f"{part_prefix}{str(item['text']).strip()}".strip(),
+                    })
+        if not titles_list:
+            titles_list = [
+                {"type": "Clear Topic Title", "text": f"{part_prefix}{title.strip()}"},
+                {"type": "Curiosity Angle", "text": f"{part_prefix}What Everyone Misses About {topic_kw}"},
+                {"type": "Key Takeaway", "text": f"{part_prefix}The Core Lesson Behind {topic_kw}"},
+            ]
 
         clean_hook = hook.strip().rstrip(".")
-        description = (
+        ai_desc = str(ai_kit.get("description") or "").strip()
+        description = ai_desc or (
             f"\"{clean_hook}\"\n\n"
-            f"In this episode clip, we dive into {topic_kw.lower()} and why understanding {sec_kw.lower()} "
-            f"changes everything.\n\n"
-            f"What's your take on this? Share your perspective in the comments below! 👇"
+            f"In this clip, we explore {topic_kw.lower()} and how it connects to {sec_kw.lower()}.\n\n"
+            f"What's your take on this? Share your thoughts below."
         )
 
-        # Build curated hashtag list
-        base_tags = ["#podcast", "#shorts", "#reels", "#viral", "#mindset", "#success", "#growth", "#trending", "#fyp"]
+        # Gather hashtags from AI output + topic keywords
+        raw_ai_tags: List[str] = []
+        for platform in ("tiktok", "instagram"):
+            p_tags = (ai_kit.get(platform) or {}).get("hashtags") or []
+            if isinstance(p_tags, list):
+                raw_ai_tags.extend(str(t).strip() for t in p_tags if str(t).strip())
+
+        base_tags = ["#podcast", "#shorts", "#reels", "#viral", "#insights", "#trending", "#fyp"]
         topic_tags = []
         for k in kws[:4]:
             tag = "#" + re.sub(r"[^\w]", "", k.lower())
-            if tag not in base_tags and len(tag) > 2:
+            if tag not in base_tags and tag not in raw_ai_tags and len(tag) > 2:
                 topic_tags.append(tag)
 
-        all_hashtags = topic_tags + base_tags
+        seen_tags = set()
+        all_hashtags: List[str] = []
+        for t in raw_ai_tags + topic_tags + base_tags:
+            norm = t if t.startswith("#") else f"#{t}"
+            if norm.lower() not in seen_tags and len(norm) > 2:
+                seen_tags.add(norm.lower())
+                all_hashtags.append(norm)
         hashtags_str = " ".join(all_hashtags[:12])
 
-        # 4-Tweet Viral X / Twitter Thread breakdown
+        lead_title = titles_list[0]["text"] if titles_list else title
+        pinned_comment = (
+            (ai_kit.get("tiktok") or {}).get("pinned_comment")
+            or f"What's your biggest takeaway on {topic_kw.lower()}?"
+        )
         twitter_thread = [
-            f"1/4 🧵 {clean_hook}\n\nMost people approach {topic_kw.lower()} completely backwards. Here is what actually moves the needle 👇",
-            f"2/4 When looking at {topic_kw.lower()}, the biggest constraint is always {sec_kw.lower()}.\n\nIf you solve that bottleneck, growth compounds exponentially.",
-            f"3/4 Key lesson: Focus on execution over theory. 90% of failures come from hesitating on the fundamentals.",
-            f"4/4 If you found this breakdown valuable:\n\n1. Follow for more unfiltered podcast insights\n2. RT the first tweet to share with someone who needs this mindset shift 🔁"
+            f"1/4 🧵 {lead_title}\n\n\"{clean_hook}\"\n\nKey breakdown from the clip 👇",
+            f"2/4 Core topic: {topic_kw}. Connecting {topic_kw.lower()} with {sec_kw.lower()} makes the real difference.",
+            f"3/4 Main takeaway: {description.splitlines()[0]}",
+            "4/4 Save and share this thread with someone exploring this topic."
         ]
 
-        # First Pinned Comment (Algorithm comment driver)
-        pinned_comment = f"Question for you: What's the biggest lesson you've learned regarding {topic_kw.lower()}? Pinning the top response below! 📌"
-
-        return {
+        kit_out: Dict[str, Any] = {
             "topic_keyword": topic_kw,
-            "titles": [
-                {"type": "Curiosity Hook", "text": title_curiosity},
-                {"type": "Warning / Mistake", "text": title_warning},
-                {"type": "Action / Rule", "text": title_action}
-            ],
+            "titles": titles_list,
             "description": description,
             "hashtags": all_hashtags[:12],
             "hashtags_string": hashtags_str,
-            "full_caption": f"{title_curiosity}\n\n{description}\n\n{hashtags_str}",
+            "full_caption": f"{lead_title}\n\n{description}\n\n{hashtags_str}",
             "twitter_thread": twitter_thread,
-            "pinned_comment": pinned_comment
+            "pinned_comment": pinned_comment,
+            "tiktok": ai_kit.get("tiktok") or {},
+            "instagram": ai_kit.get("instagram") or {},
+            "youtube_shorts": ai_kit.get("youtube_shorts") or {},
+            "best_posting_times": ai_kit.get("best_posting_times") or ["12:00 PM EST", "6:00 PM EST"],
+            "source": ai_kit.get("source", "heuristic"),
+            "model": ai_kit.get("model"),
         }
+        if top_caption_candidates:
+            kit_out["top_caption_candidates"] = top_caption_candidates
+        return kit_out
 
     @classmethod
     def generate_virality_timeline(
@@ -942,11 +974,41 @@ class ViralDetector:
         ollama = OllamaManager.get_instance()
         return ollama.summarize_podcast(full_transcript, total_duration)
 
-    def generate_viral_hooks(self, transcript: str, topic_title: str = "") -> List[Dict[str, str]]:
-        """Generates 5 viral hook variations for the top canvas using Ollama."""
+    def generate_viral_hooks(
+        self,
+        transcript: str,
+        topic_title: str = "",
+        video_context: str = "",
+        min_score: int = 95,
+    ) -> List[Dict[str, Any]]:
+        """Generates up to 10 humanized, 95+ scored top-of-video caption variations via AI."""
         from core.ollama_manager import OllamaManager
         ollama = OllamaManager.get_instance()
-        return ollama.generate_viral_hooks(transcript, topic_title)
+        return ollama.generate_viral_hooks(
+            transcript,
+            topic_title=topic_title,
+            video_context=video_context,
+            min_score=min_score,
+        )
+
+    def select_best_top_caption(
+        self,
+        transcript: str,
+        topic_title: str = "",
+        hook: str = "",
+        video_context: str = "",
+        min_score: int = 95,
+    ) -> Dict[str, Any]:
+        """Generates 95+ humanized top titles using clip + full-video context and picks the best one."""
+        from core.ollama_manager import OllamaManager
+        ollama = OllamaManager.get_instance()
+        return ollama.select_best_humanized_top_title(
+            clip_transcript=transcript,
+            topic_title=topic_title,
+            hook=hook,
+            video_context=video_context,
+            min_score=min_score,
+        )
 
     def translate_clip(self, transcript: str, target_lang: str = "es") -> Dict[str, Any]:
         """Translates clip transcript for multilingual vertical shorts using Ollama."""

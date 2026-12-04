@@ -4,7 +4,7 @@ Verifies:
 1. GET /api/projects/{id}: Retrieves project details, clips, and transcript segments.
 2. GET /api/projects/{id}/source-video: Streams source video with byte-range support.
 3. POST /api/projects/{id}/apply-timeline-edits: Re-renders vertical clips from source video,
-   generates 3 viral thumbnails & docs per clip, replaces old clips in DB.
+   generates 2 distinct covers & docs per clip, replaces old clips in DB.
 4. GET /api/projects/{id}/download-zip: Packages newly edited clips in topic folders with thumbnails & docs.
 """
 
@@ -132,7 +132,7 @@ class TestTimelineEditor(unittest.TestCase):
     def test_04_apply_timeline_edits(self):
         """
         Verify POST /api/projects/{id}/apply-timeline-edits renders 2 adjusted clips,
-        produces 3 viral thumbnails & docs each, and updates the database.
+        produces 2 distinct covers & docs each, and updates the database.
         """
         payload = {
             "clips": [
@@ -174,13 +174,12 @@ class TestTimelineEditor(unittest.TestCase):
             clip_folder = OUTPUTS_DIR / folder_name
             self.assertTrue(clip_folder.exists(), f"Folder {clip_folder} not found")
 
-            # Check 3 distinct viral thumbnails inside clip folder
-            curiosity_thumb = list(clip_folder.glob("*_thumb_1.jpg"))
-            warning_thumb = list(clip_folder.glob("*_thumb_2.jpg"))
-            authority_thumb = list(clip_folder.glob("*_thumb_3.jpg"))
-            self.assertTrue(len(curiosity_thumb) > 0, "Curiosity thumbnail missing")
-            self.assertTrue(len(warning_thumb) > 0, "Warning thumbnail missing")
-            self.assertTrue(len(authority_thumb) > 0, "Authority thumbnail missing")
+            # Check the editorial cover and the grounded key-points cover.
+            editorial_thumb = list(clip_folder.glob("*_thumb_1.jpg"))
+            takeaways_thumb = list(clip_folder.glob("*_thumb_2.jpg"))
+            self.assertTrue(len(editorial_thumb) > 0, "Editorial cover missing")
+            self.assertTrue(len(takeaways_thumb) > 0, "Key-points cover missing")
+            self.assertFalse(list(clip_folder.glob("*_thumb_3.jpg")))
 
             # Check docs files
             docx_files = list(clip_folder.glob("*_docs.docx"))
@@ -314,6 +313,7 @@ class TestTimelineEditor(unittest.TestCase):
         social_kit = {"caption": "Test"}
 
         with patch("app.ClipForgePipeline", pipeline), \
+             patch("app.ClipBriefAgent") as clip_brief_agent, \
              patch("app.SmartFaceTracker", tracker), \
              patch("app.SubtitleGenerator.create_ass_file"), \
              patch("app.VideoRenderer", renderer), \
@@ -321,6 +321,13 @@ class TestTimelineEditor(unittest.TestCase):
              patch("app.ViralDetector") as detector, \
              patch("app.HistoryManager.add_single_clip") as add_clip:
             detector.return_value.generate_social_kit.return_value = social_kit
+            clip_brief_agent.return_value.create_brief.return_value = {
+                "summary": "A test clip brief.",
+                "key_points": ["A grounded test point."],
+                "source": "test",
+                "model": None,
+                "warning": None,
+            }
             response = client.post(
                 "/api/clips/custom-extract",
                 json={

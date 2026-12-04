@@ -21,7 +21,7 @@ def format_timestamp(seconds: float) -> str:
 
 def extract_clip_metadata(clip: Dict[str, Any], index: int = 1) -> Dict[str, Any]:
     """
-    Extracts and normalizes metadata (topic, titles, hashtags, hook, caption, etc.)
+    Extracts and normalizes metadata, clip explanations, key points, and social copy
     from a clip object in any state (DB row, pipeline output, or job result).
     """
     raw_topic = (
@@ -89,6 +89,16 @@ def extract_clip_metadata(clip: Dict[str, Any], index: int = 1) -> Dict[str, Any
     hashtags_str = social_kit.get("hashtags_string") or " ".join(tags_list)
     transcript = clip.get("full_transcript") or clip.get("transcript") or ""
     top_caption = clip.get("top_caption") or social_kit.get("top_caption") or ""
+    top_caption_score = clip.get("title_score") or social_kit.get("top_caption_score")
+    raw_brief = clip.get("clip_brief") or social_kit.get("clip_brief") or {}
+    clip_brief = raw_brief if isinstance(raw_brief, dict) else {}
+    clip_summary = str(clip_brief.get("summary") or clip.get("clip_summary") or "").strip()
+    raw_key_points = clip_brief.get("key_points") or clip.get("clip_key_points") or []
+    clip_key_points = (
+        [str(point).strip() for point in raw_key_points if isinstance(point, str) and point.strip()]
+        if isinstance(raw_key_points, list) else []
+    )
+    video_overview = str(clip.get("video_overview") or social_kit.get("video_overview") or "").strip()
     caption = social_kit.get("full_caption") or (
         f"{title}\n\n"
         f"Key Takeaway: {hook or topic}\n\n"
@@ -106,6 +116,10 @@ def extract_clip_metadata(clip: Dict[str, Any], index: int = 1) -> Dict[str, Any
         "duration": duration,
         "hook": hook,
         "top_caption": top_caption,
+        "top_caption_score": top_caption_score,
+        "clip_summary": clip_summary,
+        "clip_key_points": clip_key_points,
+        "video_overview": video_overview,
         "transcript": transcript,
         "titles": titles,
         "hashtags": tags_list,
@@ -115,8 +129,8 @@ def extract_clip_metadata(clip: Dict[str, Any], index: int = 1) -> Dict[str, Any
 
 def generate_session_docx(clips: List[Dict[str, Any]], session_title: str = "ClipForge Session") -> bytes:
     """
-    Generates a valid OpenXML Microsoft Word (.docx) document containing
-    every video's topic, title, CTR hooks, hashtags, and social captions.
+    Generates a valid OpenXML Microsoft Word (.docx) document containing each
+    clip's explanation, key points, topic, titles, hashtags, and social captions.
     """
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as docx:
@@ -181,11 +195,41 @@ def generate_session_docx(clips: List[Dict[str, Any]], session_title: str = "Cli
                 f'<w:r><w:rPr><w:sz w:val="22"/><w:color w:val="212121"/></w:rPr><w:t>{escape_xml(m["title"])}</w:t></w:r></w:p>'
             )
 
+            if m["clip_summary"]:
+                doc_parts.append(
+                    '<w:p><w:pPr><w:spacing w:before="100" w:after="60"/></w:pPr>'
+                    '<w:r><w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="263238"/></w:rPr>'
+                    '<w:t>Clip explanation: </w:t></w:r>'
+                    f'<w:r><w:rPr><w:sz w:val="20"/><w:color w:val="37474F"/></w:rPr>'
+                    f'<w:t>{escape_xml(m["clip_summary"])}</w:t></w:r></w:p>'
+                )
+            if m["video_overview"]:
+                doc_parts.append(
+                    '<w:p><w:pPr><w:spacing w:after="80"/></w:pPr>'
+                    '<w:r><w:rPr><w:b/><w:sz w:val="20"/><w:color w:val="546E7A"/></w:rPr>'
+                    '<w:t>Full-video context: </w:t></w:r>'
+                    f'<w:r><w:rPr><w:sz w:val="20"/><w:color w:val="546E7A"/></w:rPr>'
+                    f'<w:t>{escape_xml(m["video_overview"])}</w:t></w:r></w:p>'
+                )
+            if m["clip_key_points"]:
+                doc_parts.append(
+                    '<w:p><w:pPr><w:spacing w:before="40" w:after="40"/></w:pPr>'
+                    '<w:r><w:rPr><w:b/><w:sz w:val="20"/><w:color w:val="455A64"/></w:rPr>'
+                    '<w:t>Key points from the clip:</w:t></w:r></w:p>'
+                )
+                for point in m["clip_key_points"]:
+                    doc_parts.append(
+                        '<w:p><w:pPr><w:ind w:left="360"/><w:spacing w:after="30"/></w:pPr>'
+                        '<w:r><w:rPr><w:sz w:val="18"/><w:color w:val="455A64"/></w:rPr>'
+                        f'<w:t>• {escape_xml(point)}</w:t></w:r></w:p>'
+                    )
+
             if m["top_caption"]:
+                score_suffix = f" (Score {m['top_caption_score']}/100)" if m.get("top_caption_score") else ""
                 doc_parts.append(
                     '<w:p><w:pPr><w:spacing w:after="80"/></w:pPr>'
                     '<w:r><w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="E65100"/></w:rPr><w:t>📱 On-Video Top Caption: </w:t></w:r>'
-                    f'<w:r><w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="212121"/></w:rPr><w:t>{escape_xml(m["top_caption"])}</w:t></w:r></w:p>'
+                    f'<w:r><w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="212121"/></w:rPr><w:t>{escape_xml(m["top_caption"])}{escape_xml(score_suffix)}</w:t></w:r></w:p>'
                 )
 
             # Duration & Time
@@ -265,10 +309,18 @@ def generate_session_text(clips: List[Dict[str, Any]], session_title: str = "Cli
         lines.append(f"    Topic:     {m['topic']}" + (f" ({m['part_info']})" if m['part_info'] else ""))
         lines.append(f"    Title:     {m['title']}")
         if m["top_caption"]:
-            lines.append(f"    On-Video Top Caption: {m['top_caption']}")
+            score_suffix = f" (Score {m['top_caption_score']}/100)" if m.get("top_caption_score") else ""
+            lines.append(f"    On-Video Top Caption: {m['top_caption']}{score_suffix}")
         lines.append(f"    Timestamp: {format_timestamp(m['start_sec'])} - {format_timestamp(m['end_sec'])} ({int(round(m['duration']))}s)")
         if m["hook"]:
             lines.append(f"    Hook:      \"{m['hook']}\"")
+        if m["clip_summary"]:
+            lines.append(f"    Clip explanation: {m['clip_summary']}")
+        if m["video_overview"]:
+            lines.append(f"    Full-video context: {m['video_overview']}")
+        if m["clip_key_points"]:
+            lines.append("    Key points from the clip:")
+            lines.extend(f"      - {point}" for point in m["clip_key_points"])
         if m.get("transcript"):
             lines.append(f"    Transcript: \"{m['transcript']}\"")
         lines.append(f"    Hashtags:  {m['hashtags_string']}")
@@ -306,10 +358,18 @@ def generate_session_markdown(clips: List[Dict[str, Any]], session_title: str = 
         lines.append(f"- **📌 Topic:** `{m['topic']}`" + (f" *({m['part_info']})*" if m['part_info'] else ""))
         lines.append(f"- **🎬 Video Title:** **{m['title']}**")
         if m["top_caption"]:
-            lines.append(f"- **📱 On-Video Top Caption:** {m['top_caption']}")
+            score_suffix = f" *(Score {m['top_caption_score']}/100)*" if m.get("top_caption_score") else ""
+            lines.append(f"- **📱 On-Video Top Caption:** {m['top_caption']}{score_suffix}")
         lines.append(f"- **⏱ Timing:** `{format_timestamp(m['start_sec'])}` – `{format_timestamp(m['end_sec'])}` ({int(round(m['duration']))}s)")
         if m["hook"]:
             lines.append(f"- **💬 Hook:** *\"{m['hook']}\"*")
+        if m["clip_summary"]:
+            lines.extend(["", "### Clip explanation", m["clip_summary"]])
+        if m["video_overview"]:
+            lines.extend(["", "### Full-video context", m["video_overview"]])
+        if m["clip_key_points"]:
+            lines.extend(["", "### Key points from the clip"])
+            lines.extend(f"- {point}" for point in m["clip_key_points"])
         if m.get("transcript"):
             lines.append(f"- **📝 Transcript:** *\"{m['transcript']}\"*")
         lines.append(f"- **🏷 Hashtags:** `{m['hashtags_string']}`")
