@@ -691,7 +691,7 @@ Respond with ONLY a raw JSON object matching this schema:
                     if any(w in ins_l for w in ["mrbeast", "hype", "energy", "fast"]):
                         suggested_style = "hype"
                     elif any(w in ins_l for w in ["cyber", "neon", "glow", "tech"]):
-                        suggested_style = "cyber"
+                        suggested_style = "neon_glow"
                     elif any(w in ins_l for w in ["clean", "amber", "editorial", "minimal"]):
                         suggested_style = "clean"
 
@@ -724,7 +724,7 @@ Respond with ONLY a raw JSON object matching this schema:
         if any(w in ins_lower for w in ["mrbeast", "hype", "energy", "fast"]):
             suggested_style = "hype"
         elif any(w in ins_lower for w in ["cyber", "neon", "glow", "tech"]):
-            suggested_style = "cyber"
+            suggested_style = "neon_glow"
         elif any(w in ins_lower for w in ["clean", "amber", "editorial", "minimal"]):
             suggested_style = "clean"
 

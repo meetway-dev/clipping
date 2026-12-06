@@ -1,4 +1,4 @@
-# ClipForge AI Studio
+# Hookline Studio (formerly ClipForge)
 
 Local-first video clipper. Python 3.13 on Windows: FastAPI (`app.py`) + `core/*` modules + vanilla JS SPA (`web/`, no build step) + SQLite + FFmpeg / faster-whisper / OpenCV / Ollama / Gemini. No Node, no ORM, no TypeScript.
 

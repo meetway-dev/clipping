@@ -7,6 +7,12 @@ import numpy as np
 
 from .config import BASE_DIR
 
+try:
+    # OpenCV's C++ warnings bypass Python and once landed inside the SQLite file.
+    cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
+except Exception:
+    pass
+
 class SmartFaceTracker:
     """
     Intelligent 16:9 to 9:16 Auto-Reframe Engine with Active Speaker Tracking.

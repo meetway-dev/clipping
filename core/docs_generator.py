@@ -86,6 +86,15 @@ def extract_clip_metadata(clip: Dict[str, Any], index: int = 1) -> Dict[str, Any
             "#Trending"
         ]
 
+    def _title_score(item: Any) -> float:
+        try:
+            return float(item.get("score")) if isinstance(item, dict) and item.get("score") is not None else -1.0
+        except (TypeError, ValueError):
+            return -1.0
+
+    viral_titles = sorted((t for t in titles if _title_score(t) >= 95), key=_title_score, reverse=True)
+    titles = (viral_titles or list(titles))[:4]
+
     hashtags_str = social_kit.get("hashtags_string") or " ".join(tags_list)
     transcript = clip.get("full_transcript") or clip.get("transcript") or ""
     top_caption = clip.get("top_caption") or social_kit.get("top_caption") or ""
@@ -244,15 +253,16 @@ def generate_session_docx(clips: List[Dict[str, Any]], session_title: str = "Hoo
             if m["titles"]:
                 doc_parts.append(
                     '<w:p><w:pPr><w:spacing w:before="60" w:after="40"/></w:pPr>'
-                    '<w:r><w:rPr><w:b/><w:sz w:val="20"/><w:color w:val="E65100"/></w:rPr><w:t>🔥 High-CTR Title Hooks:</w:t></w:r></w:p>'
+                    '<w:r><w:rPr><w:b/><w:sz w:val="20"/><w:color w:val="E65100"/></w:rPr><w:t>🔥 Viral Title Options (95+ score):</w:t></w:r></w:p>'
                 )
                 for t in m["titles"]:
                     t_type = t.get("type", "Hook") if isinstance(t, dict) else "Hook"
                     t_text = t.get("text", str(t)) if isinstance(t, dict) else str(t)
+                    t_score = f" — Score {t['score']}/100" if isinstance(t, dict) and t.get("score") is not None else ""
                     doc_parts.append(
                         '<w:p><w:pPr><w:ind w:left="360"/><w:spacing w:after="40"/></w:pPr>'
                         f'<w:r><w:rPr><w:b/><w:sz w:val="18"/><w:color w:val="E65100"/></w:rPr><w:t>• [{escape_xml(t_type)}] </w:t></w:r>'
-                        f'<w:r><w:rPr><w:sz w:val="18"/><w:color w:val="212121"/></w:rPr><w:t>{escape_xml(t_text)}</w:t></w:r></w:p>'
+                        f'<w:r><w:rPr><w:sz w:val="18"/><w:color w:val="212121"/></w:rPr><w:t>{escape_xml(t_text)}{escape_xml(t_score)}</w:t></w:r></w:p>'
                     )
 
             # Hashtags
@@ -281,6 +291,16 @@ def generate_session_docx(clips: List[Dict[str, Any]], session_title: str = "Hoo
                         '<w:p><w:pPr><w:ind w:left="360"/><w:spacing w:after="30"/></w:pPr>'
                         f'<w:r><w:rPr><w:sz w:val="18"/><w:color w:val="616161"/></w:rPr><w:t>{escape_xml(line)}</w:t></w:r></w:p>'
                     )
+
+            if m["transcript"]:
+                doc_parts.append(
+                    '<w:p><w:pPr><w:spacing w:before="120" w:after="40"/></w:pPr>'
+                    '<w:r><w:rPr><w:b/><w:sz w:val="20"/><w:color w:val="37474F"/></w:rPr><w:t>📝 Full Clip Transcript:</w:t></w:r></w:p>'
+                )
+                doc_parts.append(
+                    '<w:p><w:pPr><w:ind w:left="360"/><w:spacing w:after="60"/></w:pPr>'
+                    f'<w:r><w:rPr><w:sz w:val="18"/><w:color w:val="424242"/></w:rPr><w:t xml:space="preserve">{escape_xml(m["transcript"])}</w:t></w:r></w:p>'
+                )
 
             # Card Divider
             doc_parts.append(
@@ -447,8 +467,7 @@ def generate_clip_markdown(clip: Dict[str, Any]) -> str:
 
 def create_clip_docs_files(clip: Dict[str, Any], output_dir: Any, base_name: str) -> Dict[str, Any]:
     """
-    Creates and saves .docx, .txt, and .md files specifically for this single clip
-    inside its dedicated topic folder.
+    Creates the single .docx for this clip inside its dedicated topic folder.
     """
     from pathlib import Path
     out_dir = Path(output_dir)
@@ -457,26 +476,9 @@ def create_clip_docs_files(clip: Dict[str, Any], output_dir: Any, base_name: str
     paths = {}
     try:
         docx_path = out_dir / f"{base_name}_docs.docx"
-        docx_bytes = generate_clip_docx(clip)
-        docx_path.write_bytes(docx_bytes)
+        docx_path.write_bytes(generate_clip_docx(clip))
         paths["docx"] = str(docx_path)
     except Exception as e:
         print(f"[DocsGenerator Error] Single clip docx failed: {e}")
-
-    try:
-        txt_path = out_dir / f"{base_name}_docs.txt"
-        txt_content = generate_clip_text(clip)
-        txt_path.write_text(txt_content, encoding="utf-8")
-        paths["txt"] = str(txt_path)
-    except Exception as e:
-        print(f"[DocsGenerator Error] Single clip txt failed: {e}")
-
-    try:
-        md_path = out_dir / f"{base_name}_docs.md"
-        md_content = generate_clip_markdown(clip)
-        md_path.write_text(md_content, encoding="utf-8")
-        paths["md"] = str(md_path)
-    except Exception as e:
-        print(f"[DocsGenerator Error] Single clip md failed: {e}")
 
     return paths

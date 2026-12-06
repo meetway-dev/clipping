@@ -179,7 +179,7 @@ class TestTimelineEditor(unittest.TestCase):
             takeaways_thumb = list(clip_folder.glob("*_thumb_2.jpg"))
             self.assertTrue(len(editorial_thumb) > 0, "Editorial cover missing")
             self.assertTrue(len(takeaways_thumb) > 0, "Key-points cover missing")
-            self.assertFalse(list(clip_folder.glob("*_thumb_3.jpg")))
+            self.assertTrue(list(clip_folder.glob("*_thumb_3.jpg")), "Third cover missing")
 
             # Check docs files
             docx_files = list(clip_folder.glob("*_docs.docx"))

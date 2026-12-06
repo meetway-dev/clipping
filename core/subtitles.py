@@ -13,6 +13,7 @@ class SubtitleGenerator:
     4. Opus Clip-style Top Topic Headline Banners with series part badges.
     """
 
+    CAPTION_SIDE_MARGIN_PX = 130
     CAPTION_BASELINE_LIFT_PX = 120  # Lifts bottom captions further above the bottom edge
 
     # ASS alpha is inverted: &H00 = fully opaque, &HFF = fully transparent.
@@ -173,20 +174,6 @@ class SubtitleGenerator:
             "margin_v": 340,
             "uppercase": True
         },
-        "cyber": {
-            "name": "Cyber Neon",
-            "fontname": "Trebuchet MS",
-            "fontsize": 70,
-            "primary_color": "&H00F0F0F0",
-            "secondary_color": "&H00FFFF00",   # Electric Cyan
-            "outline_color": "&H00200020",
-            "back_color": "&H00FF0077",
-            "bold": 1,
-            "outline": 5.0,
-            "shadow": 4.0,
-            "margin_v": 340,
-            "uppercase": True
-        },
         "clean": {
             "name": "Clean Modern",
             "fontname": "Arial",
@@ -201,21 +188,6 @@ class SubtitleGenerator:
             "margin_v": 330,
             "uppercase": False
         },
-        "real_estate": {
-            "name": "Real Estate",
-            "fontname": "Arial",
-            "fontsize": 68,
-            "primary_color": "&H00FFFFFF",
-            "secondary_color": "&H00B0E66B",
-            "outline_color": "&H00111111",
-            "back_color": "&H70000000",
-            "bold": 1,
-            "outline": 3.0,
-            "shadow": 1.5,
-            "margin_v": 340,
-            "uppercase": False,
-            "words_per_batch": 3
-        },
         "viral_3d": {
             "name": "Viral 3D",
             "fontname": "Impact",
@@ -229,21 +201,6 @@ class SubtitleGenerator:
             "shadow": 7.0,
             "margin_v": 340,
             "uppercase": True
-        },
-        "gradient": {
-            "name": "Gradient Text",
-            "fontname": "Poppins",
-            "fontsize": 68,
-            "primary_color": "&H00FFFFFF",
-            "secondary_color": "&H00CE4DFF",
-            "outline_color": "&H00101010",
-            "back_color": "&H50000000",
-            "bold": 1,
-            "outline": 3.5,
-            "shadow": 2.0,
-            "margin_v": 340,
-            "uppercase": False,
-            "word_gradient": ["&H00CE4DFF", "&H00FF5C9B", "&H00FFD942", "&H004DB8FF"]
         },
         "slide_up": {
             "name": "Multiple Word Slide Up",
@@ -261,21 +218,6 @@ class SubtitleGenerator:
             "animation": "slide_up",
             "words_per_batch": 3
         },
-        "apple": {
-            "name": "Apple Style",
-            "fontname": "Arial",
-            "fontsize": 62,
-            "primary_color": "&H00FFFFFF",
-            "secondary_color": "&H00FFFFFF",
-            "outline_color": "&H70000000",
-            "back_color": "&H70000000",
-            "bold": 0,
-            "outline": 8.0,
-            "shadow": 0.0,
-            "margin_v": 360,
-            "uppercase": False,
-            "border_style": 3
-        },
         "pop": {
             "name": "Pop Animated",
             "fontname": "Anton",
@@ -291,50 +233,69 @@ class SubtitleGenerator:
             "uppercase": True,
             "animation": "pop"
         },
-        "highlighter": {
-            "name": "Text Highlighter",
-            "fontname": "Arial",
-            "fontsize": 64,
-            "primary_color": "&H00161616",
-            "secondary_color": "&H00161616",
-            "outline_color": "&H0000E5FF",
-            "back_color": "&H0000E5FF",
-            "bold": 1,
-            "outline": 9.0,
-            "shadow": 0.0,
-            "margin_v": 340,
-            "uppercase": False,
-            "border_style": 3
-        },
-        "shine": {
-            "name": "Shine Effect",
-            "fontname": "Poppins",
-            "fontsize": 68,
+        "bounce": {
+            "name": "Bounce Word",
+            "fontname": "Arial Black",
+            "fontsize": 74,
             "primary_color": "&H00FFFFFF",
             "secondary_color": "&H0000E5FF",
-            "outline_color": "&H00101010",
-            "back_color": "&H60000000",
+            "outline_color": "&H00000000",
+            "back_color": "&H80000000",
             "bold": 1,
-            "outline": 4.0,
-            "shadow": 3.0,
-            "margin_v": 340,
-            "uppercase": False,
-            "animation": "shine"
-        },
-        "flicker": {
-            "name": "Flicker Effect",
-            "fontname": "Trebuchet MS",
-            "fontsize": 68,
-            "primary_color": "&H00FFFFFF",
-            "secondary_color": "&H00FFFF00",
-            "outline_color": "&H00202020",
-            "back_color": "&H60000000",
-            "bold": 1,
-            "outline": 4.0,
+            "outline": 5.5,
             "shadow": 2.5,
             "margin_v": 340,
             "uppercase": True,
-            "animation": "flicker"
+            "active_word": "bounce",
+            "words_per_batch": 3
+        },
+        "one_word": {
+            "name": "One Word Punch",
+            "fontname": "Anton",
+            "fontsize": 104,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H0000E5FF",
+            "outline_color": "&H00000000",
+            "back_color": "&H80000000",
+            "bold": 1,
+            "outline": 6.5,
+            "shadow": 3.0,
+            "margin_v": 360,
+            "uppercase": True,
+            "animation": "pop",
+            "words_per_batch": 1
+        },
+        "typewriter": {
+            "name": "Word Reveal",
+            "fontname": "Poppins",
+            "fontsize": 70,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H0000E5FF",
+            "outline_color": "&H00101010",
+            "back_color": "&H70000000",
+            "bold": 1,
+            "outline": 4.5,
+            "shadow": 2.0,
+            "margin_v": 340,
+            "uppercase": False,
+            "active_word": "reveal",
+            "words_per_batch": 4
+        },
+        "neon_glow": {
+            "name": "Neon Glow",
+            "fontname": "Arial Black",
+            "fontsize": 72,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H00FF4DFF",
+            "outline_color": "&H00201020",
+            "back_color": "&H60000000",
+            "bold": 1,
+            "outline": 4.5,
+            "shadow": 0.0,
+            "margin_v": 340,
+            "uppercase": True,
+            "active_word": "glow",
+            "words_per_batch": 3
         },
         "premium_stack": {
             "name": "Premium Caption Stack",
@@ -354,7 +315,11 @@ class SubtitleGenerator:
             "stack_after": 2
         }
     }
-    STYLE_ALIASES = {"hype": "beast", "mrbeast": "beast"}
+    STYLE_ALIASES = {
+        "hype": "beast", "mrbeast": "beast", "cyber": "neon_glow", "flicker": "neon_glow",
+        "shine": "neon_glow", "real_estate": "clean", "apple": "clean", "gradient": "pop",
+        "highlighter": "bounce",
+    }
 
     # High-impact emotional and contextual keyword categories
     POWER_CATEGORIES = {
@@ -395,6 +360,48 @@ class SubtitleGenerator:
         if centiseconds >= 100:
             centiseconds = 99
         return f"{hours}:{minutes:02d}:{secs:02d}.{centiseconds:02d}"
+
+    @classmethod
+    def _active_word_lines(
+        cls,
+        batch: List[Dict[str, Any]],
+        batch_end: float,
+        style: Dict[str, Any],
+        enable_auto_emojis: bool,
+    ) -> List[tuple]:
+        mode = style["active_word"]
+        prim = style["primary_color"]
+        sec = style["secondary_color"]
+        lines = []
+        for active in range(len(batch)):
+            w_start = batch[active]["start"]
+            w_end = batch[active + 1]["start"] if active < len(batch) - 1 else batch_end
+            parts = []
+            for idx, info in enumerate(batch):
+                word = info["word"]
+                emph = info.get("emphasis") or {}
+                if enable_auto_emojis and emph.get("is_power") and emph.get("emoji"):
+                    word = f"{word} {{\\fnSegoe UI Emoji}}{emph['emoji']}{{\\fn{style['fontname']}}}"
+                color = emph.get("color") or sec
+                if mode == "reveal" and idx > active:
+                    parts.append(f"{{\\alpha&HFF&}}{word}{{\\alpha&H00&}}")
+                elif idx != active:
+                    parts.append(word)
+                elif mode == "bounce":
+                    parts.append(
+                        f"{{\\1c{color}\\fscx132\\fscy132\\t(0,110,\\fscx114\\fscy114)}}{word}"
+                        f"{{\\1c{prim}\\fscx100\\fscy100}}"
+                    )
+                elif mode == "glow":
+                    parts.append(
+                        f"{{\\1c{color}\\3c{color}\\blur8\\t(0,120,\\blur5)}}{word}"
+                        f"{{\\1c{prim}\\3c{style['outline_color']}\\blur0}}"
+                    )
+                else:
+                    parts.append(f"{{\\1c{color}\\fscy112\\t(0,90,\\fscy100)}}{word}{{\\1c{prim}}}")
+            entry = "{\\fscx92\\fscy92\\t(0,90,\\fscx100\\fscy100)}" if active == 0 else ""
+            lines.append((w_start, max(w_end, w_start + 0.08), entry + " ".join(parts)))
+        return lines
 
     @classmethod
     def _analyze_word_emphasis(cls, raw_word: str) -> Dict[str, Any]:
@@ -869,7 +876,7 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{style['fontname']},{caption_font_size},{style['primary_color']},{style['secondary_color']},{style['outline_color']},{style['back_color']},{style['bold']},{style.get('italic', 0)},0,0,100,100,{style.get('spacing', 2)},0,{style.get('border_style', 1)},{style['outline']},{style['shadow']},2,50,50,{active_margin_v},1
+Style: Default,{style['fontname']},{caption_font_size},{style['primary_color']},{style['secondary_color']},{style['outline_color']},{style['back_color']},{style['bold']},{style.get('italic', 0)},0,0,100,100,{style.get('spacing', 2)},0,{style.get('border_style', 1)},{style['outline']},{style['shadow']},2,{cls.CAPTION_SIDE_MARGIN_PX},{cls.CAPTION_SIDE_MARGIN_PX},{active_margin_v},1
 Style: TopicHeaderBg,Arial,20,&H{card_alpha}000000,&H{card_alpha}000000,&H{card_border_alpha}000000,&H00000000,0,0,0,0,100,100,0,0,1,1.2,0,7,0,0,0,1
 Style: TopicHeaderAccent,Arial,20,{tc_style['accent_bar']},{tc_style['accent_bar']},{tc_style['accent_bar']},&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
 Style: TopicHeader,{tc_style['fontname']},{header_font_size},{tc_style['hook_color']},{tc_style['body_color']},{tc_style['outline_color']},{tc_style.get('back_color', '&H00000000')},{tc_style.get('bold', 1)},0,0,0,100,100,0.2,0,1,{tc_style['outline']},{tc_style['shadow']},7,{text_left_px},0,{header_margin_v},1
@@ -967,6 +974,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             start_str = cls.format_timestamp(batch_start)
             end_str = cls.format_timestamp(batch_end)
 
+            if style.get("active_word"):
+                for w_start, w_end, w_text in cls._active_word_lines(batch, batch_end, style, enable_auto_emojis):
+                    events.append(
+                        f"Dialogue: 0,{cls.format_timestamp(w_start)},{cls.format_timestamp(w_end)},Default,,0,0,0,,{w_text}"
+                    )
+                continue
+
             karaoke_text_parts = []
             for w_idx, word_info in enumerate(batch):
                 # Calculate active duration until next word or word end to keep highlight perfectly synced
@@ -1025,13 +1039,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 animated_line = (
                     f"{{\\fscx72\\fscy72\\t(0,120,\\fscx112\\fscy112)"
                     f"\\t(120,210,\\fscx100\\fscy100)}}{batch_text}"
-                )
-            elif animation == "shine":
-                animated_line = f"{{\\blur3\\t(0,240,\\blur0)\\fscx98\\t(0,240,\\fscx100)}}{batch_text}"
-            elif animation == "flicker":
-                animated_line = (
-                    f"{{\\alpha&H80&\\t(0,55,\\alpha&H00&)\\t(95,135,\\alpha&H90&)"
-                    f"\\t(165,205,\\alpha&H00&)}}{batch_text}"
                 )
             elif animation == "premium_stack":
                 animated_line = f"{{\\fad(90,120)\\fscx96\\t(0,130,\\fscx100)}}{batch_text}"

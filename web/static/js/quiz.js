@@ -3,7 +3,7 @@ const QZ = {
   list: [], project: null, step: "input", options: null, voices: [], parse: null, job: null,
   filter: "all", dirty: false, saving: false, timers: {}, upload: null,
   pv: { t: 0, timeline: null, playing: false, busy: false, pending: null, url: "", mode: "frames", stamp: 0, last: 0 },
-  design: { url: "", busy: false, pending: false }
+  design: { url: "", thumb: "", busy: false, pending: false, ai: false, aiFor: null }
 };
 const QZ_STEPS = [["input", "Paste"], ["review", "Review"], ["design", "Design"], ["preview", "Preview"], ["export", "Export"]];
 const QZ_SAMPLE = `QUIZ TITLE: General Knowledge Challenge
@@ -114,7 +114,7 @@ function drawQuiz() {
       <input type="file" id="qzTxt" accept=".txt,text/plain" hidden>
       <input type="file" id="qzAsset" accept="image/png,image/jpeg,image/webp" hidden>
     </div>`);
-  if (QZ.step === "design") qzRefreshDesignFrame();
+  if (QZ.step === "design") { qzRefreshDesignFrame(); qzThumbAi(false); }
   if (QZ.step === "preview") qzEnterPreview();
 }
 
@@ -466,6 +466,8 @@ function qzAssetField(key, label) {
 
 function qzDesignHtml() {
   const s = QZ.project.settings;
+  const t = Object.assign(s.thumbnail ||= {}, { ...QZ.options.defaults.thumbnail, ...s.thumbnail });
+  const ar = `ar-${s.format.replace(":", "x")}`;
   const O = QZ.options;
   const group = QZ.tplGroup || "all";
   const chips = QZ_GROUPS.map(([v, l]) => `<button data-act="qz-tgroup" data-v="${v}" aria-pressed="${group === v}">${l}</button>`).join("");
@@ -529,17 +531,25 @@ function qzDesignHtml() {
           ${qzText("settings.outro_subtitle", "Final screen message")}
           ${qzText("settings.outro_cta", "Call to action")}
         </section>
+        <section class="qz-card"><div class="qz-card-head"><h3>Thumbnail</h3>
+          <button class="btn sm" data-act="qz-thumb-ai" ${QZ.design.ai || !t.enabled ? "disabled" : ""}>${ic("sparkles")}${QZ.design.ai ? "Writing…" : "Regenerate with AI"}</button></div>
+          ${qzCheck("settings.thumbnail.enabled", "Export a thumbnail with the video")}
+          ${t.enabled ? `${qzText("settings.thumbnail.badge", "Badge")}${qzText("settings.thumbnail.headline", "Headline")}${qzText("settings.thumbnail.subline", "Subline")}
+          <p class="qz-hint">AI writes viral copy by default. Edit any line; if the headline is empty at export, AI fills it in.</p>` : ""}
+        </section>
       </div>
       <aside class="qz-design-preview">
-        <div class="qz-stage ar-${s.format.replace(":", "x")}"><img id="qzDesignFrame" alt="Preview of question 1 at the answer reveal" ${QZ.design.url ? `src="${QZ.design.url}"` : ""}></div>
+        <div class="qz-stage ${ar}"><img id="qzDesignFrame" alt="Preview of question 1 at the answer reveal" ${QZ.design.url ? `src="${QZ.design.url}"` : ""}></div>
         <small>Question 1 at the answer reveal. Same renderer as the final video.</small>
+        ${t.enabled ? `<div class="qz-stage qz-tstage ${ar}"><img id="qzThumbFrame" alt="Thumbnail preview" ${QZ.design.thumb ? `src="${QZ.design.thumb}"` : ""}></div>
+        <small>Thumbnail. Exported as a JPG next to the MP4.</small>` : ""}
         <button class="btn primary" data-act="qz-step" data-step="preview">${ic("play")}Preview the video</button>
       </aside>
     </div>`;
 }
 
-async function qzFrameBlob(body) {
-  const r = await fetch(`/api/quiz/projects/${QZ.project.id}/frame`, {
+async function qzFrameBlob(body, kind = "frame") {
+  const r = await fetch(`/api/quiz/projects/${QZ.project.id}/${kind}`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ quiz: QZ.project.quiz, settings: QZ.project.settings, ...body })
   });
@@ -557,9 +567,30 @@ async function qzRefreshDesignFrame() {
     QZ.design.url = url;
     const img = $("#qzDesignFrame");
     if (img) img.src = url;
+    if (QZ.project.settings.thumbnail?.enabled) {
+      const turl = await qzFrameBlob({ width: 420 }, "thumbnail");
+      if (QZ.design.thumb) URL.revokeObjectURL(QZ.design.thumb);
+      QZ.design.thumb = turl;
+      const timg = $("#qzThumbFrame");
+      if (timg) timg.src = turl;
+    }
   } catch (err) { toast(err.message, "bad", "Preview failed"); }
   QZ.design.busy = false;
   if (QZ.design.pending) { QZ.design.pending = false; qzRefreshDesignFrame(); }
+}
+
+async function qzThumbAi(force) {
+  const P = QZ.project, t = P.settings.thumbnail;
+  if (!P.id || !t || QZ.design.ai || !t.enabled || (!force && (t.headline || QZ.design.aiFor === P.id))) return;
+  QZ.design.ai = true;
+  QZ.design.aiFor = P.id;
+  if (QZ.step === "design") drawQuiz();
+  try {
+    Object.assign(P.settings.thumbnail, await send(`/api/quiz/projects/${P.id}/thumbnail/ai`, { quiz: P.quiz }));
+    qzDirty(true);
+  } catch (err) { toast(err.message, "bad", "AI thumbnail failed"); }
+  QZ.design.ai = false;
+  if (QZ.step === "design" && QZ.project === P) drawQuiz();
 }
 
 /* ---------- Step 4: Preview */
@@ -731,7 +762,7 @@ function qzExportHtml() {
           ${row("Template", tpl?.label || s.template)}${row("Format", `${s.format} · ${w}×${h}`)}${row("Frame rate", `${s.fps} fps`)}
           ${row("Questions", String(P.quiz.questions.length))}${row("Countdown", `${s.timing.countdown}s`)}
           ${row("Length", dur ? `about ${fmt(dur)}${s.voice.enabled ? " + narration" : ""}` : "—")}
-          ${row("Voice", s.voice.enabled ? "On" : "Off")}${row("Music", music)}${row("Output", "MP4 · H.264 · AAC")}
+          ${row("Voice", s.voice.enabled ? "On" : "Off")}${row("Music", music)}${row("Output", "MP4 · H.264 · AAC")}${row("Thumbnail", s.thumbnail?.enabled ? "JPG" : "Off")}
         </div>
         <div class="qz-export-actions">
           <button class="btn primary" data-act="qz-render" data-preview="0" ${qzJobRunning() ? "disabled" : ""}>${ic("film")}${latest ? "Export again" : "Render MP4"}</button>
@@ -747,7 +778,9 @@ function qzExportHtml() {
         <div class="qz-export-actions">
           <button class="btn" data-act="qz-openfolder" data-i="${latest.i}">${ic("folder")}Open folder</button>
           <a class="btn" href="/api/quiz/projects/${P.id}/video?kind=export&i=${latest.i}" download>${ic("down")}Download MP4</a>
+          ${latest.thumbnail ? `<a class="btn" href="/api/quiz/projects/${P.id}/thumbnail?i=${latest.i}" download>${ic("down")}Download thumbnail</a>` : ""}
         </div>
+        ${latest.thumbnail ? `<div class="qz-stage qz-tstage ar-${String(latest.settings?.format || s.format).replace(":", "x")}"><img src="/api/quiz/projects/${P.id}/thumbnail?i=${latest.i}" alt="Exported thumbnail"></div>` : ""}
       </section>` : ""}
       ${exports.length > 1 ? `
       <section class="qz-card"><h3>Export history</h3>
@@ -951,6 +984,7 @@ async function quizAction(a, d, b, e) {
       return;
     }
     case "qz-render": qzRender(d.preview === "1"); return;
+    case "qz-thumb-ai": qzThumbAi(true); return;
     case "qz-cancel":
       if (!QZ.job) return;
       try { await send(`/api/quiz/jobs/${QZ.job.job_id}/cancel`, {}); } catch (err) { toast(err.message, "bad"); }
@@ -983,7 +1017,7 @@ document.addEventListener("input", e => {
     if (path === "raw_input") { const c = $("#qzCount"); if (c) c.textContent = `${v.length.toLocaleString()} characters · ${v ? v.split("\n").length : 0} lines`; }
     qzDirty(path.startsWith("settings"));
     if (el.type === "checkbox" || el.tagName === "SELECT") {
-      if (["settings.voice.enabled", "settings.audio.music", "settings.audio.sfx"].includes(path)) drawQuiz();
+      if (["settings.voice.enabled", "settings.audio.music", "settings.audio.sfx", "settings.thumbnail.enabled"].includes(path)) drawQuiz();
     }
     return;
   }

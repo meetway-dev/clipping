@@ -42,6 +42,12 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "tick": True,
         "sfx_volume": 0.6,
     },
+    "thumbnail": {
+        "enabled": True,
+        "headline": "",
+        "subline": "",
+        "badge": "",
+    },
     "background_image": "",
     "logo": "",
     "intro_title": "",
@@ -79,7 +85,7 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     for key, value in raw.items():
         if key in s and not isinstance(s[key], dict):
             s[key] = value
-    for group in ("timing", "voice", "audio"):
+    for group in ("timing", "voice", "audio", "thumbnail"):
         if isinstance(raw.get(group), dict):
             s[group].update({k: v for k, v in raw[group].items() if k in s[group]})
     if s["format"] not in FORMATS:
@@ -94,6 +100,9 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     s["audio"]["sfx_volume"] = _num(s["audio"]["sfx_volume"], 0.6, 0.0, 1.0)
     for flag in ("dim_incorrect", "show_explanation"):
         s[flag] = bool(s[flag])
+    s["thumbnail"]["enabled"] = bool(s["thumbnail"]["enabled"])
+    for k in ("headline", "subline", "badge"):
+        s["thumbnail"][k] = str(s["thumbnail"][k] or "")[:80]
     for text_key in ("intro_title", "intro_subtitle", "outro_title", "outro_subtitle", "outro_cta", "background_image", "logo", "template"):
         s[text_key] = str(s[text_key] or "")[:300]
     return s

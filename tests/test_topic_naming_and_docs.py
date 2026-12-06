@@ -324,3 +324,26 @@ if __name__ == "__main__":
     print("=" * 60)
     print("ALL TESTS PASSED SUCCESSFULLY! ✅")
     print("=" * 60)
+
+
+def test_clip_doc_keeps_top_four_95_plus_titles_and_full_transcript():
+    from core.docs_generator import extract_clip_metadata, generate_clip_docx
+    clip = {
+        "topic": "Sleep",
+        "full_transcript": "Every word the guest said about sleep debt.",
+        "social_kit": {"titles": [
+            {"type": "A", "text": "Low one", "score": 80},
+            {"type": "B", "text": "Best one", "score": 99},
+            {"type": "C", "text": "Second", "score": 97},
+            {"type": "D", "text": "Third", "score": 96},
+            {"type": "E", "text": "Fourth", "score": 95},
+            {"type": "F", "text": "Fifth", "score": 95},
+        ]},
+    }
+    titles = extract_clip_metadata(clip)["titles"]
+    assert [t["text"] for t in titles] == ["Best one", "Second", "Third", "Fourth"]
+    with zipfile.ZipFile(io.BytesIO(generate_clip_docx(clip))) as zf:
+        xml = zf.read("word/document.xml").decode("utf-8")
+    assert "Every word the guest said about sleep debt." in xml
+    assert "Low one" not in xml
+    assert "Score 99/100" in xml

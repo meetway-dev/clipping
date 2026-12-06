@@ -50,12 +50,10 @@ from core.ollama_manager import OllamaManager
 from core.clip_brief_agent import ClipBriefAgent
 from core.gdrive_manager import GoogleDriveManager
 from core.docs_generator import (
-    add_session_docs_to_zip,
     generate_session_docx,
     generate_session_text,
     generate_session_markdown,
     generate_clip_docx,
-    generate_clip_text,
     generate_clip_markdown,
     create_clip_docs_files
 )
@@ -74,6 +72,7 @@ from core.quiz.render import (
     cleanup as quiz_render_cleanup, kill_tree as kill_quiz_render, missing_answers as quiz_missing_answers,
     start_process as start_quiz_render_process,
 )
+from core.quiz.thumbnail import ai_copy as quiz_thumbnail_copy, render_thumbnail as render_quiz_thumbnail
 from core.quiz.tts import list_voices as list_quiz_voices, preview as preview_quiz_voice, warm as warm_quiz_voice
 
 # Initialize FastAPI Application
@@ -450,10 +449,10 @@ async def get_peakcut_status():
         "user": {"name": "Studio Director", "role": "admin", "is_admin": True},
         "ai": ai_payload,
         "styles": {
-            "bounce": "Hormozi (Bounce)",
+            "bounce": "Bounce Word",
             "hype": "MrBeast (Hype)",
             "clean": "Modern Clean",
-            "cyber": "Cyber Neon"
+            "neon_glow": "Neon Glow"
         },
         "layouts": {
             "blur": "Blurred fill",
@@ -599,11 +598,13 @@ def _resolve_video_source(source: Optional[str]) -> Optional[Path]:
                 cand_mp4 = v_dir / f"{s}.mp4"
                 if cand_mp4.exists() and cand_mp4.is_file():
                     return cand_mp4
-        for v_dir in [UPLOADS_DIR, TEMP_DIR, OUTPUTS_DIR]:
+        for v_dir in [UPLOADS_DIR, TEMP_DIR]:
             project_matches = list(v_dir.glob(f"*{s[:8]}*.mp4"))
             for match in project_matches:
                 if match.is_file():
                     return match
+        if proj:
+            return None
 
     # Fallback to any available video in uploads or temp
     for v_dir in [UPLOADS_DIR, TEMP_DIR]:
@@ -758,10 +759,12 @@ async def preview_layout_frame(
     bottom_pad_px = int(round(1920 * bottom_pct))
     available_h = max(100, 1920 - top_pad_px - bottom_pad_px)
 
+    lead = min(0.5, max(0.0, time_sec))
+    seek_start = time_sec - lead
     tracker = SmartFaceTracker()
     crop_filter, actual_layout = tracker.build_layout_filter(
         video_path=str(v_path),
-        start_sec=time_sec,
+        start_sec=seek_start,
         duration=2.0,
         layout_mode=layout,
         top_padding=top_padding,
@@ -790,7 +793,7 @@ async def preview_layout_frame(
             span = 1.6
             step = span / max(1, len(tokens))
             for i, w in enumerate(tokens):
-                w_start = time_sec + 0.05 + i * step
+                w_start = time_sec + i * step
                 cap_words.append({"word": w, "start": w_start, "end": w_start + step * 0.95})
 
         SubtitleGenerator.create_ass_file(
@@ -798,7 +801,7 @@ async def preview_layout_frame(
             output_path=ass_path,
             style_key=subtitle_style,
             words_per_batch=3,
-            clip_start_offset=time_sec,
+            clip_start_offset=seek_start,
             clip_duration=2.0,
             topic_headline=headline_title if show_banner else "",
             show_headline_banner=show_banner,
@@ -828,10 +831,11 @@ async def preview_layout_frame(
     out_jpg = TEMP_DIR / f"frame_{uuid.uuid4().hex[:8]}.jpg"
     cmd = [
         FFMPEG_PATH, "-y",
-        "-ss", f"{time_sec:.3f}",
+        "-ss", f"{seek_start:.3f}",
         "-i", str(v_path),
-        "-vframes", "1",
         *filter_args,
+        "-ss", f"{lead + 0.3:.3f}",
+        "-vframes", "1",
         "-f", "image2",
         "-c:v", "mjpeg",
         "-q:v", "2",
@@ -1145,33 +1149,36 @@ def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
         custom_tempo=float(custom_tempo) if custom_tempo is not None else None
     )
     
-    # Generate two matching cover styles from one copy pass.
+    # Generate three distinct covers: layout, copy angle, title and frame differ.
     thumb_path = OUTPUTS_DIR / f"{Path(out_filename).stem}.jpg"
     topic_val = hook_text or "HIGHLIGHT"
-    cover_copy = TikTokThumbnailDesigner.generate_ai_copy(
+    cover_copies = TikTokThumbnailDesigner.generate_ai_copy_variations(
         topic=topic_val,
         title=topic_val,
         hook=hook_text,
         transcript=" ".join(w.get("word", "") for w in words),
-        archetype="curiosity",
+        archetypes=[v[2] for v in TikTokThumbnailDesigner.COVER_VARIANTS],
     )
-    for suffix, cover_style in (("thumb_1", "clean_bold"), ("thumb_2", "clean_box")):
+    cover_titles = TikTokThumbnailDesigner.cover_titles(topic_val, hook_text)
+    for v_idx, (suffix, cover_style, cover_arch, cover_pos) in enumerate(TikTokThumbnailDesigner.COVER_VARIANTS):
         cover_variant = OUTPUTS_DIR / f"{Path(out_filename).stem}_{suffix}.jpg"
+        cover_copy = cover_copies.get(cover_arch) or {}
         try:
             TikTokThumbnailDesigner.create_tiktok_thumbnail(
                 video_path=str(rendered_path),
                 output_jpg_path=str(cover_variant),
                 topic=topic_val,
-                title=topic_val,
+                title=cover_titles[v_idx],
                 hook=hook_text,
                 transcript=" ".join(w.get("word", "") for w in words),
                 crop_filter=crop_filter,
                 source_clean_video=source_video,
-                timestamp_sec=start_sec + min(2.0, max(0.5, duration * 0.2)),
+                timestamp_sec=start_sec + max(0.5, duration * cover_pos),
+                frame_window_sec=max(1.5, duration * 0.3),
                 copy_data=cover_copy,
                 style=cover_style,
                 accent_color=cover_copy.get("accent_color", "#FFE600"),
-                archetype="curiosity",
+                archetype=cover_arch,
             )
         except Exception as te:
             print(f"[Thumbnail Warning] Remake {suffix} cover error: {te}")
@@ -1180,7 +1187,7 @@ def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
         shutil.copy2(str(first_cover), str(thumb_path))
     generated_cover_names = [
         f"{Path(out_filename).stem}_{suffix}.jpg"
-        for suffix in ("thumb_1", "thumb_2")
+        for suffix, *_ in TikTokThumbnailDesigner.COVER_VARIANTS
         if (OUTPUTS_DIR / f"{Path(out_filename).stem}_{suffix}.jpg").is_file()
     ]
 
@@ -1328,14 +1335,8 @@ def package_clips_into_zip(zf: zipfile.ZipFile, clips: List[Dict[str, Any]], ses
             try:
                 clip_docx = generate_clip_docx(clip)
                 zf.writestr(f"{zip_folder}/{stem}_docs.docx", clip_docx)
-                clip_txt = generate_clip_text(clip)
-                zf.writestr(f"{zip_folder}/{stem}_docs.txt", clip_txt.encode("utf-8"))
             except Exception as d_err:
                 print(f"[ZIP Packaging] Single clip doc error: {d_err}")
-
-    # Add full session documentation
-    if clips:
-        add_session_docs_to_zip(zf, clips, session_title=session_title)
 
 @app.get("/api/clips/{clip_id}/download-zip")
 async def download_single_clip_zip(clip_id: str):
@@ -2592,7 +2593,7 @@ def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(...)):
 
     source_video = proj.get("source_video")
     if not source_video or not Path(source_video).is_file():
-        for d in [UPLOADS_DIR, TEMP_DIR, OUTPUTS_DIR]:
+        for d in [UPLOADS_DIR, TEMP_DIR]:
             matches = list(d.glob(f"*{project_id[:8]}*.mp4"))
             for match in matches:
                 if match.is_file():
@@ -2885,20 +2886,18 @@ def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(...)):
             progress_job_id, progress_base + progress_span * 0.70, "Generating thumbnails",
             f"{clip_label}: creating cover images"
         )
-        cover_copy = TikTokThumbnailDesigner.generate_ai_copy(
+        cover_copies = TikTokThumbnailDesigner.generate_ai_copy_variations(
             topic=raw_topic,
             title=raw_topic,
             hook=hook_text,
             transcript=" ".join(w.get("word", "") for w in words),
-            archetype="curiosity",
+            archetypes=[v[2] for v in TikTokThumbnailDesigner.COVER_VARIANTS],
         )
-        # Create two distinct styles from one grounded copy pass.
-        thumb_configs = [
-            ("thumb_1", "clean_bold", "Bold headline cover"),
-            ("thumb_2", "clean_box", "Text box cover"),
-        ]
+        cover_titles = TikTokThumbnailDesigner.cover_titles(raw_topic, hook_text)
         generated_covers = []
-        for t_suffix, t_style, t_label in thumb_configs:
+        for v_idx, (t_suffix, t_style, t_arch, t_pos) in enumerate(TikTokThumbnailDesigner.COVER_VARIANTS):
+            t_label = t_style.replace("_", " ")
+            cover_copy = cover_copies.get(t_arch) or {}
             t_filename = f"{safe_topic_name}_{t_suffix}.jpg"
             t_folder_path = clip_dir / t_filename
             t_flat_path = OUTPUTS_DIR / t_filename
@@ -2907,16 +2906,17 @@ def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(...)):
                     video_path=str(rendered_path),
                     output_jpg_path=str(t_folder_path),
                     topic=raw_topic,
-                    title=raw_topic,
+                    title=cover_titles[v_idx],
                     hook=hook_text,
                     transcript=" ".join(w.get("word", "") for w in words),
                     crop_filter=crop_filter,
                     source_clean_video=source_video,
-                    timestamp_sec=start_sec + min(2.0, max(0.8, duration * 0.2)),
+                    timestamp_sec=start_sec + max(0.8, duration * t_pos),
+                    frame_window_sec=max(1.5, duration * 0.3),
                     copy_data=cover_copy,
                     style=t_style,
                     accent_color=cover_copy.get("accent_color", "#FFE600"),
-                    archetype="curiosity"
+                    archetype=t_arch,
                 )
                 if t_folder_path.exists():
                     shutil.copy2(str(t_folder_path), str(t_flat_path))
@@ -3584,6 +3584,44 @@ def quiz_frame(quiz_id: str, payload: Dict[str, Any] = Body(...)):
     return Response(content=buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+def _quiz_export_thumbnail(job_spec: Dict[str, Any]):
+    thumb = dict(job_spec["settings"]["thumbnail"])
+    settings = {**job_spec["settings"], "thumbnail": thumb}
+    if not thumb["headline"]:
+        thumb.update({k: v for k, v in quiz_thumbnail_copy(job_spec["quiz"]).items() if not thumb[k]})
+    return render_quiz_thumbnail(job_spec["quiz"], settings, Path(job_spec["assets_dir"]))
+
+
+@app.post("/api/quiz/projects/{quiz_id}/thumbnail")
+def quiz_thumbnail_preview(quiz_id: str, payload: Dict[str, Any] = Body(...)):
+    quiz, settings = _quiz_preview_input(quiz_id, payload)
+    try:
+        width = int(payload.get("width") or 540)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="width must be a number")
+    img = render_quiz_thumbnail(quiz, settings, QUIZ_DIR / quiz_id, min(width, 1080))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=85)
+    return Response(content=buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/quiz/projects/{quiz_id}/thumbnail/ai")
+def quiz_thumbnail_ai(quiz_id: str, payload: Dict[str, Any] = Body(default={})):
+    quiz, _ = _quiz_preview_input(quiz_id, payload)
+    return quiz_thumbnail_copy(quiz)
+
+
+@app.get("/api/quiz/projects/{quiz_id}/thumbnail")
+async def get_quiz_export_thumbnail(quiz_id: str, i: int = -1):
+    exports = _quiz_project_or_404(quiz_id)["exports"]
+    if not exports or not -len(exports) <= i < len(exports) or not exports[i].get("thumbnail"):
+        raise HTTPException(status_code=404, detail="Thumbnail not found")
+    path = Path(exports[i]["thumbnail"])
+    if OUTPUTS_DIR.resolve() not in path.resolve().parents or not path.is_file():
+        raise HTTPException(status_code=404, detail="Thumbnail not found")
+    return FileResponse(path, media_type="image/jpeg", filename=path.name)
+
+
 def _watch_quiz_render(job_id: str, proc: subprocess.Popen, job_spec: Dict[str, Any], job_file: Path):
     result = None
     error = None
@@ -3616,6 +3654,14 @@ def _watch_quiz_render(job_id: str, proc: subprocess.Popen, job_spec: Dict[str, 
             "created_at": time.time(), "duration": result["duration"], "width": result["width"], "height": result["height"],
             "fps": result["fps"], "settings": job_spec["settings"], "warnings": result.get("warnings", []),
         }
+        if not job_spec["preview"] and job_spec["settings"]["thumbnail"]["enabled"]:
+            _set_quiz_job(job_id, status="running", stage="Designing thumbnail", progress=99)
+            try:
+                thumb_path = Path(result["output"]).with_suffix(".jpg")
+                _quiz_export_thumbnail(job_spec).save(thumb_path, format="JPEG", quality=92)
+                export["thumbnail"] = str(thumb_path)
+            except Exception as exc:
+                export["warnings"] = export["warnings"] + [f"Thumbnail failed: {exc}"[:200]]
         if not job_spec["preview"]:
             HistoryManager.add_quiz_export(job_spec["quiz_id"], export)
         _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result=export)
@@ -4093,36 +4139,39 @@ def extract_custom_clip(payload: Dict[str, Any] = Body(...)):
         progress_cb=on_render_progress if progress_job_id else None
     )
 
-    # Generate two matching cover styles from one copy pass.
+    # Generate three distinct covers: layout, copy angle, title and frame differ.
     _set_editor_render_progress(
         progress_job_id, 90, "Creating chapter cover",
-        "Designing two matching covers and a social caption"
+        "Designing three distinct covers and a social caption"
     )
     thumb_path = OUTPUTS_DIR / f"{Path(out_filename).stem}.jpg"
-    cover_copy = TikTokThumbnailDesigner.generate_ai_copy(
+    cover_copies = TikTokThumbnailDesigner.generate_ai_copy_variations(
         topic=custom_title,
         title=custom_title,
         hook=chapter_hook,
         transcript=full_text,
-        archetype="curiosity",
+        archetypes=[v[2] for v in TikTokThumbnailDesigner.COVER_VARIANTS],
     )
-    for suffix, cover_style in (("thumb_1", "clean_bold"), ("thumb_2", "clean_box")):
+    cover_titles = TikTokThumbnailDesigner.cover_titles(custom_title, chapter_hook)
+    for v_idx, (suffix, cover_style, cover_arch, cover_pos) in enumerate(TikTokThumbnailDesigner.COVER_VARIANTS):
         cover_variant = OUTPUTS_DIR / f"{Path(out_filename).stem}_{suffix}.jpg"
+        cover_copy = cover_copies.get(cover_arch) or {}
         try:
             TikTokThumbnailDesigner.create_tiktok_thumbnail(
                 video_path=str(rendered_path),
                 output_jpg_path=str(cover_variant),
                 topic=custom_title,
-                title=custom_title,
+                title=cover_titles[v_idx],
                 hook=chapter_hook,
                 transcript=full_text,
                 crop_filter=crop_filter,
                 source_clean_video=source_video,
-                timestamp_sec=start_sec + min(2.0, max(0.5, duration * 0.2)),
+                timestamp_sec=start_sec + max(0.5, duration * cover_pos),
+                frame_window_sec=max(1.5, duration * 0.3),
                 copy_data=cover_copy,
                 style=cover_style,
                 accent_color=cover_copy.get("accent_color", "#FFE600"),
-                archetype="curiosity",
+                archetype=cover_arch,
             )
         except Exception as te:
             print(f"[Thumbnail Warning] Custom clip {suffix} cover error: {te}")
@@ -4131,7 +4180,7 @@ def extract_custom_clip(payload: Dict[str, Any] = Body(...)):
         shutil.copy2(str(first_cover), str(thumb_path))
     generated_cover_names = [
         f"{Path(out_filename).stem}_{suffix}.jpg"
-        for suffix in ("thumb_1", "thumb_2")
+        for suffix, *_ in TikTokThumbnailDesigner.COVER_VARIANTS
         if (OUTPUTS_DIR / f"{Path(out_filename).stem}_{suffix}.jpg").is_file()
     ]
 

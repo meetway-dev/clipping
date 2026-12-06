@@ -4,16 +4,14 @@ from core.subtitles import SubtitleGenerator
 
 
 REFERENCE_STYLE_FONTS = {
-    "real_estate": "Arial",
     "viral_3d": "Impact",
-    "gradient": "Poppins",
     "slide_up": "Anton",
-    "apple": "Arial",
     "pop": "Anton",
-    "highlighter": "Arial",
-    "shine": "Poppins",
-    "flicker": "Trebuchet MS",
     "premium_stack": "Arial Black",
+    "bounce": "Arial Black",
+    "one_word": "Anton",
+    "typewriter": "Poppins",
+    "neon_glow": "Arial Black",
 }
 
 
@@ -47,8 +45,9 @@ def test_reference_caption_styles_render_with_their_own_ass_style(tmp_path, styl
     [
         ("slide_up", r"\move(540,"),
         ("pop", r"\fscx72"),
-        ("shine", r"\blur3"),
-        ("flicker", r"\alpha&H80&"),
+        ("bounce", r"\fscx132"),
+        ("neon_glow", r"\blur8"),
+        ("typewriter", r"\alpha&HFF&"),
         ("premium_stack", r"\N"),
     ],
 )
@@ -58,15 +57,28 @@ def test_animated_caption_styles_emit_their_effects(tmp_path, style_key, effect)
     assert effect in content
 
 
-def test_gradient_and_highlighter_styles_use_distinct_visual_treatments(tmp_path):
-    gradient = _render_style(tmp_path, "gradient")
-    highlighter = _render_style(tmp_path, "highlighter")
-    highlighter_style = next(line for line in highlighter.splitlines() if line.startswith("Style: Default,"))
+def test_active_word_styles_emit_one_event_per_word(tmp_path):
+    content = _render_style(tmp_path, "bounce")
+    lines = [line for line in content.splitlines() if line.startswith("Dialogue: 0,")]
 
-    assert r"\2c&H00CE4DFF" in gradient
-    assert r"\2c&H00FF5C9B" in gradient
-    assert r"\2c&H00FFD942" in gradient
-    assert highlighter_style.split(",")[15] == "3"
+    assert len(lines) == 4
+    assert lines[1].count(r"\fscx132") == 1
+
+
+def test_one_word_style_shows_a_single_word_per_line(tmp_path):
+    content = _render_style(tmp_path, "one_word")
+    lines = [line for line in content.splitlines() if line.startswith("Dialogue: 0,")]
+
+    assert len(lines) == 4
+
+
+@pytest.mark.parametrize("legacy", ["cyber", "shine", "flicker", "gradient", "apple", "highlighter", "real_estate"])
+def test_removed_styles_fall_back_to_a_kept_style(tmp_path, legacy):
+    content = _render_style(tmp_path, legacy)
+
+    assert SubtitleGenerator.STYLE_ALIASES[legacy] in SubtitleGenerator.STYLES
+    assert "Style: Default,Impact," not in content
+    assert "Dialogue: 0," in content
 
 
 def test_legacy_mrbeast_style_alias_still_renders_as_beast(tmp_path):

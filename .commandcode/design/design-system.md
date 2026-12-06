@@ -1,42 +1,41 @@
-# ClipForge Design System
+# Hookline Design System
 
-Extracted from `web/static/css/style.css` `:root` (line 6). Every token below is a real CSS
-custom property that components actually reference. Do not introduce raw hex values in new
-components — use these.
+Product name is **Hookline** (rebranded from ClipForge on 2026-12-07). Internal code names
+(`ClipForgePipeline`, loggers, env vars, the "ClipForge Clips" Drive folder default) were kept on purpose.
+Tokens live in the last `:root` of `web/static/css/style.css` ("Hookline brand" section), which wins over
+the older `:root` blocks above it. Do not introduce raw hex values in new components.
 
-## Palette
-
-Warm dark frame + clean white canvas. Brand is warm orange, not the generic blue-violet.
+## Palette: ink frame, clean canvas, electric lime
 
 | Token | Value | Role |
 |---|---|---|
-| `--brand` | `#FF8B33` | Primary action, active state, focus ring |
-| `--brand-press` | `#E66E18` | Primary button hover/active |
-| `--brand-ink` | `#21150E` | Text **on** brand orange (7.2:1). Use instead of white — white on brand is only 2.34:1 |
-| `--brand-soft` | `#FFF3EB` | Tinted surface for selected/active chips |
-| `--brand-line` | `#F0BC96` | Selection border |
-| `--brand-deep` | `#8F3A05` | Icons/labels on `--brand-soft` (6.4:1) |
-| `--frame` | `#18120E` | Sidebar background |
-| `--frame-2` | `#261D18` | Sidebar card / hover |
-| `--frame-text` | `#F8F3EF` | Sidebar text (15.2:1) |
-| `--frame-dim` | `#C8BCB4` | Sidebar secondary text (8.7:1) |
-| `--bg` | `#FFFFFF` | Main canvas |
-| `--muted` | `#F6F2EE` | Card/input/panel surface |
-| `--line` | `#DDD4CD` | Primary divider |
-| `--line-2` | `#8A7D74` | Input boundary (4.0:1) |
-| `--text` | `#1E1612` | Primary ink (16.2:1) |
-| `--dim` | `#52463E` | Secondary body text (7.6:1) |
-| `--faint` | `#66584F` | Placeholders, subdued (5.2:1) |
-| `--good` | `#0C7748` | Success |
-| `--bad` | `#C22530` | Error |
+| `--brand` | `#C5F23A` | Primary button fill, active state, accents **on dark** |
+| `--brand-press` | `#AEDB1F` | Primary hover |
+| `--brand-ink` | `#101311` | Text on lime (always) |
+| `--brand-soft` | `#F3FADF` | Selected/active tint on light |
+| `--brand-line` | `#CDE88A` | Selection border on light |
+| `--brand-deep` | `#3D5A00` | Accent **text/icons on light** (lime text on white is unreadable) |
+| `--focus` | `#5C8A00` | Focus ring |
+| `--frame` / `--frame-2` | `#101311` / `#1B1F1C` | Sidebar, dark panels |
+| `--frame-text` / `--frame-dim` | `#F2F5F1` / `#A3ABA5` | Text on dark |
+| `--bg` / `--surface` / `--muted` | `#F6F7F5` / `#FFFFFF` / `#F4F6F3` | Canvas, cards, inputs |
+| `--line` / `--line-2` | `#E3E7E2` / `#8C948E` | Dividers / input borders |
+| `--text` / `--dim` / `--faint` | `#101311` / `#48514B` / `#5F6862` | Ink ramp |
+| `--good` / `--bad` | `#0C7748` / `#C22530` | Status |
+
+Tint rgba for lime on either surface: `rgba(132, 184, 18, a)`.
+
+## Context text tokens (use in JS inline styles)
+
+`--brand-text`, `--soft-text`, `--strong-text` resolve to dark-on-light values by default and to
+lime / `--frame-dim` / `--frame-text` inside dark containers (`.side`, `.timeline-studio-dialog`,
+`.cc-studio-root`, `.clip-preview-dialog`, `.stage`, `.toast`, dark editor cards). Use them instead of
+`var(--brand)` or literal light greys for text in templates, so the same markup reads on either surface.
 
 ## Contrast rule (hard)
 
-Orange is a **light-warm** hue. Anything on `--brand` must use `--brand-ink`, never `#fff`.
-Checklist for new components:
-- Primary button: `background: var(--brand); color: var(--brand-ink)`
-- Icon bubble on tint: `background: var(--brand-soft); color: var(--brand-deep)`
-- Success/done badges: use `#0B6E45` or darker, not `#0F8A57`, when white text sits on them.
+Lime is a very light hue. On lime use `--brand-ink`. For accent text on light surfaces use `--brand-deep`.
+`tests/test_color_contrast_wcag.py` checks the token pairs.
 
 ## Radii
 
@@ -58,7 +57,7 @@ secondary 11–12.5px, headings 15–16px, section titles 16px/700.
 ## Motion
 
 `.15–.2s ease` for hover/color, `.32s ease` for the composer drawer's `grid-template-rows`.
-Reduced-motion is not yet handled anywhere — gap to close.
+Reduced-motion is handled globally in the Hookline section.
 
 ## Component rules learned in this pass
 
@@ -83,15 +82,15 @@ Reduced-motion is not yet handled anywhere — gap to close.
 - ~~Thumbnail studio contrast FAILs~~ **Fixed.** `.preview-render-btn`, `.tt-verified` now use
   `--brand-ink` on brand; `.tt-avatar span` uses `#C81E2B`.
 - ~~`.cap-look-gradient b` gradient text~~ **Still present.** Needs a named decision.
-- ~~No `prefers-reduced-motion`~~ **Still open.**
+- ~~No `prefers-reduced-motion`~~ **Fixed** (Hookline section).
 - No OKLCH: the palette is ~860 hex values, so lightness steps are not perceptually even.
 
 ## Editor (`cc-*`) token contract
 
-The timeline studio must use the same ramp as the rest of the product:
-- Surfaces: `#18120E` root, `#261D18` panels, `#33261F` raised, `#2B2119` wells.
-- Text: `#F8F3EF` primary, `#C8BCB4` secondary, `#D4C5BA` tertiary.
-- Accent: `--brand` `#FF8B33` with `--brand-ink` text — never white on orange.
-- Generated clip blocks: `#5B4433 → #33261F` gradient, `#FFB978` when active.
-- Hit targets: transport ≥38px, speed buttons ≥32px.
-- Primary buttons are solid `--brand`; no gradients, no glow shadows.
+The timeline studio uses the ink ramp:
+- Surfaces: `#101311` root, `#1B1F1C` panels, `#262B27` raised, `#202421` wells.
+- Text: `#F2F5F1` primary, `#A3ABA5` secondary, `#B9C0BA` tertiary.
+- Accent: `--brand` lime with `--brand-ink` text.
+- Generated clip blocks: ink gradient, `#D7F77E` when active.
+- Hit targets: transport >=38px, speed buttons >=32px.
+- Primary buttons are solid `--brand`; no gradients, no glow shadows. No warm (orange/brown) hues anywhere.

@@ -1195,7 +1195,8 @@ class TikTokThumbnailDesigner:
         copy_data: Optional[Dict[str, Any]] = None,
         style: str = "editorial_premium",
         accent_color: str = "#FFE600",
-        archetype: str = "curiosity"
+        archetype: str = "curiosity",
+        frame_window_sec: float = 45.0
     ) -> Path:
         """
         Creates the Universal Premium AI Podcast Thumbnail (1080x1920):
@@ -1223,7 +1224,7 @@ class TikTokThumbnailDesigner:
             video_path=str(sample_vid),
             output_frame_path=str(temp_speaker_frame),
             start_sec=max(0.0, timestamp_sec - 1.0),
-            duration=45.0,
+            duration=frame_window_sec,
             crop_filter=crop_filter
         )
         if (
@@ -1277,7 +1278,7 @@ class TikTokThumbnailDesigner:
                 copy_data["pill_badge"] = concept_info.get("pill_badge", "ATTENTION")
 
         # 4. Render Master Composition (Top Infographic vs Viral Split vs Editorial Master)
-        if style in ("clean_bold", "clean_box"):
+        if style in ("clean_bold", "clean_box", "clean_dark"):
             cover_words, cover_highlight = cls._clean_cover_headline(copy_data, title=title, hook=hook)
             cls._render_clean_cover_composition(
                 base_frame_path=str(temp_speaker_frame),
@@ -2627,6 +2628,27 @@ class TikTokThumbnailDesigner:
             highlight = set(keep)
         return words, highlight
 
+    COVER_VARIANTS = (
+        ("thumb_1", "clean_bold", "curiosity", 0.2),
+        ("thumb_2", "clean_box", "warning", 0.45),
+        ("thumb_3", "clean_dark", "formula", 0.7),
+    )
+
+    @staticmethod
+    def cover_titles(primary: str, hook: str = "", candidates: Optional[List[Any]] = None) -> List[str]:
+        pool = [primary]
+        for item in candidates or []:
+            pool.append(item.get("hook") or item.get("text") if isinstance(item, dict) else item)
+        pool.append(hook)
+        seen, titles = set(), []
+        for text in pool:
+            text = " ".join(str(text or "").split())
+            if text and text.lower() not in seen:
+                seen.add(text.lower())
+                titles.append(text)
+        titles = titles or ["Podcast highlight"]
+        return [titles[i % len(titles)] for i in range(3)]
+
     @classmethod
     def _render_clean_cover_composition(
         cls,
@@ -2645,7 +2667,8 @@ class TikTokThumbnailDesigner:
         base = ImageEnhance.Color(base).enhance(1.1)
         canvas = base.convert("RGBA")
 
-        is_box = variant == "clean_box"
+        is_box = variant in ("clean_box", "clean_dark")
+        is_dark = variant == "clean_dark"
         font_file = FONTS_DIR / ("Poppins-ExtraBold.ttf" if is_box else "Anton-Regular.ttf")
         tokens = [w.upper() for w in words] if not is_box else list(words)
         max_w = 940 if is_box else 960
@@ -2666,7 +2689,7 @@ class TikTokThumbnailDesigner:
         ascent, descent = font.getmetrics()
         line_h = int((ascent + descent) * (1.02 if is_box else 0.92))
         block_h = line_h * len(lines)
-        top_y = 330
+        top_y = 1180 if is_dark else 330
         face = frame_meta.get("best_face") if isinstance(frame_meta, dict) else None
         if isinstance(face, dict) and not frame_meta.get("is_dual"):
             try:
@@ -2698,7 +2721,7 @@ class TikTokThumbnailDesigner:
             dark.putalpha(shade)
             canvas = Image.alpha_composite(canvas, dark)
 
-        accent = (254, 44, 85) if is_box else (255, 221, 0)
+        accent = (254, 44, 85) if is_box and not is_dark else (255, 221, 0)
         text_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         shadow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         draw = ImageDraw.Draw(text_layer)
@@ -2713,11 +2736,11 @@ class TikTokThumbnailDesigner:
                 pad_x, pad_y = 34, 14
                 box = (x - pad_x, y - pad_y + descent * 0.25, x + line_w + pad_x, y + line_h + pad_y - descent * 0.35)
                 sdraw.rounded_rectangle((box[0], box[1] + 10, box[2], box[3] + 10), radius=26, fill=(0, 0, 0, 110))
-                draw.rounded_rectangle(box, radius=26, fill=(255, 255, 255, 255))
+                draw.rounded_rectangle(box, radius=26, fill=(14, 14, 14, 228) if is_dark else (255, 255, 255, 255))
             for i in line:
                 tok = tokens[i]
                 if is_box:
-                    fill = accent if i in highlight else (17, 17, 17)
+                    fill = accent if i in highlight else ((255, 255, 255) if is_dark else (17, 17, 17))
                     draw.text((x, y), tok, font=font, fill=fill)
                 else:
                     fill = accent if i in highlight else (255, 255, 255)

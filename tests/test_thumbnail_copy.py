@@ -437,7 +437,7 @@ def test_clean_covers_render_without_filler_labels(monkeypatch, tmp_path):
     assert words == ["Why", "easy", "runs", "make", "you", "faster"]
     assert len(highlight) == 1
     outputs = []
-    for style in ("clean_bold", "clean_box"):
+    for style in ("clean_bold", "clean_box", "clean_dark"):
         out = tmp_path / f"{style}.jpg"
         TikTokThumbnailDesigner.create_tiktok_thumbnail(
             video_path="unused.mp4",
@@ -451,3 +451,12 @@ def test_clean_covers_render_without_filler_labels(monkeypatch, tmp_path):
         outputs.append(np.asarray(Image.open(out).convert("RGB")))
     assert all(image.shape == (1920, 1080, 3) for image in outputs)
     assert not np.array_equal(outputs[0], outputs[1])
+    assert not np.array_equal(outputs[1], outputs[2])
+
+
+def test_cover_titles_give_each_cover_its_own_text():
+    titles = TikTokThumbnailDesigner.cover_titles(
+        "Easy runs build speed", "You are running too hard", [{"hook": "Easy runs build speed"}, {"hook": "Slow miles win races"}]
+    )
+    assert titles == ["Easy runs build speed", "Slow miles win races", "You are running too hard"]
+    assert len(set(TikTokThumbnailDesigner.cover_titles("Only one"))) == 1

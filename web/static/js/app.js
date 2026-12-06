@@ -8,21 +8,19 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const CAPTION_STYLE_OPTIONS = [
   { id: "hormozi", label: "Hormozi Impact", lead: "ALEX", accent: "HORMOZI", font: "Impact, 'Arial Black', sans-serif", fontSize: 76, color: "#FFFFFF", accentColor: "#FFE500" },
+  { id: "bounce", label: "Bounce Word", lead: "EVERY", accent: "WORD", font: "'Arial Black', Impact, sans-serif", fontSize: 74, color: "#FFFFFF", accentColor: "#FFE500", animated: true },
+  { id: "one_word", label: "One Word Punch", lead: "ONE", accent: "WORD", font: "Anton, 'Arial Black', sans-serif", fontSize: 104, color: "#FFFFFF", accentColor: "#FFE500", batch: 1, animated: true },
+  { id: "typewriter", label: "Word Reveal", lead: "WORD", accent: "REVEAL", font: "Poppins, sans-serif", fontSize: 70, color: "#FFFFFF", accentColor: "#FFE500", batch: 4, reveal: true, animated: true },
+  { id: "neon_glow", label: "Neon Glow", lead: "NEON", accent: "GLOW", font: "'Arial Black', Impact, sans-serif", fontSize: 72, color: "#FFFFFF", accentColor: "#FF4DFF", animated: true },
   { id: "hype", label: "MrBeast Glow", lead: "MRBEAST", accent: "NEON", font: "Anton, 'Arial Black', sans-serif", fontSize: 72, color: "#FFFFFF", accentColor: "#00FF66" },
-  { id: "cyber", label: "Cyber Synth", lead: "CYBER", accent: "NEON", font: "Geist, sans-serif", fontSize: 70, color: "#00E5FF", accentColor: "#FF007F" },
-  { id: "clean", label: "Clean Modern", lead: "CLEAN", accent: "MODERN", font: "Poppins, sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#FFB800" },
-  { id: "real_estate", label: "Real Estate", lead: "OPEN", accent: "HOUSES", font: "Arial, sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#6BE6B0" },
+  { id: "pop", label: "Pop Animated", lead: "MAKE", accent: "NOISE", font: "Anton, 'Arial Black', sans-serif", fontSize: 72, color: "#FFFFFF", accentColor: "#FF4DCE", animated: true },
+  { id: "slide_up", label: "Slide Up", lead: "WORDS", accent: "RISE", font: "Anton, 'Arial Black', sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#FFE500", animated: true },
   { id: "viral_3d", label: "Viral 3D", lead: "GO", accent: "BIG", font: "Impact, 'Arial Black', sans-serif", fontSize: 78, color: "#FFFFFF", accentColor: "#FFE500" },
-  { id: "gradient", label: "Gradient Text", lead: "FIND", accent: "FOCUS", font: "Poppins, sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#FF4DCE" },
-  { id: "slide_up", label: "Multiple Word Slide Up", lead: "WORDS", accent: "RISE", font: "Anton, 'Arial Black', sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#FFE500" },
-  { id: "apple", label: "Apple Style", lead: "SIMPLE", accent: "WORDS", font: "Arial, sans-serif", fontSize: 62, color: "#FFFFFF", accentColor: "#FFFFFF" },
-  { id: "pop", label: "Pop Animated", lead: "MAKE", accent: "NOISE", font: "Anton, 'Arial Black', sans-serif", fontSize: 72, color: "#FFFFFF", accentColor: "#FF4DCE" },
-  { id: "highlighter", label: "Text Highlighter", lead: "KEY", accent: "POINT", font: "Arial, sans-serif", fontSize: 68, color: "#161616", accentColor: "#161616" },
-  { id: "shine", label: "Shine Effect", lead: "CATCH", accent: "LIGHT", font: "Poppins, sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#FFE500" },
-  { id: "flicker", label: "Flicker Effect", lead: "STAY", accent: "READY", font: "Trebuchet MS, sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#00E5FF" },
-  { id: "premium_stack", label: "Premium Caption Stack", lead: "STAY", accent: "CURIOUS", font: "Impact, 'Arial Black', sans-serif", fontSize: 74, color: "#FFFFFF", accentColor: "#FFE500" }
+  { id: "premium_stack", label: "Premium Stack", lead: "STAY", accent: "CURIOUS", font: "Impact, 'Arial Black', sans-serif", fontSize: 74, color: "#FFFFFF", accentColor: "#FFE500", animated: true },
+  { id: "clean", label: "Clean Modern", lead: "CLEAN", accent: "MODERN", font: "Poppins, sans-serif", fontSize: 68, color: "#FFFFFF", accentColor: "#FFB800" }
 ];
-const normalizeCaptionStyleId = styleId => ["beast", "mrbeast"].includes(styleId) ? "hype" : styleId;
+const LEGACY_CAPTION_STYLES = { beast: "hype", mrbeast: "hype", cyber: "neon_glow", flicker: "neon_glow", shine: "neon_glow", real_estate: "clean", apple: "clean", gradient: "pop", highlighter: "bounce" };
+const normalizeCaptionStyleId = styleId => LEGACY_CAPTION_STYLES[styleId] || styleId;
 const CAPTION_PREVIEW_SCRIPT = "Start with one small change. Take a short walk after meals, drink water, and protect your sleep. Simple habits, repeated daily, can improve how you feel and help you build lasting health.";
 const CAPTION_PREVIEW_MAX_SECONDS = 15;
 const CAPTION_PREVIEW_WORDS = CAPTION_PREVIEW_SCRIPT.match(/\S+/g) || [];
@@ -98,30 +96,16 @@ const fmt = s => {
 const fmtLen = s => fmt(s);
 const fmtK = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : n;
 
-const CREATOR_STORAGE_KEY = "clipforge.creators.v1";
-function loadSavedCreators() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(CREATOR_STORAGE_KEY) || "[]");
-    if (!Array.isArray(saved)) return [];
-    return saved.filter(c => c && typeof c.id === "string" && c.id !== "all" && typeof c.name === "string" && c.name.trim())
-      .map(c => ({ id: c.id, name: c.name.trim(), channel: String(c.channel || "").replace(/^@/, "").trim() }));
-  } catch {
-    return [];
-  }
-}
-
 /* ============================================================ Global App State */
 const S = {
-  view: "library",   // 'overview', 'library' (/app/videos), 'settings', 'usage', or 'c:<creator_id>'
-  ctab: "clips",      // creator tab: clips, setup, activity
+  view: "library",
   stab: "ai",         // settings tab: ai, apps, speech, storage
   jobs: [],
-  creators: [{ id: "all", name: "Main Studio", channel: "" }, ...loadSavedCreators()],
   accounts: [],
   status: {
     user: { name: "Studio Director", role: "admin" },
     ai: { ready: false, provider: "Ollama (on this machine)", model: "qwen3.5:4b", processing_mode: "maximum_quality" },
-    styles: { bounce: "Hormozi (Bounce)", hype: "MrBeast (Hype)", clean: "Modern Clean", cyber: "Cyber Neon" },
+    styles: { bounce: "Bounce Word", hype: "MrBeast (Hype)", clean: "Modern Clean", neon_glow: "Neon Glow" },
     layouts: { fit_canvas: "Fit Full Video (Hook + Captions)", face_center: "Smart Face Center", gameplay: "Active speaker tracking", split: "Split screen (Host/Guest)", blur: "Blurred fill", crop: "Fill screen" }
   },
   gdrive: { connected: false, email: "", folder_name: "ClipForge Clips", has_credentials: false },
@@ -288,15 +272,11 @@ function drawShell() {
 
   put($("#nav"),
     `<h4><span>Clipping</span></h4>` +
-    navItem("overview", navIc("home", "overview"), "Home") +
-    navItem("library", navIc("film", "library"), "All videos", workingBadge) +
-    `<h4><span>Studios</span></h4>` +
-    navItem("quiz", ic("quiz"), "Quiz Studio") +
-    `<h4><span>Assistant</span></h4>` +
-    navItem("chat", ic("bolt"), "AI Chat") +
-    `<h4><span>Creators</span></h4>` +
-    S.creators.map(c => navItem("c:" + c.id, `<span class="avatar">${esc(c.name.slice(0, 1).toUpperCase())}</span>`, c.name)).join("") +
-    `<button class="nav-item" data-act="newcreator" title="New creator">${ic("plusc")}<span class="label">New creator</span></button>`
+    navItem("overview", navIc("home", "overview"), "New project") +
+    navItem("library", navIc("film", "library"), "Projects", workingBadge) +
+    navItem("chat", ic("bolt"), "AI Assistant") +
+    `<h4><span>Quiz</span></h4>` +
+    navItem("quiz", ic("quiz"), "Quiz Studio")
   );
   put($("#menuBtn"), ic("menu"));
   put($("#collapseBtn"), ic("arrowr"));
@@ -326,21 +306,14 @@ function drawShell() {
           <span>AI Engine, Pipeline, Apps</span>
         </span>
       </button>
-      <button class="icon-btn bell" data-act="bell" title="System Status">${ic("bell")}</button>
     </div>`
   );
 
-  let title = { overview: "Home", library: "All videos", chat: "AI Chat", settings: "Settings", quiz: "Quiz Studio" }[S.view] || "Creator Studio";
-  let sub = S.view === "overview" ? "Start a new clip or pick up where you left off." : "Every video you have clipped.";
+  let title = { overview: "Clip Studio", library: "Projects", chat: "AI Assistant", settings: "Settings", quiz: "Quiz Studio" }[S.view] || "Clip Studio";
+  let sub = S.view === "overview" ? "Import a video, let AI find the best moments, then edit and export." : "Every clipping project: in progress, finished and failed.";
   if (S.view === "chat") sub = "Brainstorm hooks, scripts, and clip ideas.";
   if (S.view === "quiz") sub = "Turn a pasted quiz into an animated countdown video.";
   if (S.view === "settings") sub = "AI models, Google Drive, publishing, and storage.";
-  if (S.view.startsWith("c:")) {
-    const creator = S.creators.find(c => c.id === S.view.slice(2));
-    title = creator ? creator.name : "Creator Studio";
-    sub = creator && creator.channel ? `@${creator.channel} · ${creator.name}` : `${creator?.name || "Creator"} · Clips & activity`;
-  }
-
   put($("#title"), `<span>${esc(title)}</span>`);
   put($("#subtitle"), esc(sub));
 
@@ -362,7 +335,6 @@ function drawShell() {
 const ROUTES = { overview: "", library: "videos", chat: "chat", settings: "settings", quiz: "quiz" };
 function pathFor(v, tab) {
   if (v === "settings") return "/app/settings" + (tab ? "/" + tab : "");
-  if (v.startsWith("c:")) return "/app/creator/" + encodeURIComponent(v.slice(2));
   return "/app" + (ROUTES[v] ? "/" + ROUTES[v] : "");
 }
 
@@ -380,14 +352,6 @@ function routeFromPath(pathname) {
     return { view: "settings", tab: tabs.has(tab) ? tab : "ai" };
   }
 
-  const creatorMatch = path.match(/^\/app\/creator\/([^/]+)$/);
-  if (creatorMatch) {
-    try {
-      return { view: `c:${decodeURIComponent(creatorMatch[1])}` };
-    } catch {
-      return null;
-    }
-  }
   return null;
 }
 
@@ -411,11 +375,15 @@ function go(v, tab, { historyMode = "push" } = {}) {
     </section>` : "";
 
   if (v === "overview") view.innerHTML = `<div id="ov"></div>`;
-  else if (v === "library") view.innerHTML = `<div id="jobs"></div>`;
+  else if (v === "library") view.innerHTML = `
+    <div class="job-filter">
+      <div id="jobtabs" class="job-tabs" role="tablist"></div>
+      <input id="jobq" type="search" placeholder="Search projects" aria-label="Search projects" value="${esc(S.jq || "")}">
+    </div>
+    <div id="jobs"></div>`;
   else if (v === "chat") view.innerHTML = `<div id="chatview"></div>`;
   else if (v === "settings") view.innerHTML = `<div id="sform"></div>`;
   else if (v === "quiz") view.innerHTML = `<div id="quizview"></div>`;
-  else if (v.startsWith("c:")) view.innerHTML = `<div id="creatorView"></div>`;
   else view.innerHTML = `<div id="add"></div><div id="jobs"></div>`;
 
   if ($("#add")) drawAdd(v === "overview" ? "hero" : "compact");
@@ -429,10 +397,7 @@ function go(v, tab, { historyMode = "push" } = {}) {
 
 function navigateToCurrentLocation() {
   const route = routeFromPath(location.pathname);
-  const creatorExists = route?.view?.startsWith("c:")
-    ? S.creators.some(c => c.id === route.view.slice(2))
-    : true;
-  if (!route || !creatorExists) {
+  if (!route) {
     go("library", undefined, { historyMode: "replace" });
     return;
   }
@@ -440,6 +405,38 @@ function navigateToCurrentLocation() {
 }
 
 window.addEventListener("popstate", navigateToCurrentLocation);
+
+/* ============================================================ TikTok Screen Overlay */
+const TIKTOK_UI_SVG = `<svg class="tk-ui" viewBox="0 0 1080 1920" preserveAspectRatio="none" aria-hidden="true">
+  <defs>
+    <linearGradient id="tkTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>
+    <linearGradient id="tkBot" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".45"/></linearGradient>
+  </defs>
+  <rect width="1080" height="240" fill="url(#tkTop)"/>
+  <rect y="1480" width="1080" height="440" fill="url(#tkBot)"/>
+  <g font-family="-apple-system, Segoe UI, Roboto, sans-serif" font-weight="700" fill="#fff" text-anchor="middle">
+    <text x="440" y="132" font-size="38" fill-opacity=".65">Following</text>
+    <text x="650" y="132" font-size="38">For You</text>
+    <rect x="618" y="152" width="64" height="6" rx="3"/>
+    <circle cx="1002" cy="118" r="24" fill="none" stroke="#fff" stroke-width="6"/><path d="M1019 135 l20 20" stroke="#fff" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="1002" cy="900" r="50" fill="#d9d9d9" stroke="#fff" stroke-width="4"/>
+    <circle cx="1002" cy="952" r="20" fill="#FE2C55"/><path d="M1002 942 v20 M992 952 h20" stroke="#fff" stroke-width="5"/>
+    <path d="M1002 1105 l-44 -44 a26 26 0 0 1 44 -36 a26 26 0 0 1 44 36 z"/><text x="1002" y="1158" font-size="30">248K</text>
+    <path d="M960 1258 a42 38 0 1 1 22 33 l-26 12 z"/><text x="1002" y="1338" font-size="30">1,842</text>
+    <path d="M976 1390 h52 v76 l-26 -20 l-26 20 z"/><text x="1002" y="1510" font-size="30">42K</text>
+    <path d="M1048 1580 l-40 -38 v22 c-40 0 -62 18 -70 52 c16 -20 36 -26 70 -26 v22 z"/><text x="1002" y="1660" font-size="30">14K</text>
+    <circle cx="1002" cy="1760" r="44" fill="#222" stroke="#555" stroke-width="14"/>
+  </g>
+  <g font-family="-apple-system, Segoe UI, Roboto, sans-serif" fill="#fff">
+    <text x="40" y="1700" font-size="40" font-weight="700">@yourhandle</text>
+    <text x="40" y="1760" font-size="34">Your post caption #fyp</text>
+    <text x="40" y="1830" font-size="32">♫ original sound</text>
+  </g>
+</svg>`;
+const TIKTOK_SAFE_SVG = `<svg class="tk-safe" viewBox="0 0 1080 1920" preserveAspectRatio="none" aria-hidden="true">
+  <path fill-rule="evenodd" fill="#FE2C55" fill-opacity=".22" d="M0 0H1080V1920H0Z M60 108V1600H960V108Z"/>
+  <rect x="60" y="108" width="900" height="1492" fill="none" stroke="#FE2C55" stroke-width="4" stroke-dasharray="18 12"/>
+</svg>`;
 
 /* ============================================================ Composer Add Bar */
 const DRAFT = {
@@ -571,61 +568,22 @@ function drawAdd(variant) {
       </div>
 
       <!-- Settings, one job at a time -->
-      <div class="composer-opts" inert data-panel="style">
+      <div class="composer-opts" inert data-panel="${DRAFT.workflowMode === "custom" ? "style" : "ai"}">
         <div class="composer-opts-inner">
-        <div class="composer-settings-intro">
-          <strong id="composerSettingsTitle">Look</strong>
-          <span id="composerSettingsDescription">Captions, color, and branding. Frame and sound are in the other tabs.</span>
-        </div>
-        <div class="opt-tabs" role="tablist" aria-label="Clip settings">
-          <button type="button" class="opt-tab on" role="tab" data-act="optpanel" data-panel="style" aria-selected="true">Look</button>
-          <button type="button" class="opt-tab" role="tab" data-act="optpanel" data-panel="frame" aria-selected="false">Frame</button>
-          <button type="button" class="opt-tab" role="tab" data-act="optpanel" data-panel="sound" aria-selected="false">Sound</button>
-          <button type="button" class="opt-tab workflow-auto-tab" role="tab" data-act="optpanel" data-panel="ai" aria-selected="false">AI</button>
-        </div>
-        <div class="og">
-          <div class="ob opt-panel workflow-auto-setting" data-panel="ai">
-            <div class="ot">Spoken language</div>
-            <input type="hidden" id="o_lang" value="en">
-            <div class="seg" role="group" aria-label="Spoken language" aria-describedby="languageHelp">
-              <button type="button" data-seg="o_lang" data-v="en" aria-pressed="true">English<small>English transcription</small></button>
-              <button type="button" data-seg="o_lang" data-v="auto" aria-pressed="false">Auto-Detect<small>Let Whisper identify it</small></button>
-            </div>
-            <p class="language-help" id="languageHelp">English when you know the language. Auto-Detect when you do not. This only changes the transcription hint.</p>
+        <div class="opt-head">
+          <div class="opt-tabs" role="tablist" aria-label="Clip settings">
+            <button type="button" class="opt-tab workflow-auto-tab" role="tab" data-act="optpanel" data-panel="ai" aria-selected="false">Clips</button>
+            <button type="button" class="opt-tab" role="tab" data-act="optpanel" data-panel="style" aria-selected="false">Captions</button>
+            <button type="button" class="opt-tab" role="tab" data-act="optpanel" data-panel="frame" aria-selected="false">Frame</button>
+            <button type="button" class="opt-tab" role="tab" data-act="optpanel" data-panel="sound" aria-selected="false">Look &amp; sound</button>
           </div>
-
-          <div class="ob wide options-compact opt-panel workflow-auto-setting" data-panel="ai">
-            <div class="ot">Clips</div>
-            <div class="nsteps">
-              <div class="nstep">
-                <span>How many</span>
-                <div class="ctl">
-                  <button type="button" data-step="o_max" data-d="-1">${ic("minus")}</button>
-                  <input id="o_max" type="number" min="1" max="20" step="1" value="5">
-                  <button type="button" data-step="o_max" data-d="1">${ic("plus")}</button>
-                </div>
-              </div>
-              <div class="nstep">
-                <span>Shortest</span>
-                <div class="ctl">
-                  <button type="button" data-step="o_min" data-d="-5">${ic("minus")}</button>
-                  <input id="o_min" type="number" min="10" max="300" step="5" value="60"><i>s</i>
-                  <button type="button" data-step="o_min" data-d="5">${ic("plus")}</button>
-                </div>
-              </div>
-              <div class="nstep">
-                <span>Longest</span>
-                <div class="ctl">
-                  <button type="button" data-step="o_maxlen" data-d="-5">${ic("minus")}</button>
-                  <input id="o_maxlen" type="number" min="15" max="600" step="5" value="90"><i>s</i>
-                  <button type="button" data-step="o_maxlen" data-d="5">${ic("plus")}</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Quick Duration Targets -->
+          <p class="opt-desc"><strong id="composerSettingsTitle" hidden></strong><span id="composerSettingsDescription"></span></p>
+        </div>
+        <div class="opt-body">
+        <div class="og">
+          <section class="ob wide opt-panel workflow-auto-setting" data-panel="ai">
+            <div class="ot">Clip length</div>
             <div class="dur-presets">
-              <span>Length target</span>
               <div>
                 <button type="button" class="dur-preset-btn" data-act="setdurpreset" data-min="30" data-max="60">30–60s</button>
                 <button type="button" class="dur-preset-btn on" data-act="setdurpreset" data-min="60" data-max="90">60–90s</button>
@@ -633,466 +591,268 @@ function drawAdd(variant) {
                 <button type="button" class="dur-preset-btn" data-act="setdurpreset" data-min="70" data-max="300">Long story</button>
               </div>
             </div>
-          </div>
-
-          <div class="ob wide options-compact opt-panel workflow-auto-setting" data-panel="ai">
-            <label class="f">AI processing mode
-              <select id="o_ai_mode">
-                <option value="fast" ${aiMode === "fast" ? "selected" : ""}>Fast — primary model only</option>
-                <option value="balanced" ${aiMode === "balanced" ? "selected" : ""}>Balanced — review top candidates</option>
-                <option value="maximum_quality" ${aiMode === "maximum_quality" ? "selected" : ""}>Maximum Quality — review and semantic deduplication</option>
-              </select>
-              <span class="hint">AI analysis uses assigned installed models in sequence; rendering and Faster-Whisper are unchanged.</span>
-            </label>
-          </div>
-
-          <!-- Caption Styles Selection -->
-          <div class="ob wide options-compact opt-panel" data-panel="style">
-            <div class="ot cap-head">
-              <div class="caption-style-heading">
-                <span>Caption style</span>
-                <button type="button" class="btn sm caption-preview-open-btn" data-act="opencaptionpreview" aria-label="Preview caption styles">
-                  ${ic("play")}Preview captions
-                </button>
+            <div class="nsteps">
+              <div class="nstep">
+                <span>Number of clips</span>
+                <div class="ctl">
+                  <button type="button" data-step="o_max" data-d="-1" aria-label="Fewer clips">${ic("minus")}</button>
+                  <input id="o_max" type="number" min="1" max="20" step="1" value="5" aria-label="Number of clips">
+                  <button type="button" data-step="o_max" data-d="1" aria-label="More clips">${ic("plus")}</button>
+                </div>
               </div>
-              <label><input type="checkbox" id="o_captions" checked>Generate animated captions</label>
+              <div class="nstep">
+                <span>Shortest</span>
+                <div class="ctl">
+                  <button type="button" data-step="o_min" data-d="-5" aria-label="Shorter minimum">${ic("minus")}</button>
+                  <input id="o_min" type="number" min="10" max="300" step="5" value="60" aria-label="Shortest clip in seconds"><i>s</i>
+                  <button type="button" data-step="o_min" data-d="5" aria-label="Longer minimum">${ic("plus")}</button>
+                </div>
+              </div>
+              <div class="nstep">
+                <span>Longest</span>
+                <div class="ctl">
+                  <button type="button" data-step="o_maxlen" data-d="-5" aria-label="Shorter maximum">${ic("minus")}</button>
+                  <input id="o_maxlen" type="number" min="15" max="600" step="5" value="90" aria-label="Longest clip in seconds"><i>s</i>
+                  <button type="button" data-step="o_maxlen" data-d="5" aria-label="Longer maximum">${ic("plus")}</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="ob opt-panel workflow-auto-setting" data-panel="ai">
+            <div class="ot">Spoken language</div>
+            <input type="hidden" id="o_lang" value="en">
+            <div class="seg" role="group" aria-label="Spoken language" aria-describedby="languageHelp">
+              <button type="button" data-seg="o_lang" data-v="en" aria-pressed="true">English</button>
+              <button type="button" data-seg="o_lang" data-v="auto" aria-pressed="false">Auto-detect</button>
+            </div>
+            <small class="setting-help" id="languageHelp">Pick Auto-detect if the video is not in English.</small>
+          </section>
+
+          <section class="ob opt-panel workflow-auto-setting" data-panel="ai">
+            <label class="f">AI review
+              <select id="o_ai_mode">
+                <option value="fast" ${aiMode === "fast" ? "selected" : ""}>Fast</option>
+                <option value="balanced" ${aiMode === "balanced" ? "selected" : ""}>Balanced</option>
+                <option value="maximum_quality" ${aiMode === "maximum_quality" ? "selected" : ""}>Best quality</option>
+              </select>
+            </label>
+            <small class="setting-help">Best quality double-checks picks and removes near-duplicates. Slower.</small>
+          </section>
+
+          <section class="ob wide opt-panel" data-panel="style">
+            <div class="ot cap-head">
+              <label><input type="checkbox" id="o_captions" checked>Animated captions</label>
             </div>
             <input type="hidden" id="o_style" value="clean">
             <div class="tiles3 caption-style-tiles" role="group" aria-label="Caption styles">
               ${captionStyleTiles}
             </div>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)">
-              <div>
-                <div style="font-size:12.5px;font-weight:700;color:var(--text)">Top Explanatory Caption Style</div>
-                <small class="setting-help">AI reads the whole clip transcript to craft engaging top captions; lengthy captions smoothly overlap the video.</small>
-              </div>
-              <select id="o_top_caption_style" style="min-width:210px" onchange="if(typeof updateComposerCaptionPreview==='function') updateComposerCaptionPreview();">
-                <option value="tiktok_box" selected>TikTok white box</option>
-                <option value="tiktok_dark">TikTok dark box</option>
-                <option value="tiktok_bold">Bold outline (all caps)</option>
-                <option value="editorial_glass">Editorial Glass Card (Gold)</option>
-                <option value="neon_cinema">Neon Cinema Card (Cyan)</option>
-                <option value="clean_light">Clean Editorial Light</option>
-                <option value="bold_impact">Bold Floating Text</option>
-              </select>
-            </div>
-          </div>
+          </section>
 
-          <!-- Video Layout Tiles -->
-          <div class="ob wide options-gallery opt-panel" data-panel="frame">
-            <div class="ot" style="display:flex;justify-content:space-between;align-items:center">
-              <span>Camera layout & framing</span>
-              <span style="font-size:11.5px;font-weight:400;color:var(--soft-text)">Opus Clip & Submagic Framing</span>
+          <section class="ob opt-panel" data-panel="style">
+            <label class="f">Headline style
+              <select id="o_top_caption_style" onchange="if(typeof updateComposerCaptionPreview==='function') updateComposerCaptionPreview();">
+                <option value="tiktok_box" selected>White box</option>
+                <option value="tiktok_dark">Dark box</option>
+                <option value="tiktok_bold">Bold outline</option>
+                <option value="editorial_glass">Glass card</option>
+                <option value="neon_cinema">Neon card</option>
+                <option value="clean_light">Clean light</option>
+                <option value="bold_impact">Floating text</option>
+              </select>
+            </label>
+            <small class="setting-help">The AI-written headline at the top of each clip.</small>
+          </section>
+
+          <section class="ob opt-panel" data-panel="style">
+            <label class="sw"><input type="checkbox" id="o_emojis" checked aria-describedby="o_emojis_help"><span>Emojis &amp; keyword colors</span></label>
+            <small class="setting-help" id="o_emojis_help">Colors key words and adds matching emojis in captions.</small>
+          </section>
+
+          <details class="ob wide opt-panel opt-more" data-panel="style">
+            <summary>Caption size &amp; position</summary>
+            <div class="opt-fields">
+              <label class="opt-field">Font size
+                <span class="opt-num"><input type="number" id="o_caption_size_num" min="56" max="96" step="2" value="76"><i>px</i></span>
+              </label>
+              <label class="opt-field">Distance from bottom
+                <input type="range" id="o_caption_lift" min="80" max="1000" step="10" value="460">
+                <span class="opt-num"><input type="number" id="o_caption_lift_num" min="80" max="1000" step="10" value="460"><i>px</i></span>
+              </label>
+              <label class="opt-field">Headline from top
+                <input type="range" id="o_headline_top" min="80" max="320" step="2" value="180">
+                <span class="opt-num"><input type="number" id="o_headline_top_num" min="80" max="320" step="2" value="180"><i>px</i></span>
+              </label>
             </div>
+            <input type="hidden" id="o_caption_size" value="76">
+            <input type="hidden" id="o_caption_size_customized" value="0">
+            <input type="hidden" id="o_caption_lift_customized" value="1">
+            <input type="hidden" id="o_headline_top_customized" value="1">
+          </details>
+
+          <section class="ob wide opt-panel" data-panel="frame">
+            <div class="ot">Layout</div>
             <input type="hidden" id="o_layout" value="gameplay">
-            <div class="tiles-layout" role="group">
-              <button type="button" class="tile-o" data-seg="o_layout" data-v="fit_canvas" aria-pressed="false">
-                <span class="lay-prev fit"><span class="ph"><i></i></span></span>
-                <b>Fit Full Video</b>
-                <span style="font-size:10.5px;color:var(--soft-text);margin-top:-2px">Top Hook + Captions (Uncropped)</span>
+            <div class="tiles-layout" role="group" aria-label="Layout">
+              <button type="button" class="tile-o" data-seg="o_layout" data-v="gameplay" aria-pressed="true">
+                <span class="lay-prev"><span class="ph"><i style="left:2px;right:2px;height:18px"></i></span></span>
+                <b>Follow speaker</b><small>Tracks whoever talks</small>
               </button>
               <button type="button" class="tile-o" data-seg="o_layout" data-v="face_center" aria-pressed="false">
                 <span class="lay-prev face"><span class="ph"><i></i></span></span>
-                <b>Smart Face Center</b>
-                <span style="font-size:10.5px;color:var(--soft-text);margin-top:-2px">Dead-Center Face Lock</span>
-              </button>
-              <button type="button" class="tile-o" data-seg="o_layout" data-v="gameplay" aria-pressed="true">
-                <span class="lay-prev"><span class="ph"><i style="left:2px;right:2px;height:18px"></i></span></span>
-                <b>Speaker Track</b>
-                <span style="font-size:10.5px;color:var(--soft-text);margin-top:-2px">YuNet 0.25s Whip Cut</span>
+                <b>Center face</b><small>Locks on one face</small>
               </button>
               <button type="button" class="tile-o" data-seg="o_layout" data-v="split" aria-pressed="false">
                 <span class="lay-prev split"><span class="ph"><i></i></span></span>
-                <b>Split Screen</b>
-                <span style="font-size:10.5px;color:var(--soft-text);margin-top:-2px">Host + Guest Stack</span>
+                <b>Split screen</b><small>Two speakers stacked</small>
+              </button>
+              <button type="button" class="tile-o" data-seg="o_layout" data-v="fit_canvas" aria-pressed="false">
+                <span class="lay-prev fit"><span class="ph"><i></i></span></span>
+                <b>Fit whole video</b><small>No cropping</small>
               </button>
               <button type="button" class="tile-o" data-seg="o_layout" data-v="blur" aria-pressed="false">
                 <span class="lay-prev"><span class="ph"><i></i></span></span>
-                <b>Blurred Fill</b>
-                <span style="font-size:10.5px;color:var(--soft-text);margin-top:-2px">Classic Ambience</span>
+                <b>Blurred fill</b><small>Full video, blurred edges</small>
               </button>
               <button type="button" class="tile-o" data-seg="o_layout" data-v="crop" aria-pressed="false">
                 <span class="lay-prev crop"><span class="ph"><i style="top:0;height:100%;transform:none"></i></span></span>
-                <b>Center Crop</b>
-                <span style="font-size:10.5px;color:var(--soft-text);margin-top:-2px">Direct 9:16 Full Cut</span>
+                <b>Center crop</b><small>Simple 9:16 cut</small>
               </button>
             </div>
+          </section>
 
-            <!-- Customizable Fit Canvas Controls (Expands when Fit Canvas is selected) -->
-            <details id="fit_canvas_options" class="fit-opt-details">
-              <summary>Canvas spacing &amp; layout distribution <span>Advanced</span></summary>
-              <div class="fit-opt-card">
-              <div style="display:flex;justify-content:space-between;align-items:center">
-                <span style="font-size:12.5px;font-weight:700;color:var(--text)">Canvas Spacing & Layout Distribution</span>
-                <span id="o_top_space_val" style="font-size:13px;font-weight:800;color:var(--brand-text)">450px Top Spacing</span>
-              </div>
-              
-              <div class="preset-row">
-                <span style="font-size:11px;color:var(--soft-text);align-self:center">Presets:</span>
-                <button type="button" class="preset-btn" data-act="settopspace" data-val="450">450px (Balanced)</button>
-                <button type="button" class="preset-btn" data-act="settopspace" data-val="320">320px (Hook Compact)</button>
-                <button type="button" class="preset-btn" data-act="settopspace" data-val="550">550px (Spacious Hook)</button>
-                <button type="button" class="preset-btn" data-act="settopspace" data-val="656">656px (Centered)</button>
-              </div>
-
-              <div style="display:flex;gap:12px;align-items:center">
-                <span style="font-size:11px;color:var(--soft-text)">Compact (150px)</span>
-                <input type="range" id="o_top_space" min="150" max="800" step="10" value="450" style="flex:1"
-                  oninput="document.getElementById('o_top_space_val').textContent = this.value + 'px Top Spacing'">
-                <span style="font-size:11px;color:var(--soft-text)">Spacious (800px)</span>
-              </div>
-
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px">
-                <label class="f" style="margin:0">
-                  <span class="ot" style="margin:0 0 4px">Background canvas style</span>
-                  <select id="o_canvas_bg">
-                    <option value="solid_black" selected>Studio Black (#0B0D0C) — 100% Solid Clean</option>
-                    <option value="heavy_blur">Ultra-Heavy Ambient Blur (100% Vignette)</option>
-                  </select>
-                </label>
-                <div style="font-size:11.5px;color:var(--soft-text);line-height:1.45;padding:4px 0">
-                  <b style="color:var(--brand-text)">✨ Layout Benefits:</b> 100% uncropped widescreen video (zero side crop!). Bold Topic Hook sits in top canvas; Submagic captions sit in bottom canvas.
-                </div>
-              </div>
-              </div>
-            </details>
-
-            <!-- Safe Area & Spacing Controls + Real-Time TikTok 9:16 Layout Preview -->
-            <details class="composer-preview-details">
-              <summary>Preview &amp; safe-area controls <span>Advanced</span></summary>
-              <div class="ob wide composer-preview-section" id="composer_preview_section">
-              <div class="composer-preview-header">
-                <div style="display:flex;align-items:center;gap:10px">
-                  <div class="preview-icon-box">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M3 15h18"/></svg>
-                  </div>
-                  <div>
-                    <div style="display:flex;align-items:center;gap:8px">
-                      <span style="font-size:14px;font-weight:800;color:var(--text);letter-spacing:-0.01em">TikTok-Style Preview · 1080 × 1920 (9:16)</span>
-                      <span class="preview-live-badge"><span class="live-pulse-dot"></span>Real-Time Framing</span>
-                    </div>
-                    <div style="font-size:11.5px;color:var(--dim);margin-top:2px">Adjust safe areas and text placement; TikTok interface overlays can vary by device and placement.</div>
-                    </div>
-                  </div>
-                <div style="display:flex;gap:8px;align-items:center">
-                  <button type="button" class="btn sm preview-tt-toggle-btn" data-act="togglecomposertiktok" id="btn_toggle_tiktok_ui">
-                    <span class="tt-toggle-dot"></span>Toggle TikTok UI
-                  </button>
-                  <button type="button" class="btn sm preview-render-btn" data-act="rendercomposerframe">
-                    ${ic("film")}📸 Render Exact Frame
-                  </button>
-                </div>
-              </div>
-
-              <div class="composer-preview-grid">
-                <!-- 9:16 Smartphone Mockup Stage -->
-                <div class="preview-stage-col">
-                  <div class="tiktok-phone-mockup" id="composerPhoneMockup">
-                    <div class="phone-dynamic-island"><span class="island-lens"></span><span class="island-mic"></span></div>
-
-                    <div class="preview-banner-wrap" id="composerPreviewBanner">
-                      <span class="preview-banner-viral-pill style-editorial_glass"><b class="banner-hook-line">Why Deep Sleep Clears Brain Waste:</b><span class="banner-body-line">Slow-wave sleep flushes metabolic toxins out while you rest.</span></span>
-                    </div>
-
-                    <!-- Top Safe Area Overlay -->
-                    <div class="safe-pad-zone top" id="composerPadTop" style="height:0%;display:none">
-                      <span class="pad-zone-tag" id="composerTagTop"><span class="tag-dot"></span>Top Safe Area: 0%</span>
-                    </div>
-
-                    <!-- Active Video Framing Center: Bounded by Top & Bottom Safe Areas -->
-                    <div class="stage-active-center" id="composerActiveCenter" style="top:0%;height:100%">
-                      <video id="composerVideo" autoplay muted loop playsinline style="display:none;width:100%;height:100%;object-fit:cover"></video>
-                      <img id="composerImage" src="/brand/demo-clean.jpg" alt="Preview Frame" style="width:100%;height:100%;object-fit:cover">
-                      <div class="preview-caption-wrap" id="composerPreviewCaptions">
-                        <span class="preview-caption-chip">VIRAL <b style="color:#FFE500">&nbsp;CAPTIONS 🔥</b></span>
-                      </div>
-                    </div>
-
-                    <!-- Bottom Safe Area Overlay -->
-                    <div class="safe-pad-zone bottom" id="composerPadBottom" style="height:0%;display:none">
-                      <span class="pad-zone-tag" id="composerTagBottom"><span class="tag-dot"></span>Bottom Safe Area: 0%</span>
-                    </div>
-
-                    <!-- Authentic TikTok Social UI Overlay -->
-                    <div class="tiktok-social-overlay on" id="composerTikTokOverlay">
-                      <div class="tt-top-header">
-                        <span class="tt-live-pill"><span class="tt-live-dot"></span>LIVE</span>
-                        <div class="tt-tabs">
-                          <span class="tt-tab">Following</span>
-                          <span class="tt-tab active">For You</span>
-                        </div>
-                        <span class="tt-search">🔍</span>
-                      </div>
-                      <div class="tt-right-actions">
-                        <div class="tt-action-btn"><div class="tt-avatar"><img src="/brand/logo.svg?v=5" alt=""><span>+</span></div></div>
-                        <div class="tt-action-btn"><span class="tt-icon">❤️</span><span class="tt-count">248.5K</span></div>
-                        <div class="tt-action-btn"><span class="tt-icon">💬</span><span class="tt-count">1,842</span></div>
-                        <div class="tt-action-btn"><span class="tt-icon">🔖</span><span class="tt-count">42.1K</span></div>
-                        <div class="tt-action-btn"><span class="tt-icon">↗️</span><span class="tt-count">14.6K</span></div>
-                        <div class="tt-action-btn disc"><div class="tt-disc"><span>🎵</span></div></div>
-                      </div>
-                      <div class="tt-bottom-meta">
-                        <div class="tt-creator-tag">@creator <span class="tt-verified">✓</span> • Hookline</div>
-                        <div class="tt-caption-text">Watch how smart 9:16 safe area padding preserves full widescreen content! 🚀 #viral #podcast #shorts #fyp</div>
-                        <div class="tt-sound-bar"><span>🎵</span> <marquee scrollamount="3">original sound - Hookline</marquee></div>
-                      </div>
-                    </div>
-
-                    <!-- Sleek Home Indicator Bar -->
-                    <div class="phone-home-indicator"></div>
-                  </div>
-                </div>
-
-                <!-- Controls & Real-Time Telemetry Column -->
-                <div class="preview-controls-col">
-                  <!-- Quick Padding Presets -->
-                  <div class="preset-section">
-                    <div class="preset-heading-row">
-                      <span class="preset-label">⚡ Quick Safe Area Presets</span>
-                      <button type="button" class="btn-pad-reset" data-act="resetcomposerpad">Reset</button>
-                    </div>
-                    <small class="setting-help preset-help">Keep hooks and captions clear of app UI; width figures estimate crop-to-fill framing.</small>
-                    <div class="preset-pills-row">
-                      <button type="button" class="preset-pill" data-act="setcomposerpad" data-top="10" data-bottom="10">
-                        <span class="preset-title">10% + 10%</span>
-                        <small>80% canvas • 39.6% width kept</small>
-                      </button>
-                      <button type="button" class="preset-pill" data-act="setcomposerpad" data-top="15" data-bottom="15">
-                        <span class="preset-title">15% + 15%</span>
-                        <small>70% canvas • 45.2% width kept</small>
-                      </button>
-                      <button type="button" class="preset-pill star" data-act="setcomposerpad" data-top="20" data-bottom="20">
-                        <span class="preset-title">20% + 20% <span class="badge-rec">RECOMMENDED</span></span>
-                        <small>60% canvas • 52.7% width kept (+67%)</small>
-                      </button>
-                      <button type="button" class="preset-pill" data-act="setcomposerpad" data-top="25" data-bottom="25">
-                        <span class="preset-title">25% + 25%</span>
-                        <small>50% canvas • 63.3% width kept</small>
-                      </button>
-                    </div>
-                  </div>
-
-                  <!-- Editable Top & Bottom Padding Sliders -->
-                  <div class="pad-control-grid composer-padding-grid">
-                    <div class="pad-control-row">
-                      <div class="pad-label-row">
-                        <div class="pad-label-left">
-                          <span class="pad-icon-dot top"></span>
-                          <span class="pad-label">Top Padding (Viral Hook Safe Zone)</span>
-                        </div>
-                        <div class="pad-val-box">
-                          <input type="number" id="o_pad_top_num" class="pad-num-input" min="0" max="45" step="1" value="15">
-                          <span class="pad-unit">%</span>
-                        </div>
-                      </div>
-                      <input type="range" id="o_pad_top" class="pad-slider" min="0" max="45" step="1" value="15">
-                      <small class="setting-help">Reserve space above the video for the headline or hook.</small>
-                    </div>
-
-                    <div class="pad-control-row">
-                      <div class="pad-label-row">
-                        <div class="pad-label-left">
-                          <span class="pad-icon-dot bottom"></span>
-                          <span class="pad-label">Bottom Padding (Captions & TikTok UI Safe Zone)</span>
-                        </div>
-                        <div class="pad-val-box">
-                          <input type="number" id="o_pad_bottom_num" class="pad-num-input" min="0" max="45" step="1" value="15">
-                          <span class="pad-unit">%</span>
-                        </div>
-                      </div>
-                      <input type="range" id="o_pad_bottom" class="pad-slider" min="0" max="45" step="1" value="15">
-                      <small class="setting-help">Reserve space below the video for captions and platform controls.</small>
-                    </div>
-                  </div>
-
-                  <!-- Caption Appearance Controls (Live Preview) -->
-                  <div class="pad-control-grid caption-control-grid">
-                    <div class="caption-control-heading">
-                      <span class="caption-control-title"><span>📝</span> Caption Appearance</span>
-                      <span class="caption-live-badge">Live Preview</span>
-                    </div>
-
-                    <!-- Caption Font Size -->
-                    <div class="pad-control-row caption-size-row">
-                      <div class="pad-label-row">
-                        <div class="pad-label-left">
-                          <span class="pad-icon-dot" style="background:var(--brand)"></span>
-                          <span class="pad-label">Caption Font Size</span>
-                        </div>
-                        <div class="pad-val-box">
-                          <input type="number" id="o_caption_size_num" class="pad-num-input" min="56" max="96" step="2" value="76">
-                          <span class="pad-unit">px</span>
-                        </div>
-                      </div>
-                      <small class="setting-help">Actual render size in the exported video. Default 76px (Hormozi). Range: 56–96px.</small>
-                    </div>
-
-                    <!-- Caption Lift -->
-                    <div class="pad-control-row">
-                      <div class="pad-label-row">
-                        <div class="pad-label-left">
-                          <span class="pad-icon-dot bottom"></span>
-                          <span class="pad-label">Caption Offset from Bottom</span>
-                        </div>
-                        <div class="pad-val-box">
-                          <input type="number" id="o_caption_lift_num" class="pad-num-input" min="80" max="1000" step="10" value="460">
-                          <span class="pad-unit">px</span>
-                        </div>
-                      </div>
-                      <input type="range" id="o_caption_lift" class="pad-slider" min="80" max="1000" step="10" value="460">
-                      <small class="setting-help">Position of the caption baseline in output pixels. It stays above the bottom safe-area boundary.</small>
-                    </div>
-
-                    <!-- Headline Top Margin -->
-                    <div class="pad-control-row">
-                      <div class="pad-label-row">
-                        <div class="pad-label-left">
-                          <span class="pad-icon-dot top"></span>
-                          <span class="pad-label">Headline Margin from Top</span>
-                        </div>
-                        <div class="pad-val-box">
-                          <input type="number" id="o_headline_top_num" class="pad-num-input" min="80" max="240" step="2" value="110">
-                          <span class="pad-unit">px</span>
-                        </div>
-                      </div>
-                      <input type="range" id="o_headline_top" class="pad-slider" min="80" max="240" step="2" value="110">
-                      <small class="setting-help">How far the top hook headline sits below the very top edge of the frame (clears TikTok nav bar).</small>
-                    </div>
-                  </div>
-                  <input type="hidden" id="o_caption_size" value="76">
-                  <input type="hidden" id="o_caption_size_customized" value="0">
-                  <input type="hidden" id="o_caption_lift_customized" value="1">
-                  <input type="hidden" id="o_headline_top_customized" value="1">
-
-                  <!-- High-Tech Telemetry HUD Card -->
-                  <div class="telemetry-card" id="composerTelemetry">
-                    <div class="telem-header-row">
-                      <div style="display:flex;align-items:center;gap:6px">
-                        <span style="font-size:12px;color:var(--brand-text)">📐</span>
-                        <span class="telem-title">Framing & Retention Telemetry</span>
-                      </div>
-                      <span class="telem-badge-opt standard" id="o_fov_status_badge">Standard 9:16 Crop</span>
-                    </div>
-                    <small class="setting-help" id="composerTelemetryHelp">Estimates crop-to-fill width; Fit and Blur keep the full source, while Split varies by speaker crop.</small>
-                    
-                    <div class="telem-gauge-wrap" title="Active Visible Video Area on Screen">
-                      <div class="telem-gauge-bar" id="o_gauge_active_bar" style="width:100%"></div>
-                    </div>
-
-                    <div class="telem-metrics-grid">
-                      <div class="telem-metric-item">
-                        <span class="telem-k">Active Canvas</span>
-                        <span class="telem-v" id="o_active_area_val"><strong style="color:var(--brand-text)">100%</strong> (1920px)</span>
-                      </div>
-                      <div class="telem-metric-item">
-                        <span class="telem-k">Widescreen Kept</span>
-                        <span class="telem-v" id="o_fov_val"><strong style="color:var(--brand-deep)">31.6%</strong> of original width</span>
-                      </div>
-                      <div class="telem-metric-item">
-                        <span class="telem-k">Horizontal FOV Gain</span>
-                        <span class="telem-v" id="o_zoom_gain_val">Standard 9:16 Cropping</span>
-                      </div>
-                      <div class="telem-metric-item">
-                        <span class="telem-k">Safe Margins</span>
-                        <span class="telem-v" id="o_pad_summary">Top: 0px • Bottom: 0px</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Interactive Tip on Widescreen Preservation -->
-                  <div class="pad-explanation-box">
-                    <div style="font-size:12px;font-weight:800;color:var(--brand-ink);display:flex;align-items:center;gap:6px">
-                      <span style="color:var(--brand-text);font-size:14px">💡</span> Why Safe Area Padding Helps
-                    </div>
-                    <div id="composerPaddingExplanation" style="font-size:11.5px;color:var(--dim);line-height:1.48;margin-top:5px"></div>
-                  </div>
-                </div>
-              </div>
+          <section id="fit_canvas_options" class="ob wide opt-panel" data-panel="frame" style="display:none">
+            <div class="ot">Fit whole video: space above video <span id="o_top_space_val">450px Top Spacing</span></div>
+            <input type="range" id="o_top_space" min="150" max="800" step="10" value="450" aria-label="Space above video"
+              oninput="document.getElementById('o_top_space_val').textContent = this.value + 'px Top Spacing'">
+            <div class="preset-row">
+              <button type="button" class="preset-btn" data-act="settopspace" data-val="320">Compact</button>
+              <button type="button" class="preset-btn" data-act="settopspace" data-val="450">Balanced</button>
+              <button type="button" class="preset-btn" data-act="settopspace" data-val="550">Spacious</button>
+              <button type="button" class="preset-btn" data-act="settopspace" data-val="656">Centered</button>
             </div>
-            </details>
-          </div>
-<!-- ClipForge Proprietary Retention & Audio Options -->
-          <div class="ob opt-panel" data-panel="sound">
-            <div class="ot">Background music</div>
-            <select id="o_bgm">
-              <option value="none" selected>None (Original master audio only)</option>
-              <option value="chill_lofi">Chill Lo-Fi Beat (Warm Jazz Chords)</option>
-              <option value="podcast_ambient">Atmospheric Pad (Cinematic & Subtle)</option>
-              <option value="deep_mystery">Deep Mystery & Suspense (Minor Drone)</option>
-              <option value="viral_energy">Upbeat Viral Pulse (Rhythmic Motivational)</option>
-            </select>
-            <small class="setting-help">Mix generated background music under dialogue and lower it automatically while speech is present.</small>
-          </div>
+            <label class="f">Background
+              <select id="o_canvas_bg">
+                <option value="solid_black" selected>Solid black</option>
+                <option value="heavy_blur">Blurred video</option>
+              </select>
+            </label>
+          </section>
 
-          <div class="ob opt-panel" data-panel="style">
-            <div class="ot">Progress bar</div>
-            <select id="o_bar">
-              <option value="#00E5FF" selected>Cyan Glow (#00E5FF - Opus Style)</option>
-              <option value="#FFB800">Gold Amber (#FFB800 - Wealth Style)</option>
-              <option value="#00FF55">Toxic Green (#00FF55 - Beast Style)</option>
-              <option value="#FF007F">Hot Pink (#FF007F - Cyber Style)</option>
-              <option value="none">None (Off)</option>
-            </select>
-            <small class="setting-help">Adds a colored progress indicator along the bottom edge of each exported clip.</small>
-          </div>
+          <section class="ob wide opt-panel" data-panel="frame" id="composer_preview_section">
+              <div class="ot">Safe area <button type="button" class="btn-pad-reset" data-act="resetcomposerpad">Reset</button></div>
+              <small class="setting-help">Space kept free above and below the video for the headline, captions and app buttons.</small>
+              <div class="preset-pills-row">
+                <button type="button" class="preset-pill" data-act="setcomposerpad" data-top="10" data-bottom="10">10%</button>
+                <button type="button" class="preset-pill" data-act="setcomposerpad" data-top="15" data-bottom="15">15%</button>
+                <button type="button" class="preset-pill star" data-act="setcomposerpad" data-top="20" data-bottom="20">20% · recommended</button>
+                <button type="button" class="preset-pill" data-act="setcomposerpad" data-top="25" data-bottom="25">25%</button>
+              </div>
+              <label class="opt-field">Top
+                <input type="range" id="o_pad_top" min="0" max="45" step="1" value="15">
+                <span class="opt-num"><input type="number" id="o_pad_top_num" min="0" max="45" step="1" value="15"><i>%</i></span>
+              </label>
+              <label class="opt-field">Bottom
+                <input type="range" id="o_pad_bottom" min="0" max="45" step="1" value="15">
+                <span class="opt-num"><input type="number" id="o_pad_bottom_num" min="0" max="45" step="1" value="15"><i>%</i></span>
+              </label>
+              <dl class="frame-stats">
+                <div><dt>Video area</dt><dd id="o_active_area_val"></dd></div>
+                <div><dt>Source width kept</dt><dd id="o_fov_val"></dd></div>
+              </dl>
+          </section>
 
-          <!-- Color Grading Preset & Creator Branding -->
-          <div class="ob opt-panel" data-panel="style">
-            <div class="ot">Color</div>
-            <select id="o_color">
-              <option value="none" selected>Natural (Original Colors)</option>
-              <option value="cinematic_pop">Cinematic Pop (Vibrant Social Feed Contrast)</option>
-              <option value="moody_studio">Moody Studio (Dramatic Deep Shadows)</option>
-              <option value="clean_crisp">Clean Crisp (Sharpened Daylight Clarity)</option>
-              <option value="warm_golden">Warm Golden (Studio Amber Glow)</option>
-            </select>
-            <small class="setting-help">Apply a color and contrast treatment to the export; Natural keeps source colors.</small>
-          </div>
+          <section class="ob opt-panel" data-panel="sound">
+            <label class="f">Color
+              <select id="o_color">
+                <option value="none" selected>Original</option>
+                <option value="cinematic_pop">Cinematic pop</option>
+                <option value="moody_studio">Moody studio</option>
+                <option value="clean_crisp">Clean and crisp</option>
+                <option value="warm_golden">Warm golden</option>
+              </select>
+            </label>
+          </section>
 
-          <div class="ob opt-panel" data-panel="style">
+          <section class="ob opt-panel" data-panel="sound">
+            <label class="f">Progress bar
+              <select id="o_bar">
+                <option value="#00E5FF" selected>Cyan</option>
+                <option value="#FFB800">Gold</option>
+                <option value="#00FF55">Green</option>
+                <option value="#FF007F">Pink</option>
+                <option value="none">Off</option>
+              </select>
+            </label>
+          </section>
+
+          <section class="ob wide opt-panel" data-panel="sound">
             <div class="ot">Watermark</div>
-            <div style="display:flex;gap:6px">
-              <input id="o_watermark" placeholder="@yourhandle (optional)" style="flex:1" maxlength="30">
-              <select id="o_watermark_pos" style="width:110px">
-                <option value="top_right" selected>Top Right</option>
-                <option value="top_left">Top Left</option>
-                <option value="bottom_right">Bottom Right</option>
-                <option value="bottom_left">Bottom Left</option>
+            <div class="opt-inline">
+              <input id="o_watermark" placeholder="@yourhandle (optional)" maxlength="30" aria-label="Watermark text">
+              <select id="o_watermark_pos" aria-label="Watermark position">
+                <option value="top_right" selected>Top right</option>
+                <option value="top_left">Top left</option>
+                <option value="bottom_right">Bottom right</option>
+                <option value="bottom_left">Bottom left</option>
               </select>
             </div>
-            <small class="setting-help">Burn your creator handle into every exported frame at the selected corner.</small>
-          </div>
+          </section>
 
-          <div class="ob opt-panel" data-panel="sound">
-            <div class="ot">Voice pitch</div>
-            <select id="o_pitch">
-              <option value="none" selected>Natural (Original Voice Pitch)</option>
-              <option value="shield_subtle_up">Subtle Shield (+3% Pitch) — Anti-Copyright (Natural Voice)</option>
-              <option value="shield_subtle_down">Deeper Voice (-3% Pitch) — Warm Authority</option>
-              <option value="stealth_cloak">Stealth Cloak (+4% Pitch & 1.02x Tempo) — Max Bypass</option>
-              <option value="deep_radio">Deep Radio Host (-6% Pitch)</option>
-            </select>
-            <small class="setting-help">Shifts vocal pitch and micro-tempo with formant preservation to bypass platform acoustic fingerprinting.</small>
-          </div>
+          <section class="ob opt-panel" data-panel="sound">
+            <label class="f">Background music
+              <select id="o_bgm">
+                <option value="none" selected>None</option>
+                <option value="chill_lofi">Chill lo-fi</option>
+                <option value="podcast_ambient">Ambient pad</option>
+                <option value="deep_mystery">Mystery</option>
+                <option value="viral_energy">Upbeat</option>
+              </select>
+            </label>
+            <small class="setting-help">Ducks automatically under speech.</small>
+          </section>
 
-          <div class="ob wide option-toggle-grid opt-panel" data-panel="sound">
+          <section class="ob opt-panel" data-panel="sound">
+            <label class="f">Voice pitch
+              <select id="o_pitch">
+                <option value="none" selected>Original</option>
+                <option value="shield_subtle_up">Slightly higher (+3%)</option>
+                <option value="shield_subtle_down">Slightly deeper (−3%)</option>
+                <option value="stealth_cloak">Higher and faster (+4%)</option>
+                <option value="deep_radio">Radio deep (−6%)</option>
+              </select>
+            </label>
+          </section>
+
+          <section class="ob wide option-toggle-grid opt-panel" data-panel="sound">
             <div class="option-toggle-item">
-              <label class="sw"><input type="checkbox" id="o_clarifier" checked aria-describedby="o_clarifier_help"><span>Studio Voice Clarifier</span></label>
-              <small class="setting-help" id="o_clarifier_help">Reduces rumble/noise, smooths speech, and targets -14 LUFS; off keeps source voice unprocessed.</small>
+              <label class="sw"><input type="checkbox" id="o_clarifier" checked aria-describedby="o_clarifier_help"><span>Voice clarifier</span></label>
+              <small class="setting-help" id="o_clarifier_help">Removes rumble and evens out loudness.</small>
             </div>
             <div class="option-toggle-item">
-              <label class="sw"><input type="checkbox" id="o_tightcut" checked aria-describedby="o_tightcut_help"><span>TightCut</span></label>
-              <small class="setting-help" id="o_tightcut_help">Shortens pauses over 0.65s when word timing is available, while preserving brief breathing gaps.</small>
+              <label class="sw"><input type="checkbox" id="o_tightcut" checked aria-describedby="o_tightcut_help"><span>Cut long pauses</span></label>
+              <small class="setting-help" id="o_tightcut_help">Trims silences longer than 0.65s.</small>
             </div>
             <div class="option-toggle-item">
-              <label class="sw"><input type="checkbox" id="o_hookzoom" checked aria-describedby="o_hookzoom_help"><span>Hook Punch-In Zoom</span></label>
-              <small class="setting-help" id="o_hookzoom_help">Scales the framed video up 5% for its first 3 seconds; captions and overlays stay fixed.</small>
+              <label class="sw"><input type="checkbox" id="o_hookzoom" checked aria-describedby="o_hookzoom_help"><span>Opening zoom</span></label>
+              <small class="setting-help" id="o_hookzoom_help">Zooms in 5% for the first 3 seconds.</small>
             </div>
-            <div class="option-toggle-item">
-              <label class="sw"><input type="checkbox" id="o_emojis" checked aria-describedby="o_emojis_help"><span>Auto-Emojis & Keyword Highlights</span></label>
-              <small class="setting-help" id="o_emojis_help">Highlights selected spoken keywords with color and relevant emojis in captions.</small>
-            </div>
+          </section>
+        </div>
+        <aside class="opt-preview" aria-label="TikTok preview">
+          <div class="tk-screen show-ui" id="composerScreen">
+            <img id="composerImage" class="tk-frame" alt="Exported frame preview" hidden>
+            <div class="tk-status" id="composerPreviewStatus">Open Captions or Frame to render a preview.</div>
+            ${TIKTOK_UI_SVG}${TIKTOK_SAFE_SVG}
           </div>
+          <div class="tk-tools">
+            <button type="button" class="btn sm" data-act="tktoggle" data-t="#composerScreen" data-c="show-ui" aria-pressed="true">App UI</button>
+            <button type="button" class="btn sm" data-act="tktoggle" data-t="#composerScreen" data-c="show-safe" aria-pressed="false">Safe zone</button>
+            <button type="button" class="btn sm" data-act="rendercomposerframe">Refresh</button>
+          </div>
+          <small class="setting-help" id="composerPreviewNote">Real 1080×1920 frame from the exporter: same captions, headline and spacing as your clip.</small>
+        </aside>
         </div>
       </div>
     </form>`;
@@ -1107,17 +867,17 @@ function drawAdd(variant) {
 }
 
 const COMPOSER_PANELS = {
-  style: ["Look", "Captions, color, progress bar, and watermark."],
-  frame: ["Frame", "How the video sits in the 9:16 canvas. Spacing and preview stay folded until you open them."],
-  sound: ["Sound", "Music, voice, and the processing switches that change the export."],
-  ai: ["AI", "How many clips to find, how long they should be, and how carefully the model reviews them."]
+  ai: ["Clips", "How many clips the AI should find and how long each one should be."],
+  style: ["Captions", "Caption look, the headline at the top, and where text sits."],
+  frame: ["Frame", "How the video fills the 9:16 screen and how much space is kept for text."],
+  sound: ["Look & sound", "Color, branding, music and voice."]
 };
 
 function setComposerPanel(panel) {
   const root = $(".composer-opts");
   if (!root) return;
   const isCustom = DRAFT.workflowMode === "custom";
-  if (!COMPOSER_PANELS[panel] || (panel === "ai" && isCustom)) panel = "style";
+  if (!COMPOSER_PANELS[panel] || (panel === "ai" && isCustom)) panel = isCustom ? "style" : "ai";
   root.dataset.panel = panel;
   $$(".opt-tab").forEach(tab => {
     const on = tab.dataset.panel === panel;
@@ -1130,6 +890,59 @@ function setComposerPanel(panel) {
   const description = $("#composerSettingsDescription");
   if (title) title.textContent = copy[0];
   if (description) description.textContent = copy[1];
+  refreshComposerPreview(0);
+}
+
+let COMPOSER_PREVIEW_TIMER = 0;
+function composerPreviewUrl() {
+  const layoutMap = { fit_canvas: "fit_canvas", face_center: "face_center", split: "split_screen", crop: "center_crop", blur: "blur" };
+  const params = new URLSearchParams({
+    source: DRAFT.draft_name || "",
+    layout: layoutMap[$("#o_layout")?.value] || "speaker_focus",
+    top_padding: $("#o_pad_top")?.value || "15",
+    bottom_padding: $("#o_pad_bottom")?.value || "15",
+    canvas_bg: $("#o_canvas_bg")?.value || "solid_black",
+    subtitle_style: $("#o_style")?.value || "clean",
+    top_caption_style: $("#o_top_caption_style")?.value || "tiktok_box",
+    show_caption: String($("#o_captions")?.checked !== false)
+  });
+  if ($("#o_caption_size_customized")?.value === "1") params.set("caption_font_size", $("#o_caption_size")?.value || "76");
+  if ($("#o_caption_lift_customized")?.value === "1") params.set("caption_bottom_margin", $("#o_caption_lift")?.value || "460");
+  if ($("#o_headline_top_customized")?.value === "1") params.set("headline_top_margin", $("#o_headline_top")?.value || "180");
+  return `/api/preview/layout_frame?${params.toString()}`;
+}
+
+function refreshComposerPreview(delay = 450, force = false) {
+  clearTimeout(COMPOSER_PREVIEW_TIMER);
+  const root = $(".composer-opts");
+  if (!root?.classList.contains("open") || !["style", "frame"].includes(root.dataset.panel)) return;
+  COMPOSER_PREVIEW_TIMER = setTimeout(() => {
+    const img = $("#composerImage");
+    const screen = $("#composerScreen");
+    const status = $("#composerPreviewStatus");
+    const url = composerPreviewUrl();
+    if (!img || !screen || (!force && img.dataset.key === url)) return;
+    img.dataset.key = url;
+    screen.classList.add("loading");
+    img.onload = () => {
+      if (img.dataset.key !== url) return;
+      screen.classList.remove("loading");
+      img.hidden = false;
+      if (status) status.hidden = true;
+    };
+    img.onerror = () => {
+      if (img.dataset.key !== url) return;
+      screen.classList.remove("loading");
+      img.hidden = true;
+      img.dataset.key = "";
+      if (status) { status.hidden = false; status.textContent = "Upload a video to see how your clip will look."; }
+    };
+    const note = $("#composerPreviewNote");
+    if (note) note.textContent = DRAFT.draft_name
+      ? "Real 1080×1920 frame from the exporter: same captions, headline and spacing as your clip."
+      : "Sample frame from your latest upload. Upload a file to preview your own video.";
+    img.src = `${url}&t=${Date.now()}`;
+  }, delay);
 }
 
 function updateSourceActions() {
@@ -1160,7 +973,7 @@ function updateSourceActions() {
       : "AI finds the moments. Customize look, frame, and sound only if you want to.";
   }
   if (settingsLabel) settingsLabel.textContent = "Customize";
-  setComposerPanel($(".composer-opts")?.dataset.panel || "style");
+  setComposerPanel($(".composer-opts")?.dataset.panel || "ai");
   if (fetchButton) {
     fetchButton.hidden = !isCustom || Boolean(DRAFT.sourceProject);
     fetchButton.disabled = DRAFT.fetchingSource;
@@ -1520,11 +1333,24 @@ function drawJobs() {
       <div class="empty">
         <img src="/brand/favicon.svg?v=5" alt="">
         <b>No videos yet</b>
-        Paste a YouTube podcast link above or drop a video file. Hookline will detect viral moments and render 9:16 shorts.
+        Start a project in Clip Studio. Hookline will find the best moments and render 9:16 shorts.
+        <button type="button" class="btn primary" data-act="go" data-v="overview">${ic("plusc")}New project</button>
       </div>`;
     return;
   }
-  root.innerHTML = S.jobs.map(j => jobHtml(j)).join("");
+  const groups = {
+    all: () => true,
+    processing: j => j.status === "queued" || j.status === "running",
+    completed: j => !["queued", "running", "failed"].includes(j.status),
+    failed: j => j.status === "failed"
+  };
+  const f = groups[S.jf] ? S.jf : "all";
+  const tabs = $("#jobtabs");
+  if (tabs) put(tabs, [["all", "All"], ["processing", "Processing"], ["completed", "Completed"], ["failed", "Failed"]].map(([k, label]) =>
+    `<button type="button" role="tab" class="job-tab ${f === k ? "on" : ""}" aria-selected="${f === k}" data-act="jobfilter" data-f="${k}">${label} <span>${S.jobs.filter(groups[k]).length}</span></button>`).join(""));
+  const q = (S.jq || "").trim().toLowerCase();
+  const list = S.jobs.filter(groups[f]).filter(j => !q || jobTitle(j).toLowerCase().includes(q));
+  root.innerHTML = list.length ? list.map(j => jobHtml(j)).join("") : `<div class="empty"><b>No matching projects</b>Try another filter or search.</div>`;
 }
 
 function drawSelBar() {
@@ -1766,7 +1592,7 @@ function updateComposerCaptionPreview() {
     ? Number(sizeInput?.value) || selectedStyle.fontSize
     : selectedStyle.fontSize;
   const lift        = Number($("#o_caption_lift")?.value)  || 460;
-  const headlineTop = Number($("#o_headline_top")?.value)  || 110;
+  const headlineTop = Number($("#o_headline_top")?.value)  || 180;
 
   const phone = $("#composerPhoneMockup");
   const scale = phone ? phone.clientWidth / 1080 : 0.25;
@@ -1825,11 +1651,13 @@ function updateCaptionPreviewWords(wordIndex = 0, styleId = null) {
   const styleKey = normalizeCaptionStyleId(styleId || $("#captionPreviewDlg")?.dataset.style || $("#o_style")?.value || "clean");
   const style = CAPTION_STYLE_OPTIONS.find(option => option.id === styleKey) || CAPTION_STYLE_OPTIONS[0];
   const safeIndex = Math.max(0, Math.min(CAPTION_PREVIEW_WORDS.length - 1, wordIndex));
-  const firstWord = Math.floor(safeIndex / 3) * 3;
-  const phrase = CAPTION_PREVIEW_WORDS.slice(firstWord, firstWord + 3);
+  const batch = style.batch || 3;
+  const firstWord = Math.floor(safeIndex / batch) * batch;
+  const phrase = CAPTION_PREVIEW_WORDS.slice(firstWord, firstWord + batch);
   chip.innerHTML = phrase.map((word, index) => {
     const safeWord = esc(word);
-    return firstWord + index === safeIndex ? `<b>${safeWord}</b>` : safeWord;
+    if (firstWord + index === safeIndex) return `<b>${safeWord}</b>`;
+    return style.reveal && firstWord + index > safeIndex ? `<span class="caption-word-hidden">${safeWord}</span>` : safeWord;
   }).join(" ");
   chip.className = `preview-caption-chip caption-look-${style.id}`;
   const scale = phone.clientWidth / 1080;
@@ -1840,7 +1668,7 @@ function updateCaptionPreviewWords(wordIndex = 0, styleId = null) {
   chip.style.color = style.color;
   const bottomPad = Number($("#o_pad_bottom")?.value || 15);
   const captionLift = Number($("#o_caption_lift")?.value) || 460;
-  const headlineTop = Number($("#o_headline_top")?.value) || 110;
+  const headlineTop = Number($("#o_headline_top")?.value) || 180;
   const effectiveCaptionBottom = Math.max(captionLift, Math.round(1920 * bottomPad / 100) + 10);
   const captionWrap = phone.querySelector(".preview-caption-wrap");
   if (captionWrap) {
@@ -3176,13 +3004,6 @@ function drawOverview() {
   const clipsTotal = S.jobs.reduce((a, j) => a + (j.clips || []).length, 0);
   const projectCount = S.jobs.filter(j => j.status !== "failed").length;
   const ai = S.status.ai || {};
-  const hardware = ai.hardware || {};
-  const gpuLabel = hardware.gpu_name
-    ? String(hardware.gpu_name).replace(/^NVIDIA\s+/i, "").replace(/^GeForce\s+/i, "").replace(/\s*Laptop GPU$/i, "")
-    : "Not detected";
-  const vramFree = Number(hardware.gpu_vram_free_mb);
-  const gpuSub = Number.isFinite(vramFree) ? `GPU · ${(vramFree / 1024).toFixed(1)} GB free` : "GPU";
-  const avgPerProject = projectCount ? Math.round(clipsTotal / projectCount) : 0;
   const dec = ai.decision || {};
   const isCloud = Boolean(ai.free_api_working);
   const aiOnline = isCloud || Boolean(ai.ready);
@@ -3196,10 +3017,10 @@ function drawOverview() {
 
   box.innerHTML = `
     <div class="tiles">
-      <div class="tile"><i>${ic("film")}</i><b>${projectCount}</b><span>Videos</span></div>
-      <div class="tile"><i>${ic("scissors")}</i><b>${clipsTotal}</b><span>Clips made</span></div>
-      <div class="tile"><i>${ic("chart")}</i><b>${avgPerProject}</b><span>Clips per video</span></div>
-      <div class="tile"><i>${ic("bolt")}</i><b class="tile-text" title="${esc(hardware.gpu_name || "")}">${esc(gpuLabel)}</b><span>${esc(gpuSub)}</span></div>
+      <button type="button" class="tile" data-act="jobfilter" data-f="processing"><i>${ic("bolt")}</i><b>${S.jobs.filter(j => j.status === "queued" || j.status === "running").length}</b><span>Processing</span></button>
+      <button type="button" class="tile" data-act="jobfilter" data-f="completed"><i>${ic("film")}</i><b>${projectCount - S.jobs.filter(j => j.status === "queued" || j.status === "running").length}</b><span>Completed projects</span></button>
+      <button type="button" class="tile" data-act="jobfilter" data-f="all"><i>${ic("scissors")}</i><b>${clipsTotal}</b><span>Clips ready</span></button>
+      <button type="button" class="tile" data-act="jobfilter" data-f="failed"><i>${ic("chart")}</i><b>${S.jobs.filter(j => j.status === "failed").length}</b><span>Failed</span></button>
     </div>
     <div class="home-grid">
       <div class="card">
@@ -3235,117 +3056,12 @@ function drawOverview() {
     </div>`;
 }
 
-/* ============================================================ Creator Management */
-
-/* Open a dialog to create a new creator channel. */
-function openCreateCreatorDialog() {
-  const d = $("#formdlg");
-  d.innerHTML = `
-    <form method="dialog" class="dlg">
-      <h2>New Creator</h2>
-      <p class="help">Create a new creator channel to organize clips by channel or persona.</p>
-      <div class="ai-form">
-        <label class="f">Creator name
-          <input id="cc_new_name" type="text" placeholder="e.g. Tech Reviews" required autofocus>
-        </label>
-        <label class="f">Channel handle (optional)
-          <input id="cc_new_channel" type="text" placeholder="@username">
-        </label>
-      </div>
-      <div class="dlg-foot">
-        <button class="btn" value="no">Cancel</button>
-        <button class="btn primary" value="yes" autofocus>Create creator</button>
-      </div>
-    </form>`;
-  d.onclose = () => {
-    if (d.returnValue !== "yes") return;
-    const name = $("#cc_new_name")?.value?.trim();
-    const channel = ($("#cc_new_channel")?.value || "").trim().replace(/^@/, "");
-    if (!name) { toast("Creator name is required", "bad"); return; }
-    const exists = S.creators.some(c => c.name.toLowerCase() === name.toLowerCase());
-    if (exists) { toast("A creator with that name already exists", "bad"); return; }
-    const newCreator = {
-      id: "creator_" + Date.now().toString(36),
-      name,
-      channel: channel || ""
-    };
-    S.creators.push(newCreator);
-    try {
-      localStorage.setItem(CREATOR_STORAGE_KEY, JSON.stringify(S.creators.filter(c => c.id !== "all")));
-    } catch (error) {
-      console.error("Could not save creator profiles:", error);
-      toast("Creator created, but could not be saved in this browser.", "warn");
-    }
-    go("c:" + newCreator.id);
-    toast(`Creator "${name}" created`, "ok", "New Creator");
-  };
-  d.returnValue = "no";
-  d.showModal();
-}
-
-/* Render a creator-specific view showing that creator's videos and stats. */
-function drawCreator(creatorId) {
-  const creator = S.creators.find(c => c.id === creatorId);
-  if (!creator) return;
-  const box = $("#view");
-  if (!box) return;
-
-  const jobs = (S.jobs || []).filter(j => {
-    if (creatorId === "all") return true;
-    if (j.creator_id === creatorId) return true;
-    return (j.clips || []).some(c => c.creator_id === creatorId);
-  });
-  const clipCount = jobs.reduce((a, j) => a + (j.clips || []).length, 0);
-  const totalDuration = jobs.reduce((a, j) => a + (Number(j.duration) || 0), 0);
-  const failedCount = jobs.filter(j => j.status === "failed").length;
-
-  box.innerHTML = `
-    <div class="creator-view">
-      <div class="creator-header">
-        <div class="creator-avatar">${esc(creator.name.slice(0, 1).toUpperCase())}</div>
-        <div class="creator-info">
-          <h2>${esc(creator.name)}</h2>
-          <p class="help">${creator.channel ? `@${esc(creator.channel)}` : "Clips and activity"}</p>
-        </div>
-        <div class="creator-actions">
-          <button class="btn primary" data-act="go" data-v="library">${ic("film")}All videos</button>
-        </div>
-      </div>
-
-      <div class="creator-stats">
-        <div class="stat"><b>${jobs.length}</b><span>Videos</span></div>
-        <div class="stat"><b>${clipCount}</b><span>Clips</span></div>
-        <div class="stat"><b>${fmt(totalDuration)}</b><span>Source runtime</span></div>
-        <div class="stat"><b>${failedCount}</b><span>Failed</span></div>
-      </div>
-
-      <div class="creator-clips" id="creatorJobs"></div>
-    </div>`;
-
-  const jobsBox = $("#creatorJobs");
-  if (!jobsBox) return;
-  if (!jobs.length) {
-    jobsBox.innerHTML = `
-      <div class="empty">
-        <img src="/brand/favicon.svg?v=5" alt="">
-        <b>No videos yet</b>
-        Nothing has been clipped for ${esc(creator.name)}. Paste a link on Home to get started.
-      </div>`;
-    return;
-  }
-  jobsBox.innerHTML = jobs.map(j => jobHtml(j)).join("");
-}
-
 /* ============================================================ Synchronization & Polling */
 async function tick() {
   try {
     const data = await api("/api/sync");
     if (data.jobs) S.jobs = data.jobs;
     if (data.ai) S.status.ai = data.ai;
-    if (data.creators) {
-      const existingIds = new Set(S.creators.map(c => c.id));
-      data.creators.forEach(c => { if (!existingIds.has(c.id)) S.creators.push(c); });
-    }
     render();
   } catch {}
 }
@@ -3356,7 +3072,6 @@ function render() {
   if (S.view === "overview") drawOverview();
   if (S.view === "settings") drawSettingsIfSafe();
   if (S.view === "chat") drawChatIfSafe();
-  if (S.view.startsWith("c:")) drawCreator(S.view.slice(2));
   drawSelBar();
 }
 
@@ -3427,7 +3142,7 @@ const TL_STATE = {
     bottom_padding: 15,
     canvas_top_space: 450,
     caption_bottom_margin: 460,
-    headline_top_margin: 110,
+    headline_top_margin: 180,
     show_headline_banner: true,
     canvas_bg: "solid_black",
     color_preset: "none",
@@ -4027,6 +3742,7 @@ async function ccRenderOutputPreview() {
     banner_text: clip.top_caption || clip.hook || clip.title || "",
     show_banner: String(clip.show_headline_banner !== false && defaults.show_headline_banner !== false),
     subtitle_style: clip.subtitle_style || defaults.subtitle_style || "hormozi",
+    top_caption_style: clip.top_caption_style || defaults.top_caption_style || "editorial_glass",
     caption_text: ccCurrentCaptionWords(clip, frameTime).words.join(" "),
     show_caption: "true",
     caption_bottom_margin: String(clip.caption_bottom_margin ?? defaults.caption_bottom_margin),
@@ -4134,15 +3850,14 @@ function ccUpdatePreviewOverlays() {
   subtitle.style.bottom = `${geometry.captionMargin / 1920 * 100}%`;
   const badge = document.createElement("span");
   badge.className = `cc-sub-badge ${esc(style)}`;
-  const highlightColors = { hormozi: "#FFE600", hype: "#00FF55", beast: "#00FF55", cyber: "#00F2FE", clean: "#FFB71E" };
+  const styleOption = CAPTION_STYLE_OPTIONS.find(option => option.id === normalizeCaptionStyleId(style));
   badge.innerHTML = formattedWords.map((word, index) => {
     const highlighted = caption.activeIndex === index;
-    const color = highlighted ? highlightColors[style] || "#FFE600" : "#FFFFFF";
+    const color = highlighted ? styleOption?.accentColor || "#FFE600" : "#FFFFFF";
     return `<span style="color:${color}">${esc(word)}</span>`;
   }).join(" ");
   if (frame) {
-    const fontSizes = { hormozi: 76, hype: 72, beast: 72, cyber: 70, clean: 68 };
-    badge.style.fontSize = `${(fontSizes[style] || 76) * frame.clientHeight / 1920}px`;
+    badge.style.fontSize = `${(styleOption?.fontSize || 76) * frame.clientHeight / 1920}px`;
   }
   subtitle.replaceChildren(badge);
 }
@@ -4183,7 +3898,7 @@ async function openTimelineEditor(projectId) {
       bottom_padding: Number(saved?.settings?.bottom_padding ?? 15),
       canvas_top_space: Number(saved?.settings?.canvas_top_space ?? 450),
       caption_bottom_margin: Number(saved?.settings?.caption_bottom_margin ?? 460),
-      headline_top_margin: Number(saved?.settings?.headline_top_margin ?? 110),
+      headline_top_margin: Number(saved?.settings?.headline_top_margin ?? 180),
       show_headline_banner: saved?.settings?.show_headline_banner !== false,
       canvas_bg: saved?.settings?.canvas_bg || "solid_black",
       color_preset: saved?.settings?.color_preset || "none",
@@ -4342,10 +4057,15 @@ function renderSubInspector(tab) {
   }
 
   if (tab === "captions") {
+    const hook = clip.hook || "";
     const ss = normalizeCaptionStyleId(clip.subtitle_style || TL_STATE.defaultClipSettings.subtitle_style);
     const wordCase = clip.word_case || "upper";
     const injectEmojis = clip.inject_emojis !== false;
     return `
+    <div class="cc-insp-section">
+      <div class="cc-insp-label">Hook banner</div>
+      <textarea class="cc-textarea" data-field="hook" rows="3" placeholder="Short headline shown at the top of the clip">${esc(hook)}</textarea>
+    </div>
     <div class="cc-insp-section">
       <div class="cc-insp-label">Caption style</div>
       <div class="cc-caption-style-grid">
@@ -4368,22 +4088,7 @@ function renderSubInspector(tab) {
       <div class="cc-insp-label">Emojis</div>
       <label class="cc-toggle"><input type="checkbox" data-field="inject_emojis" ${injectEmojis ? "checked" : ""}> <span>Auto-add emojis</span></label>
     </div>
-    <div class="cc-caption-preview">
-      <span style="font-weight:900;font-size:20px;text-transform:uppercase;color:#fff;text-shadow:2px 2px 0 #000">CAPTION PREVIEW</span>
-    </div>`;
-  }
-
-  if (tab === "hooks") {
-    const hook = clip.hook || "";
-    return `
-    <div class="cc-insp-section">
-      <div class="cc-insp-label">Hook banner text</div>
-      <textarea class="cc-textarea" data-field="hook" rows="3" placeholder="Enter hook text…">${esc(hook)}</textarea>
-    </div>
-    <div class="cc-insp-section">
-      <div class="cc-insp-label">How it renders</div>
-      <p class="cc-property-note">The hook is burned into the rendered clip using the existing subtitle renderer.</p>
-    </div>`;
+    <p class="cc-property-note">Use Render exact frame above the preview to see captions as they will be exported.</p>`;
   }
 
   if (tab === "framing") {
@@ -4398,8 +4103,8 @@ function renderSubInspector(tab) {
     <div class="cc-insp-section">
       <div class="cc-insp-label">Layout</div>
       <select class="cc-select" data-field="layout_mode">
-        ${["fit_canvas","face_center","speaker_focus","split_screen","blur","center_crop"].map(m =>
-          `<option value="${m}" ${lm===m?'selected':''}>${m.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase())}</option>`).join('')}
+        ${[["speaker_focus","Follow speaker"],["face_center","Center on face"],["fit_canvas","Fit whole frame"],["blur","Fit with blurred fill"],["split_screen","Split screen"],["center_crop","Center crop"]].map(([m, label]) =>
+          `<option value="${m}" ${lm===m?'selected':''}>${label}</option>`).join('')}
       </select>
     </div>
     <div class="cc-insp-section">
@@ -4410,6 +4115,8 @@ function renderSubInspector(tab) {
       <div class="cc-insp-label">Bottom padding: <span id="ccBotPadNum">${bp}</span>%</div>
       <input type="range" class="cc-slider" data-field="bottom_padding" min="0" max="40" step="1" value="${bp}">
     </div>
+    <details class="cc-insp-advanced">
+    <summary>Advanced spacing</summary>
     <div class="cc-insp-section">
       <div class="cc-insp-label">Canvas top space: <span id="ccCtsNum">${cts}</span>px</div>
       <input type="range" class="cc-slider" data-field="canvas_top_space" min="200" max="700" step="10" value="${cts}">
@@ -4422,6 +4129,7 @@ function renderSubInspector(tab) {
       <div class="cc-insp-label">Caption offset: <span id="ccCaptionBottomNum">${captionBottom}</span>px</div>
       <input type="range" class="cc-slider" data-field="caption_bottom_margin" min="80" max="1000" step="10" value="${captionBottom}">
     </div>
+    </details>
     <p class="cc-property-note">Preview and export use the same 1080 × 1920 safe-area margins. New clips inherit these settings.</p>`;
   }
 
@@ -4453,25 +4161,6 @@ function renderSubInspector(tab) {
     <div class="cc-insp-section">
       <div class="cc-insp-label">Preview sound</div>
       <label class="cc-toggle"><input type="checkbox" id="ccMuteToggle" ${TL_STATE.isMuted?'checked':''}> <span>Mute video preview</span></label>
-    </div>`;
-  }
-
-  if (tab === "covers") {
-    return `
-    <div class="cc-insp-section">
-      <div class="cc-insp-label">Thumbnail color</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        ${["#ff4444","#ff9800","#4caf50","#2196f3","#9c27b0","#FFD700"].map(col =>
-          `<div class="cc-color-swatch" style="background:${col}" data-act="cc_cover_color" data-color="${col}"></div>`).join('')}
-      </div>
-    </div>
-    <div class="cc-insp-section">
-      <div class="cc-insp-label">Watermark text</div>
-      <input class="cc-insp-title-input" data-field="watermark" placeholder="@YourHandle" value="">
-    </div>
-    <div class="cc-insp-section">
-      <div class="cc-insp-label">Cover styles</div>
-      <div style="font-size:11px;color:#888">Editorial hook and key-points summary; applied after re-render</div>
     </div>`;
   }
 
@@ -4630,9 +4319,8 @@ function renderCapCutStudio() {
   const inspHtml = renderSubInspector(TL_STATE.activeTab);
 
   const tabs = [
-    { id: "cuts", label: "Clip" },
-    { id: "captions", label: "Captions" },
-    { id: "hooks", label: "Hook" },
+    { id: "cuts", label: "Trim" },
+    { id: "captions", label: "Text" },
     { id: "framing", label: "Framing" },
     { id: "audio", label: "Audio" }
   ];
@@ -4654,9 +4342,8 @@ function renderCapCutStudio() {
         <button class="cc-tool-btn" data-act="cc_undo" title="Undo (Ctrl+Z)" ${TL_STATE._undoStack.length ? "" : "disabled"}>Undo</button>
         <button class="cc-tool-btn" data-act="cc_redo" title="Redo (Ctrl+Shift+Z)" ${TL_STATE._redoStack.length ? "" : "disabled"}>Redo</button>
         <button class="cc-tool-btn" data-act="cc_save" title="Save project (Ctrl+S)">Save</button>
-        <button class="cc-export-selected-btn" data-act="cc_export_selected" ${hasSelectedClips ? "" : "disabled"}>Export selected</button>
-        <button class="cc-apply-btn" data-act="cc_apply">${TL_STATE.mode === "sequence" ? "Generate sequence" : "Generate clips"}</button>
-        <button class="cc-export-sequence-btn" data-act="cc_export_sequence">Export sequence</button>
+        <button class="cc-export-selected-btn" data-act="cc_export_selected" ${hasSelectedClips ? "" : "disabled"} ${TL_STATE.mode === "sequence" ? "hidden" : ""}>Export selected</button>
+        <button class="cc-apply-btn" data-act="cc_apply">${TL_STATE.mode === "sequence" ? "Export sequence" : "Export all clips"}</button>
       </div>
     </div>
 
@@ -4668,6 +4355,7 @@ function renderCapCutStudio() {
           <strong>Preview</strong>
           <span>9:16 · ${TL_STATE.width} × ${TL_STATE.height} · ${TL_STATE.fps} fps</span>
           <button id="ccExactPreviewBtn" class="cc-exact-preview-btn" data-act="cc_exact_preview" aria-pressed="false" title="Render an exact frame using the export layout and subtitles">Render exact frame</button>
+          <button class="cc-exact-preview-btn ${TL_STATE.showTikTokGuides ? "active" : ""}" data-act="cc_tiktok_guides" aria-pressed="${TL_STATE.showTikTokGuides}" title="Show TikTok buttons and safe zone over the preview">TikTok UI</button>
         </div>
         <div class="cc-preview-workspace">
         <div class="cc-preview-stage">
@@ -4685,13 +4373,7 @@ function renderCapCutStudio() {
           <div class="cc-overlay-subtitle" id="ccSubtitleOverlay">
             <span class="cc-sub-word">SUBTITLE PREVIEW</span>
           </div>
-          <div class="cc-tiktok-guides ${TL_STATE.showTikTokGuides ? 'active' : ''}" id="ccTikTokGuides">
-            <div class="cc-guide-line" style="top:8%"></div>
-            <div class="cc-guide-line" style="top:14%"></div>
-            <div class="cc-guide-line" style="bottom:20%"></div>
-            <div class="cc-guide-label" style="top:8%">Safe zone top</div>
-            <div class="cc-guide-label" style="bottom:20%">Comments area</div>
-          </div>
+          <div class="cc-tiktok-guides ${TL_STATE.showTikTokGuides ? 'active' : ''}" id="ccTikTokGuides">${TIKTOK_UI_SVG}${TIKTOK_SAFE_SVG}</div>
         </div>
         </div>
         <div class="cc-transport-bar" role="group" aria-label="Preview playback controls">
@@ -5549,6 +5231,7 @@ function ccRedo() {
 }
 
 document.addEventListener("input", (e) => {
+  if (e.target?.id === "jobq") { S.jq = e.target.value; drawJobs(); }
   if (e.target?.id === "ccProjectTitle") ccMarkDirty();
 });
 
@@ -5603,8 +5286,7 @@ document.addEventListener("click", async e => {
 
   if (a === "go") { go(d.v, d.tab); return; }
   if (a.startsWith("qz-")) { quizAction(a, d, b, e); return; }
-  if (a === "newcreator") { openCreateCreatorDialog(); return; }
-  if (a === "bell") { toast("Hookline active. GPU NVENC engine and offline Ollama AI operational.", "ok", "System Status"); return; }
+  if (a === "jobfilter") { S.jf = d.f; if (S.view !== "library") go("library"); else drawJobs(); return; }
   if (a === "collapse") { $("#app").classList.toggle("mini"); return; }
   if (a === "menu") {
     const isOpen = $("#app").classList.toggle("open");
@@ -5617,6 +5299,7 @@ document.addEventListener("click", async e => {
     p.inert = !open;
     b.classList.toggle("on", open);
     b.setAttribute("aria-expanded", String(open));
+    if (open) refreshComposerPreview(0);
     return;
   }
   if (a === "optpanel") {
@@ -5757,7 +5440,9 @@ document.addEventListener("click", async e => {
       button.classList.toggle("active", button.dataset.mode === TL_STATE.mode)
     );
     const applyButton = document.querySelector(".cc-apply-btn");
-    if (applyButton) applyButton.textContent = TL_STATE.mode === "sequence" ? "Generate sequence" : "Generate clips";
+    if (applyButton) applyButton.textContent = TL_STATE.mode === "sequence" ? "Export sequence" : "Export all clips";
+    const selectedButton = document.querySelector(".cc-export-selected-btn");
+    if (selectedButton) selectedButton.hidden = TL_STATE.mode === "sequence";
     ccRefreshTracks();
     return;
   }
@@ -5799,10 +5484,6 @@ document.addEventListener("click", async e => {
     applyCapCutEdits("individual", true);
     return;
   }
-  if (a === "cc_export_sequence") {
-    applyCapCutEdits("sequence");
-    return;
-  }
   if (a === "cc_save") {
     ccSaveEditorProject(true);
     return;
@@ -5813,11 +5494,6 @@ document.addEventListener("click", async e => {
   }
   if (a === "cc_redo") {
     ccRedo();
-    return;
-  }
-  if (a === "cc_cover_color") {
-    const clip = TL_STATE.clips[TL_STATE.activeClipIdx];
-    if (clip) { clip.cover_color = d.color; toast("Cover color set", "ok"); }
     return;
   }
   if (a === "togglebrief") {
@@ -5875,7 +5551,8 @@ document.addEventListener("click", async e => {
     return;
   }
   if (a === "togglecomposertiktok") {
-    $("#composerTikTokOverlay")?.classList.toggle("on");
+    const overlayOn = $("#composerTikTokOverlay")?.classList.toggle("on");
+    b.setAttribute("aria-pressed", String(Boolean(overlayOn)));
     return;
   }
   if (a === "opencaptionpreview") {
@@ -5894,69 +5571,10 @@ document.addEventListener("click", async e => {
     stopCaptionPreview();
     return;
   }
-  if (a === "rendercomposerframe") {
-    b.disabled = true;
-    try {
-      toast("Rendering a 1080x1920 output frame with FFmpeg...", "ok");
-      const topPad = Number($("#o_pad_top")?.value || 15);
-      const botPad = Number($("#o_pad_bottom")?.value || 15);
-      const rawLayout = $("#o_layout")?.value || "speaker_focus";
-      const layoutMode = (rawLayout === "fit_canvas") ? "fit_canvas"
-                       : (rawLayout === "face_center") ? "face_center"
-                       : (rawLayout === "split") ? "split_screen"
-                       : (rawLayout === "crop") ? "center_crop"
-                       : (rawLayout === "blur") ? "blur"
-                       : "speaker_focus";
-      const bg = $("#o_canvas_bg")?.value || "solid_black";
-      const style = $("#o_style")?.value || "clean";
-      const topCaptionStyle = $("#o_top_caption_style")?.value || "editorial_glass";
-
-      const source = DRAFT.draft_name || (DRAFT.file ? "draft" : (DRAFT.link ? DRAFT.link.url : ""));
-      const params = new URLSearchParams({
-        source,
-        layout: layoutMode,
-        top_padding: String(topPad),
-        bottom_padding: String(botPad),
-        canvas_bg: bg,
-        subtitle_style: style,
-        top_caption_style: topCaptionStyle
-      });
-      if ($("#o_caption_size_customized")?.value === "1") {
-        params.set("caption_font_size", $("#o_caption_size")?.value || "76");
-      }
-      if ($("#o_caption_lift_customized")?.value === "1") {
-        params.set("caption_bottom_margin", $("#o_caption_lift")?.value || "460");
-      }
-      if ($("#o_headline_top_customized")?.value === "1") {
-        params.set("headline_top_margin", $("#o_headline_top")?.value || "110");
-      }
-      const url = `/api/preview/layout_frame?${params.toString()}&t=${Date.now()}`;
-
-      const img = $("#composerImage");
-      if (img) {
-        if (!img.dataset.previewSrc) {
-          img.dataset.previewSrc = img.src;
-          img.dataset.previewDisplay = img.style.display;
-        }
-        img.src = url;
-        img.style.display = "block";
-      }
-      const vid = $("#composerVideo");
-      if (vid) {
-        if (vid.dataset.previewDisplay === undefined) {
-          vid.dataset.previewDisplay = vid.style.display;
-        }
-        vid.style.display = "none";
-      }
-      $("#composerPhoneMockup")?.classList.add("has-exact-frame");
-      $("#composerPreviewCaptions").style.display = "none";
-      $("#composerPreviewBanner").style.display = "none";
-      toast("1080x1920 output frame rendered!", "ok");
-    } catch (err) {
-      toast("Could not render frame: " + err.message, "bad");
-    } finally {
-      b.disabled = false;
-    }
+  if (a === "rendercomposerframe") { refreshComposerPreview(0, true); return; }
+  if (a === "tktoggle") {
+    const on = $(d.t)?.classList.toggle(d.c);
+    b.setAttribute("aria-pressed", String(Boolean(on)));
     return;
   }
   if (a === "rendereditorframe") {
@@ -7348,7 +6966,7 @@ function ccReadComposerStudioSettings() {
     caption_bottom_margin: $("#o_caption_lift_customized")?.value === "1"
       ? Number($("#o_caption_lift")?.value || 460) : null,
     headline_top_margin: $("#o_headline_top_customized")?.value === "1"
-      ? Number($("#o_headline_top")?.value || 110) : null
+      ? Number($("#o_headline_top")?.value || 180) : null
   };
 }
 
@@ -7447,7 +7065,7 @@ document.addEventListener("submit", async e => {
         fd.append("caption_bottom_margin", $("#o_caption_lift")?.value || "460");
       }
       if ($("#o_headline_top_customized")?.value === "1") {
-        fd.append("headline_top_margin", $("#o_headline_top")?.value || "110");
+        fd.append("headline_top_margin", $("#o_headline_top")?.value || "180");
       }
       fd.append("canvas_bg", $("#o_canvas_bg")?.value || "solid_black");
       fd.append("max_clips", $("#o_max")?.value || "5");
@@ -7602,7 +7220,7 @@ $("#file")?.addEventListener("change", e => {
     fd.append("file", f);
     fetch("/api/preview/upload_draft", { method: "POST", body: fd })
       .then(r => r.json())
-      .then(res => { if (res && res.draft_name) DRAFT.draft_name = res.draft_name; })
+      .then(res => { if (res && res.draft_name) { DRAFT.draft_name = res.draft_name; refreshComposerPreview(0); } })
       .catch(() => {});
   }
   e.target.value = "";
@@ -7891,3 +7509,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }).catch(() => {});
 });
+
+document.addEventListener("input", e => { if (e.target.closest?.(".composer-opts")) refreshComposerPreview(); });
+document.addEventListener("change", e => { if (e.target.closest?.(".composer-opts")) refreshComposerPreview(); });
+document.addEventListener("click", e => { if (e.target.closest?.(".composer-opts [data-seg], .composer-opts [data-act^='set'], .composer-opts [data-act='resetcomposerpad']")) refreshComposerPreview(); });
