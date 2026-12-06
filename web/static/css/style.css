@@ -9542,3 +9542,182 @@ dialog#clipdlg {
   .gdrive-top-btn span:last-child { overflow: hidden; text-overflow: ellipsis; }
   .utabs { display: none; }
 }
+
+/* ============================================================ UI cleanup 2026-12 */
+.hero { padding: 28px 16px 20px; background: none; }
+.hero > h2 { color: var(--text); font-size: clamp(22px, 2.2vw, 28px); }
+.hero > p { margin: 6px auto 16px; color: var(--dim); }
+
+.tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tile { padding: 14px 16px; }
+.tile b { font-size: 24px; }
+.tile b.tile-text {
+  font-size: 16px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-top: 4px;
+}
+
+.home-grid { align-items: start; }
+.home-grid .card { margin-bottom: 0; }
+.home-grid .card-head { align-items: center; margin-bottom: 12px; }
+.recent-list { display: grid; gap: 2px; }
+.recent-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  margin: 0 -8px;
+  border-radius: var(--r-sm);
+}
+.recent-row:hover { background: var(--muted); }
+.recent-thumb {
+  flex: none;
+  width: 56px;
+  height: 36px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--muted);
+  color: var(--faint);
+  display: grid;
+  place-items: center;
+}
+.recent-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.recent-meta { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.recent-meta b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.recent-meta span { font-size: 12px; color: var(--dim); }
+
+.ai-status { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.ai-status b { font-size: 15px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.ai-dot {
+  flex: none;
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--faint);
+  vertical-align: middle;
+}
+.ai-dot.on { background: var(--good); box-shadow: 0 0 0 3px var(--good-soft); }
+.chat-engine .ai-dot { margin-right: 8px; }
+
+.chat-prompts .chip {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.chat-prompts .chip:hover { background: var(--brand-soft); border-color: var(--brand-line); }
+.chat-prompts .chip:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.chat-thread { min-height: 180px; background: #fff; }
+.chat-empty { display: grid; gap: 4px; max-width: 360px; }
+.chat-empty b { color: var(--text); font-size: 14px; }
+.chat-empty span { color: var(--dim); font-size: 12.5px; line-height: 1.5; }
+
+.set-tag {
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--dim);
+  border: 1px solid var(--line);
+}
+.cloud-provider-card .pill.pill-ok {
+  background: var(--good-soft) !important;
+  color: var(--good) !important;
+  border-color: var(--good) !important;
+}
+.active-ai-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+@media (max-width: 900px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-grid { grid-template-columns: 1fr; }
+}
+.job-head > .row { align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.job-head > .row > .btn { height: 30px; margin: 0; vertical-align: middle; }
+
+/* ---- Clip-creation form */
+.workflow-picker { padding: 14px 18px 16px; background: #fff; }
+.workflow-step { padding: 0 0 10px; }
+.composer-section-label strong { font-size: 13px; }
+.composer-section-label { flex-wrap: wrap; padding: 14px 18px 8px; }
+.composer-section-label .composer-source-tabs {
+  margin-left: auto;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--muted);
+}
+.composer-section-label .source-tab { min-height: 30px; padding: 4px 12px; font-size: 12.5px; }
+.composer-section-label .source-tab.active { border-color: var(--line); box-shadow: 0 1px 2px rgba(30, 22, 18, 0.06); }
+.composer-input-wrap { padding: 0 18px 4px; }
+.composer-input-field { background: #fff; border: 1px solid var(--line-2); border-radius: var(--r-sm); }
+.composer-input-field input,
+.composer-input-field input:focus {
+  height: 44px;
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  outline: none;
+}
+.composer-pane .minimal-dropzone { margin: 0 18px 4px; }
+
+/* ---- Timeline editor */
+.cc-topbar-right .cc-export-sequence-btn { border-color: #443D37; color: #e8e9ec; }
+.cc-topbar-right .cc-tool-btn,
+.cc-export-selected-btn,
+.cc-apply-btn,
+.cc-export-sequence-btn { font-size: 12px; }
+.cc-inspector-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  flex-wrap: nowrap;
+  gap: 2px;
+  padding: 8px;
+}
+.cc-inspector-tabs .cc-dock-btn { min-height: 30px; padding: 0 4px; font-size: 11.5px; text-align: center; }
+.cc-property-heading .cc-insp-label { font-size: 11px; letter-spacing: 0; }
+.cc-insp-label { font-size: 11.5px; letter-spacing: 0; text-transform: none; }
+.cc-insp-title-input, .cc-select, .cc-textarea { font-size: 12.5px; }
+.cc-time-input { font-size: 11.5px; padding: 7px 6px; letter-spacing: -0.02em; }
+.cc-timing-fields label { font-size: 11px; }
+.cc-timing-fields > .cc-insp-label span { font-size: 10.5px; }
+.cc-clip-meta, .cc-property-note, .cc-insp-value { font-size: 11px; }
+.cc-preview-heading strong, .cc-timeline-title { font-size: 12px; letter-spacing: 0; text-transform: none; }
+.cc-tl-tool-btn { font-size: 11.5px; }
+.cc-track-header-cell { font-size: 11.5px; }
+.cc-status-bar { font-size: 11.5px; }
+.composer-section-label > .composer-source-tabs { display: flex; flex-direction: row; }
+.composer-section-label.workflow-step { padding: 0 0 10px; }
+.composer > .composer-bar { padding-left: 18px; padding-right: 18px; }
+.cc-preview-heading { position: relative; z-index: 2; background: #151311; }
+.cc-preview-workspace { min-height: 0; overflow: hidden; }
+.cc-transport-bar { max-height: 100%; overflow-y: auto; scrollbar-width: none; }
+.cc-inspector-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cc-inspector-tabs .cc-dock-btn { flex: 1 0 auto; padding: 0 8px; white-space: nowrap; }
+@media (max-width: 1280px) {
+  .cc-timing-fields { grid-template-columns: 1fr; }
+}
+.cc-video-clip, .cc-video-clip:active { cursor: pointer; }

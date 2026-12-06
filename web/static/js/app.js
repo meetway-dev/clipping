@@ -326,9 +326,9 @@ function drawShell() {
   );
 
   let title = { overview: "Home", library: "All videos", chat: "AI Chat", settings: "Settings" }[S.view] || "Creator Studio";
-  let sub = S.view === "overview" ? "System overview, clips activity, and analytics." : "Every video and recording, across all creators.";
-  if (S.view === "chat") sub = "Chat with Gemini Free API (auto-redirects to offline Ollama if unavailable) & research YouTube links.";
-  if (S.view === "settings") sub = "Gemini & Free API keys, routing decision engine, local Ollama models, and connected platforms.";
+  let sub = S.view === "overview" ? "Start a new clip or pick up where you left off." : "Every video you have clipped.";
+  if (S.view === "chat") sub = "Brainstorm hooks, scripts, and clip ideas.";
+  if (S.view === "settings") sub = "AI models, Google Drive, publishing, and storage.";
   if (S.view.startsWith("c:")) {
     const creator = S.creators.find(c => c.id === S.view.slice(2));
     title = creator ? creator.name : "Creator Studio";
@@ -347,7 +347,7 @@ function drawShell() {
       : `<button type="button" class="gdrive-top-btn" data-act="opengdrivetab" title="Connect Google Drive to sync clips to your mobile phone for TikTok">
           <span style="color:#007588;font-weight:900">▲</span> <span>Connect Drive</span>
          </button>`;
-    act = `${gdPill}
+    act = S.view === "overview" ? gdPill : `${gdPill}
            <button class="btn primary" data-act="focusurl">${ic("plusc")}Create clips</button>`;
   }
   put($("#actions"), act);
@@ -398,23 +398,19 @@ function go(v, tab, { historyMode = "push" } = {}) {
 
   $("#heroSlot").innerHTML = v === "overview" ? `
     <section class="hero">
-      <div class="ga-bg" id="appAscii" aria-hidden="true"></div>
       <h2>What do you want to clip today?</h2>
-      <p>Paste a YouTube/Twitch link or drop video files. Turn long podcasts into high-retention 9:16 shorts.</p>
+      <p>Paste a link or upload a video. We turn it into vertical shorts.</p>
       <div id="add"></div>
     </section>` : "";
 
   if (v === "overview") view.innerHTML = `<div id="ov"></div>`;
-  else if (v === "library") view.innerHTML = `<div id="add"></div><div id="jobs"></div>`;
+  else if (v === "library") view.innerHTML = `<div id="jobs"></div>`;
   else if (v === "chat") view.innerHTML = `<div id="chatview"></div>`;
   else if (v === "settings") view.innerHTML = `<div id="sform"></div>`;
   else if (v.startsWith("c:")) view.innerHTML = `<div id="creatorView"></div>`;
   else view.innerHTML = `<div id="add"></div><div id="jobs"></div>`;
 
   if ($("#add")) drawAdd(v === "overview" ? "hero" : "compact");
-  if (v === "overview" && window.GradientASCII) {
-    try { window._gaStop = GradientASCII($("#appAscii"), { colors: ["#ffb27a", "#ffffff", "#ffd2ae"], shape: "horizon", lightMode: true, cellSize: 16 }); } catch {}
-  }
 
   if (v === "settings") { SETTINGS_SIG = ""; drawSettings(); }
   else if (v === "chat") { CHAT_SIG = ""; drawChat(); }
@@ -457,12 +453,9 @@ function drawAdd(variant) {
   box.innerHTML = `
     <form class="composer ${variant === "hero" ? "big" : "compact"}" id="addform">
       <section class="workflow-picker" aria-labelledby="workflowPickerTitle">
-        <div class="workflow-picker-heading">
-          <div>
-            <span class="workflow-kicker">CREATE YOUR CLIPS</span>
-            <h2 id="workflowPickerTitle">Choose a workflow</h2>
-          </div>
-          <span class="workflow-step-hint">You can change this anytime</span>
+        <div class="composer-section-label workflow-step">
+          <span>1</span>
+          <div><strong id="workflowPickerTitle">Choose how to clip</strong></div>
         </div>
         <div class="workflow-options" role="group" aria-label="Clipping workflow">
           <button type="button" class="workflow-option ${DRAFT.workflowMode === "auto" ? "active" : ""}"
@@ -487,21 +480,18 @@ function drawAdd(variant) {
       </section>
 
       <div class="composer-section-label">
-        <span>1</span>
-        <div><strong>Add your video</strong><small>Paste a YouTube link or upload a file.</small></div>
-      </div>
-      <!-- Minimalist Source Selector Tabs -->
-      <div class="composer-source-tabs" role="tablist">
-        <button type="button" class="source-tab ${isYt ? "active" : ""}" data-tab="youtube" role="tab" aria-selected="${isYt}">
-          <span class="source-tab-icon">${ic("link")}</span>
-          <span class="source-tab-label">YouTube / URL</span>
-          <span class="source-tab-badge">Paste a link</span>
-        </button>
-        <button type="button" class="source-tab ${!isYt ? "active" : ""}" data-tab="upload" role="tab" aria-selected="${!isYt}">
-          <span class="source-tab-icon">${ic("up")}</span>
-          <span class="source-tab-label">Upload Video</span>
-          <span class="source-tab-badge">MP4, MOV, MKV</span>
-        </button>
+        <span>2</span>
+        <div><strong>Add your video</strong></div>
+        <div class="composer-source-tabs" role="tablist" aria-label="Video source">
+          <button type="button" class="source-tab ${isYt ? "active" : ""}" data-tab="youtube" role="tab" aria-selected="${isYt}">
+            <span class="source-tab-icon">${ic("link")}</span>
+            <span class="source-tab-label">Paste link</span>
+          </button>
+          <button type="button" class="source-tab ${!isYt ? "active" : ""}" data-tab="upload" role="tab" aria-selected="${!isYt}">
+            <span class="source-tab-icon">${ic("up")}</span>
+            <span class="source-tab-label">Upload file</span>
+          </button>
+        </div>
       </div>
 
       <!-- Tab Content 1: YouTube / Web URL Stream Input -->
@@ -509,7 +499,7 @@ function drawAdd(variant) {
         <div class="composer-input-wrap">
           <div class="composer-input-field">
             <span class="input-lens-icon">${ic("link")}</span>
-            <input id="url" type="url" placeholder="Paste YouTube link (e.g. https://youtube.com/watch?v=...)" autocomplete="off" aria-label="Video link" value="${DRAFT.link?.url || ""}">
+            <input id="url" type="url" placeholder="https://youtube.com/watch?v=..." autocomplete="off" aria-label="Video link" value="${DRAFT.link?.url || ""}">
             ${DRAFT.link ? `<button type="button" class="input-clear-btn" data-act="clearlink" title="Clear link">${ic("x")}</button>` : ""}
           </div>
         </div>
@@ -1298,14 +1288,16 @@ function clipHtml(j, c) {
 
 function jobTitle(j) {
   const raw = String(j.title || "").trim();
-  if (!raw) return "Untitled video";
+  const firstClip = (j.clips || []).find(c => String(c.title || "").trim());
+  const fallback = firstClip ? String(firstClip.title).trim() : "";
+  if (!raw) return fallback || "Untitled video";
   const idMatch = raw.match(/^yt[\s_-]*([A-Za-z0-9_-]{11})$/i);
-  if (idMatch) return `YouTube video ${idMatch[1]}`;
   const ytSuffix = raw.match(/_yt_([A-Za-z0-9_-]{11})(?:\.\w+)?$/i);
-  if (ytSuffix) return `YouTube video ${ytSuffix[1]}`;
-  if (/^({?[0-9a-f-]{36}}?[_-]?){2,}/i.test(raw) && !/\s/.test(raw)) {
-    return `Untitled source ${raw.slice(0, 8)}`;
-  }
+  const humanizedId = /^yt\s/i.test(raw) && raw.slice(3).replace(/[\s_-]/g, "").length <= 11 && raw.split(/\s+/).length <= 6;
+  if (idMatch || ytSuffix || humanizedId) return fallback || "YouTube video";
+  const compact = raw.replace(/\s+/g, "");
+  if (/^({?[0-9a-f-]{36}}?[_-]?){2,}/i.test(raw) && !/\s/.test(raw)) return fallback || "Uploaded video";
+  if (/^[0-9a-f]{8}([\s_-]?[0-9a-f]{4}){3}/i.test(compact)) return fallback || "Uploaded video";
   return raw;
 }
 
@@ -1349,10 +1341,10 @@ function jobHtml(j) {
           </div>
         </div>
         <div class="row" style="gap:6px">
-          ${hasBrief ? `<button class="btn sm" data-act="togglebrief" data-j="${j.id}">${briefExpanded ? "Hide brief" : "Brief & heatmap"}</button>` : ""}
-          ${!busy ? `<button class="btn sm highlight-editor-btn" data-act="openeditor" data-j="${j.id}" title="Open the timeline editor">${ic("scissors")}Timeline editor</button>` : ""}
-          ${clips.length ? `<a class="btn sm ghost job-dl" href="/api/projects/${j.id}/download-docs" download title="Download session docs (.docx)">${ic("folder")}Docs</a>` : ""}
-          ${clips.length ? `<a class="btn sm ghost job-dl" href="/api/projects/${j.id}/download-zip" download title="Download every clip as a ZIP package">${ic("archive")}ZIP all</a>` : ""}
+          ${!busy ? `<button class="btn sm highlight-editor-btn" data-act="openeditor" data-j="${j.id}" title="Open the timeline editor">${ic("scissors")}Open editor</button>` : ""}
+          ${hasBrief ? `<button class="btn sm" data-act="togglebrief" data-j="${j.id}" title="Episode brief and virality heatmap">${briefExpanded ? "Hide brief" : "Brief"}</button>` : ""}
+          ${clips.length ? `<a class="btn sm job-dl" href="/api/projects/${j.id}/download-docs" download title="Download session docs (.docx)">${ic("folder")}Docs</a>` : ""}
+          ${clips.length ? `<a class="btn sm job-dl" href="/api/projects/${j.id}/download-zip" download title="Download every clip as a ZIP package">${ic("archive")}Download all</a>` : ""}
           <button class="btn sm icon ghost" data-act="deljob" data-j="${j.id}" title="Delete project">${ic("trash")}</button>
           <label class="selck" title="Select project"><input type="checkbox" data-sel="j:${j.id}" ${S.sel.has("j:" + j.id) ? "checked" : ""}></label>
         </div>
@@ -2856,13 +2848,13 @@ function aiSettingsHtml() {
   let activeIcon = "⚠️";
 
   if (isCloudActive) {
-    activeTitle = `Online AI Active: ${decision.model || gemini.model}`;
-    activeSub = "Using your saved Google Gemini Free API key for YouTube research, viral clips & AI Chat.";
+    activeTitle = `Using ${decision.model || gemini.model}`;
+    activeSub = "Online with your Gemini key. Used for research, clip picks, and chat.";
     activeColor = "#00E5FF";
     activeBg = "rgba(0, 229, 255, 0.10)";
     activeIcon = "🌐";
   } else if (isOllamaReady) {
-    activeTitle = `Offline AI Active: ${assignments.primary}`;
+    activeTitle = `Using ${assignments.primary} (offline)`;
     activeSub = routingMode === "offline_only"
       ? "Running 100% locally on your PC (Offline Only mode)."
       : (decision.reason || "Online Free API is not active — automatically using your local Ollama models.");
@@ -2880,19 +2872,18 @@ function aiSettingsHtml() {
     const health = p.health || {};
     const isOk = Boolean(health.ok);
     const pillText = isOk
-      ? `✓ Online & Working (${health.latency_ms || "?"}ms)`
-      : (p.has_api_key ? "Key Saved · Click Verify" : "No Key Saved");
+      ? `Working · ${Math.round(Number(health.latency_ms) || 0)} ms`
+      : (p.has_api_key ? "Key saved · verify it" : "No key");
     const pillStyle = isOk
-      ? "background:rgba(0,229,255,0.16);color:#00E5FF;border:1px solid rgba(0,229,255,0.35)"
-      : "background:rgba(255,255,255,0.08);color:#C8BCB4;border:1px solid rgba(255,255,255,0.12)";
+      ? "background:var(--good-soft, #E7F5EE);color:var(--good);border:1px solid currentColor"
+      : "background:var(--muted);color:var(--dim);border:1px solid var(--line)";
 
     return `
       <div class="cloud-provider-card ${isOk ? "is-ok" : ""}" data-provider="${esc(pid)}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <b style="font-size:15px;color:#F8F3EF">${esc(p.display_name || pid)}</b>
-            <span class="pill" style="font-size:11.5px;padding:3px 9px;border-radius:999px;${pillStyle}">${esc(pillText)}</span>
-            ${p.has_api_key ? `<span style="font-size:11.5px;color:#7ee787">✓ Saved (${esc(p.api_key_masked)})</span>` : ""}
+            <span class="pill${isOk ? " pill-ok" : ""}" style="font-size:11.5px;padding:3px 9px;border-radius:999px;${pillStyle}">${esc(pillText)}</span>
           </div>
           <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#EDE4DE;cursor:pointer">
             <input type="checkbox" id="cp_en_${esc(pid)}" ${p.enabled ? "checked" : ""}>
@@ -2916,13 +2907,13 @@ function aiSettingsHtml() {
         </div>
 
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px">
-          <span style="font-size:12px;color:${isOk ? "#00E5FF" : "#C8BCB4"}">
-            ${isOk ? `Verified &amp; saved for future sessions (${esc(health.model || p.model)})` : (p.has_api_key && health.error ? esc(health.error) : "Paste your key once — saved permanently for future sessions")}
-            ${p.docs_url ? ` · <a href="${esc(p.docs_url)}" target="_blank" rel="noopener" style="color:var(--brand)">Get Free Key ↗</a>` : ""}
+          <span style="font-size:12px;color:${isOk ? "var(--good)" : "var(--dim)"}">
+            ${isOk ? `Verified and saved${p.api_key_masked ? ` (${esc(p.api_key_masked)})` : ""}` : (p.has_api_key && health.error ? esc(health.error) : "Paste your key once. It is saved for next time.")}
+            ${p.docs_url ? ` · <a href="${esc(p.docs_url)}" target="_blank" rel="noopener" style="color:var(--brand-deep)">Get a free key ↗</a>` : ""}
           </span>
           <div class="row" style="gap:8px">
-            <button type="button" class="btn sm" data-act="fetchprovidermodels" data-provider="${esc(pid)}">Load Live Models</button>
-            <button type="button" class="btn sm primary" data-act="testprovider" data-provider="${esc(pid)}">Verify &amp; Save Key</button>
+            <button type="button" class="btn sm" data-act="fetchprovidermodels" data-provider="${esc(pid)}">Refresh models</button>
+            <button type="button" class="btn sm primary" data-act="testprovider" data-provider="${esc(pid)}">Verify &amp; save key</button>
           </div>
         </div>
       </div>`;
@@ -2933,22 +2924,22 @@ function aiSettingsHtml() {
       <!-- Currently Active AI Banner -->
       <div class="active-ai-banner ${isCloudActive ? "cloud" : isOllamaReady ? "local" : "off"}">
         <div style="display:flex;align-items:center;gap:12px">
-          <span style="font-size:24px">${activeIcon}</span>
+          <span class="ai-dot ${isCloudActive || isOllamaReady ? "on" : "off"}" aria-hidden="true"></span>
           <div>
-            <div style="font-size:15.5px;font-weight:700;color:var(--text)">${esc(activeTitle)}</div>
+            <div style="font-size:15px;font-weight:700;color:var(--text)">${esc(activeTitle)}</div>
             <div style="font-size:12.5px;color:var(--dim);margin-top:2px">${esc(activeSub)}</div>
           </div>
         </div>
-        <button type="button" class="btn primary" data-act="saveai">Save All &amp; Test Active AI</button>
+        <button type="button" class="btn primary" data-act="saveai">Save &amp; test</button>
       </div>
 
       <!-- Online vs Offline Routing Rule -->
       <div class="ai-form" style="margin-bottom:20px">
-        <label class="f">Online / Offline Decision Mode
+        <label class="f">Which AI to use
           <select id="set_ai_routing">
-            <option value="auto" ${routingMode === "auto" ? "selected" : ""}>Auto (Recommended) — Use Online Free API when working, auto-switch to Offline Ollama if it fails</option>
-            <option value="cloud_only" ${routingMode === "cloud_only" ? "selected" : ""}>Online Only — Always use Free Cloud API (no offline fallback)</option>
-            <option value="offline_only" ${routingMode === "offline_only" ? "selected" : ""}>Offline Only — Always use Local Ollama on this PC</option>
+            <option value="auto" ${routingMode === "auto" ? "selected" : ""}>Auto (recommended): online first, offline if it fails</option>
+            <option value="cloud_only" ${routingMode === "cloud_only" ? "selected" : ""}>Online only</option>
+            <option value="offline_only" ${routingMode === "offline_only" ? "selected" : ""}>Offline only (Ollama on this PC)</option>
           </select>
         </label>
       </div>
@@ -2956,15 +2947,15 @@ function aiSettingsHtml() {
       <!-- SECTION 1: ONLINE MODELS -->
       <div class="ai-provider-section">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <h2 style="margin:0">🌐 Online AI Models (Cloud Free API)</h2>
-          <span class="pill" style="font-size:11px;background:rgba(0,229,255,0.14);color:#00E5FF">Fastest · Best for YouTube Research &amp; Chat</span>
+          <h2 style="margin:0">Online AI</h2>
+          <span class="pill set-tag">Fastest · best for research and chat</span>
         </div>
-        <p class="help" style="margin:4px 0 8px">Saved once and remembered across restarts. Supports Gemini 3.5 Flash-Lite, Gemini 4 Hydrogen, Gemini 4 Carbon, and Gemini 3.8 Live.</p>
+        <p class="help" style="margin:4px 0 8px">Free Gemini API. Your key is saved and reused after restarts.</p>
         ${renderProviderCard(gemini, true)}
 
         ${extraProviders.length ? `
           <details style="margin:8px 0 0">
-            <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--dim)">+ Add More Online Free APIs (${extraProviders.map(p => esc(p.display_name)).join(", ")})</summary>
+            <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--dim)">More free APIs (${extraProviders.map(p => esc(p.display_name)).join(", ")})</summary>
             <div style="margin-top:8px">
               ${extraProviders.map(p => renderProviderCard(p, false)).join("")}
             </div>
@@ -2975,19 +2966,19 @@ function aiSettingsHtml() {
       <div class="ai-offline-section">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px">
           <div>
-            <h2 style="margin:0">🖥️ Offline AI Models (Local Ollama)</h2>
-            <p class="help" style="margin:4px 0 0">${isOllamaReady ? `✓ Local Ollama running (${models.length} models installed)` : "Offline or primary model missing. Used automatically when Online API is unavailable."}</p>
+            <h2 style="margin:0">Offline AI</h2>
+            <p class="help" style="margin:4px 0 0">${isOllamaReady ? `Ollama is running · ${models.length} model${models.length === 1 ? "" : "s"} installed` : "Ollama is not running or the main model is missing. Used when online AI is unavailable."}</p>
           </div>
           <div class="row" style="gap:8px">
-            <span class="pill" style="font-size:11px;background:rgba(255,139,51,0.14);color:var(--brand)">100% Private · Works Without Internet</span>
-            <button class="btn sm" type="button" data-act="findmodels">Scan Local Models</button>
+            <span class="pill set-tag">Private · works without internet</span>
+            <button class="btn sm" type="button" data-act="findmodels">Scan models</button>
           </div>
         </div>
 
         <div class="ai-form" style="margin-top:10px">
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
-            ${modelSelect("primary", "Primary Offline Model")}
-            <label class="f">Offline Quality Mode
+            ${modelSelect("primary", "Main model")}
+            <label class="f">Quality
               <select id="set_ai_mode">
                 <option value="fast" ${ai.processing_mode === "fast" ? "selected" : ""}>Fast — primary model only</option>
                 <option value="balanced" ${ai.processing_mode === "balanced" ? "selected" : ""}>Balanced — review candidates</option>
@@ -2997,7 +2988,7 @@ function aiSettingsHtml() {
           </div>
 
           <details style="margin-top:10px">
-            <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--dim)">Advanced Offline Settings (Reviewer, Fallback, Embeddings &amp; Host)</summary>
+            <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--dim)">Advanced (reviewer, fallback, embeddings, host)</summary>
             <div style="margin-top:10px;display:grid;gap:10px">
               ${modelSelect("reviewer", "Candidate review model")}
               ${modelSelect("fallback", "Explicit fallback model")}
@@ -3009,9 +3000,6 @@ function aiSettingsHtml() {
             </div>
           </details>
 
-          <div class="row" style="margin-top:14px">
-            <button class="btn primary" data-act="saveai">Save All &amp; Test Active AI</button>
-          </div>
         </div>
       </div>
     </section>`;
@@ -3174,40 +3162,60 @@ function drawOverview() {
   const projectCount = S.jobs.filter(j => j.status !== "failed").length;
   const ai = S.status.ai || {};
   const hardware = ai.hardware || {};
-  const gpuLabel = hardware.gpu_name || "GPU telemetry unavailable";
-  const aiDescription = ai.ready
-    ? `Connected to ${ai.base_url || "local Ollama"} · ${ai.model || "No model loaded"} · ${ai.processing_mode || "maximum_quality"} mode`
-    : `Ollama offline${ai.error ? ` · ${ai.error}` : " · AI tasks will report when heuristic fallback is used"}`;
+  const gpuLabel = hardware.gpu_name
+    ? String(hardware.gpu_name).replace(/^NVIDIA\s+/i, "").replace(/^GeForce\s+/i, "").replace(/\s*Laptop GPU$/i, "")
+    : "Not detected";
+  const vramFree = Number(hardware.gpu_vram_free_mb);
+  const gpuSub = Number.isFinite(vramFree) ? `GPU · ${(vramFree / 1024).toFixed(1)} GB free` : "GPU";
   const avgPerProject = projectCount ? Math.round(clipsTotal / projectCount) : 0;
+  const dec = ai.decision || {};
+  const isCloud = Boolean(ai.free_api_working);
+  const aiOnline = isCloud || Boolean(ai.ready);
+  const aiModel = isCloud ? (dec.model || "Gemini") : (ai.model || "Local model");
+  const aiSource = isCloud ? "Online · Gemini" : (ai.ready ? "Offline · Ollama on this PC" : "Not connected");
+  const modeLabel = { fast: "Fast", balanced: "Balanced", maximum_quality: "Maximum quality" }[ai.processing_mode] || "Maximum quality";
+  const recent = S.jobs
+    .filter(j => j.status !== "failed")
+    .sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0))
+    .slice(0, 4);
 
   box.innerHTML = `
     <div class="tiles">
-      <div class="tile"><i>${ic("film")}</i><b>${projectCount}</b><span>Videos imported</span></div>
-      <div class="tile"><i>${ic("scissors")}</i><b>${clipsTotal}</b><span>Clips generated</span></div>
+      <div class="tile"><i>${ic("film")}</i><b>${projectCount}</b><span>Videos</span></div>
+      <div class="tile"><i>${ic("scissors")}</i><b>${clipsTotal}</b><span>Clips made</span></div>
       <div class="tile"><i>${ic("chart")}</i><b>${avgPerProject}</b><span>Clips per video</span></div>
-      <div class="tile"><i>${ic("bolt")}</i><b>${esc(gpuLabel)}</b><span>${hardware.gpu_vram_free_mb ?? "?"} MB VRAM free</span></div>
+      <div class="tile"><i>${ic("bolt")}</i><b class="tile-text" title="${esc(hardware.gpu_name || "")}">${esc(gpuLabel)}</b><span>${esc(gpuSub)}</span></div>
     </div>
     <div class="home-grid">
       <div class="card">
         <div class="card-head">
-          <div><h2>Library</h2><p class="sub">Everything you have clipped so far</p></div>
-          <div class="kpis">
-            <div class="kpi"><b>${clipsTotal}</b><span>Clips</span></div>
-            <div class="kpi"><b>${hardware.ram_available_gb ?? "?"} GB</b><span>Free RAM</span></div>
-          </div>
+          <div><h2>Recent videos</h2><p class="sub">${clipsTotal ? `${clipsTotal} clip${clipsTotal === 1 ? "" : "s"} ready to post` : "Your clipped videos show up here"}</p></div>
+          ${recent.length ? `<button type="button" class="btn sm" data-act="go" data-v="library">View all</button>` : ""}
         </div>
+        ${recent.length ? `<div class="recent-list">${recent.map(j => {
+          const n = (j.clips || []).length;
+          return `
+          <div class="recent-row">
+            <span class="recent-thumb">${j.thumbnail_url ? `<img src="${j.thumbnail_url}" alt="">` : ic("film")}</span>
+            <span class="recent-meta"><b>${esc(jobTitle(j))}</b><span>${n} clip${n === 1 ? "" : "s"}${j.duration ? ` · ${fmt(j.duration)}` : ""}</span></span>
+            ${n ? `<button type="button" class="btn sm" data-act="openeditor" data-j="${j.id}">Edit</button>` : ""}
+          </div>`;
+        }).join("")}</div>` : `
         <div class="activity-empty">
-          <b>${clipsTotal ? `${clipsTotal} clip${clipsTotal === 1 ? "" : "s"} ready` : "No clips yet"}</b>
-          <span>${clipsTotal ? "Open All videos to preview, download, or send them to Drive." : "Paste a link above. Activity lands here after the first render."}</span>
-        </div>
+          <b>No clips yet</b>
+          <span>Paste a link above to make your first clips.</span>
+        </div>`}
       </div>
       <div class="card">
         <div class="card-head">
-          <div><h2>Local AI intelligence</h2><p class="sub">Multi-model Ollama engine</p></div>
+          <div><h2>AI engine</h2><p class="sub">${esc(aiSource)}</p></div>
+          <button type="button" class="btn sm" data-act="go" data-v="settings" data-tab="ai">Settings</button>
         </div>
-        <p style="font-size:13.5px;color:var(--text);line-height:1.6">
-          ${esc(aiDescription)}. Models are discovered from Ollama at runtime; no model is assumed to be installed.
-        </p>
+        <div class="ai-status">
+          <span class="ai-dot ${aiOnline ? "on" : ""}" aria-hidden="true"></span>
+          <b>${esc(aiOnline ? aiModel : "No AI model available")}</b>
+        </div>
+        <p class="sub">${aiOnline ? `${esc(modeLabel)} mode` : "Add a Gemini key or start Ollama in Settings."}</p>
       </div>
     </div>`;
 }
@@ -3478,6 +3486,12 @@ function ccSetSourceRange(clip, start, end) {
   clip.timelineDurationSec = Math.max(0, end - start);
 }
 
+function ccStatusSummary() {
+  const count = TL_STATE.clips.length;
+  const total = TL_STATE.clips.reduce((sum, clip) => sum + ccClipDuration(clip), 0);
+  return `${count} clip${count === 1 ? "" : "s"} · ${fmtTimecode(total)} of clips · ${fmtTimecode(TL_STATE.duration)} source`;
+}
+
 function ccReflowTimeline() {
   const activeClipId = TL_STATE.clips[TL_STATE.activeClipIdx]?.id;
   const selectedIds = new Set(TL_STATE.selectedClipIds || []);
@@ -3689,6 +3703,14 @@ function ccMarkDirty() {
   if (status) status.textContent = TL_STATE.saveStatus;
   clearTimeout(TL_STATE._autosaveTimer);
   TL_STATE._autosaveTimer = setTimeout(ccSaveEditorProject, 1200);
+}
+
+async function ccFlushPendingSave() {
+  clearTimeout(TL_STATE._autosaveTimer);
+  TL_STATE._autosaveTimer = null;
+  if (TL_STATE.projectId && (TL_STATE.isDirty || TL_STATE._savePromise)) {
+    await ccSaveEditorProject();
+  }
 }
 
 async function ccSaveEditorProject(manual = false, force = false) {
@@ -4124,9 +4146,16 @@ function ccSyncPreviewToClip(resetToStart = false) {
 async function openTimelineEditor(projectId) {
   try {
     toast("Loading CapCut Studio...", "loading", "Timeline Studio");
+    await ccFlushPendingSave();
     const proj = await api(`/api/projects/${projectId}`);
     if (!proj) { toast("Project could not be loaded", "bad"); return; }
 
+    TL_STATE.clips = [];
+    TL_STATE.selectedClipIds = [];
+    TL_STATE.activeClipIdx = 0;
+    TL_STATE.dragTarget = null;
+    TL_STATE.isDirty = false;
+    TL_STATE.saveStatus = "Saved";
     TL_STATE.projectId = projectId;
     TL_STATE.project = proj;
     TL_STATE.isCustomProject = !Array.isArray(proj.clips) || proj.clips.length === 0;
@@ -4249,6 +4278,7 @@ async function openTimelineEditor(projectId) {
 
     const dlg = $("#timelinedlg");
     if (dlg) dlg.showModal();
+    requestAnimationFrame(ccZoomToFit);
   } catch (err) {
     console.error("Timeline Editor Error:", err);
     toast("Error loading timeline editor: " + (err.message || err), "bad");
@@ -4269,11 +4299,11 @@ function renderSubInspector(tab) {
     const dur = ccClipDuration(clip);
     return `
     <div class="cc-insp-section cc-property-heading">
-      <div class="cc-insp-label">CLIP ${TL_STATE.activeClipIdx + 1} OF ${TL_STATE.clips.length}</div>
+      <div class="cc-insp-label">Clip ${TL_STATE.activeClipIdx + 1} of ${TL_STATE.clips.length}</div>
       <input class="cc-insp-title-input" data-field="title" value="${esc(clip.title)}" placeholder="Clip name" aria-label="Clip name" />
     </div>
     <div class="cc-insp-section cc-timing-fields">
-      <div class="cc-insp-label">SOURCE RANGE <span>HH:MM:SS.mmm</span></div>
+      <div class="cc-insp-label">Source range <span>hh:mm:ss.ms</span></div>
       <label>In
         <input class="cc-time-input" data-time-field="sourceStart" value="${fmtPreciseTime(ccSourceStart(clip))}" inputmode="numeric" aria-label="Source in time">
       </label>
@@ -4283,8 +4313,8 @@ function renderSubInspector(tab) {
       <label>Duration
         <input class="cc-time-input" data-time-field="duration" type="number" min="3" max="${Math.max(3, TL_STATE.duration - ccSourceStart(clip))}" step="${(1 / TL_STATE.fps).toFixed(4)}" value="${dur.toFixed(3)}" aria-label="Clip duration in seconds">
       </label>
-      <label>Timeline position
-        <input class="cc-time-input" data-time-field="timelineStart" value="${fmtPreciseTime(ccTimelineStart(clip))}" inputmode="numeric" aria-label="Timeline position">
+      <label>Position
+        <input class="cc-time-input" data-time-field="timelineStart" value="${fmtPreciseTime(ccTimelineStart(clip))}" readonly tabindex="-1" title="Clips sit at their place in the original video" aria-label="Timeline position">
       </label>
     </div>
     ${TL_STATE.selectedClipIds.includes(clip.id)
@@ -4292,7 +4322,7 @@ function renderSubInspector(tab) {
       : ""}
     <div class="cc-insp-section cc-clip-meta">
       <span>Source ${fmtTimecode(ccSourceStart(clip))} – ${fmtTimecode(ccSourceEnd(clip))}</span>
-      ${Number.isFinite(Number(clip.virality_score)) ? `<span class="cc-viral-badge">${Number(clip.virality_score)}% score</span>` : ""}
+      ${Number.isFinite(Number(clip.virality_score)) ? `<span class="cc-viral-badge">${Number(clip.virality_score)}% virality</span>` : ""}
     </div>`;
   }
 
@@ -4302,7 +4332,7 @@ function renderSubInspector(tab) {
     const injectEmojis = clip.inject_emojis !== false;
     return `
     <div class="cc-insp-section">
-      <div class="cc-insp-label">💬 Caption Style</div>
+      <div class="cc-insp-label">Caption style</div>
       <div class="cc-caption-style-grid">
         ${CAPTION_STYLE_OPTIONS.map(({ id, label }) => `
           <label class="cc-style-chip ${ss===id?'active':''}">
@@ -4312,7 +4342,7 @@ function renderSubInspector(tab) {
       </div>
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">🔤 Word Case</div>
+      <div class="cc-insp-label">Word case</div>
       <select class="cc-select" data-field="word_case">
         <option value="upper" ${wordCase==="upper"?"selected":""}>UPPER CASE</option>
         <option value="title" ${wordCase==="title"?"selected":""}>Title Case</option>
@@ -4320,7 +4350,7 @@ function renderSubInspector(tab) {
       </select>
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">😄 Inject Emojis</div>
+      <div class="cc-insp-label">Emojis</div>
       <label class="cc-toggle"><input type="checkbox" data-field="inject_emojis" ${injectEmojis ? "checked" : ""}> <span>Auto-add emojis</span></label>
     </div>
     <div class="cc-caption-preview">
@@ -4332,11 +4362,11 @@ function renderSubInspector(tab) {
     const hook = clip.hook || "";
     return `
     <div class="cc-insp-section">
-      <div class="cc-insp-label">🎯 Hook Banner Text</div>
+      <div class="cc-insp-label">Hook banner text</div>
       <textarea class="cc-textarea" data-field="hook" rows="3" placeholder="Enter hook text…">${esc(hook)}</textarea>
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">PREVIEW</div>
+      <div class="cc-insp-label">How it renders</div>
       <p class="cc-property-note">The hook is burned into the rendered clip using the existing subtitle renderer.</p>
     </div>`;
   }
@@ -4351,30 +4381,30 @@ function renderSubInspector(tab) {
     const headlineTop = Number(clip?.headline_top_margin ?? defaults.headline_top_margin);
     return `
     <div class="cc-insp-section">
-      <div class="cc-insp-label">🎥 Layout Mode</div>
+      <div class="cc-insp-label">Layout</div>
       <select class="cc-select" data-field="layout_mode">
         ${["fit_canvas","face_center","speaker_focus","split_screen","blur","center_crop"].map(m =>
           `<option value="${m}" ${lm===m?'selected':''}>${m.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase())}</option>`).join('')}
       </select>
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">⬆ Top Padding: <span id="ccTopPadNum">${tp}</span>%</div>
+      <div class="cc-insp-label">Top padding: <span id="ccTopPadNum">${tp}</span>%</div>
       <input type="range" class="cc-slider" data-field="top_padding" min="0" max="40" step="1" value="${tp}">
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">⬇ Bottom Padding: <span id="ccBotPadNum">${bp}</span>%</div>
+      <div class="cc-insp-label">Bottom padding: <span id="ccBotPadNum">${bp}</span>%</div>
       <input type="range" class="cc-slider" data-field="bottom_padding" min="0" max="40" step="1" value="${bp}">
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">📐 Canvas Top Space: <span id="ccCtsNum">${cts}</span>px</div>
+      <div class="cc-insp-label">Canvas top space: <span id="ccCtsNum">${cts}</span>px</div>
       <input type="range" class="cc-slider" data-field="canvas_top_space" min="200" max="700" step="10" value="${cts}">
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">↕ Headline margin: <span id="ccHeadlineTopNum">${headlineTop}</span>px</div>
+      <div class="cc-insp-label">Headline margin: <span id="ccHeadlineTopNum">${headlineTop}</span>px</div>
       <input type="range" class="cc-slider" data-field="headline_top_margin" min="80" max="800" step="2" value="${headlineTop}">
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">↕ Caption offset: <span id="ccCaptionBottomNum">${captionBottom}</span>px</div>
+      <div class="cc-insp-label">Caption offset: <span id="ccCaptionBottomNum">${captionBottom}</span>px</div>
       <input type="range" class="cc-slider" data-field="caption_bottom_margin" min="80" max="1000" step="10" value="${captionBottom}">
     </div>
     <p class="cc-property-note">Preview and export use the same 1080 × 1920 safe-area margins. New clips inherit these settings.</p>`;
@@ -4383,17 +4413,17 @@ function renderSubInspector(tab) {
   if (tab === "audio") {
     return `
     <div class="cc-insp-section">
-      <div class="cc-insp-label">🔊 Clip volume</div>
+      <div class="cc-insp-label">Clip volume</div>
       <input type="range" class="cc-slider" data-field="audioVolume" min="0" max="2" step="0.05" value="${Number(clip.audioVolume ?? 1)}">
       <div class="cc-insp-value">${Math.round(Number(clip.audioVolume ?? 1) * 100)}%</div>
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">🎙 Voice Clarifier</div>
+      <div class="cc-insp-label">Voice clarifier</div>
       <label class="cc-toggle"><input type="checkbox" id="ccVoiceClarify" ${TL_STATE.studioSettings.voice_clarifier ? "checked" : ""}> <span>Enhance speech clarity</span></label>
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">🛡️ Voice Pitch (Anti-Copyright)</div>
-      <select class="cc-select" id="ccVoicePitch" style="width:100%;padding:5px 8px;background:#201F1F;color:#F8F3EF;border:1px solid #444;border-radius:6px;font-size:12px;">
+      <div class="cc-insp-label">Voice pitch</div>
+      <select class="cc-select" id="ccVoicePitch">
         <option value="none" ${TL_STATE.studioSettings.pitch_preset === "none" ? "selected" : ""}>Natural (Original Pitch)</option>
         <option value="shield_subtle_up" ${TL_STATE.studioSettings.pitch_preset === "shield_subtle_up" ? "selected" : ""}>Subtle Shield (+3% Pitch)</option>
         <option value="shield_subtle_down" ${TL_STATE.studioSettings.pitch_preset === "shield_subtle_down" ? "selected" : ""}>Deeper Voice (-3% Pitch)</option>
@@ -4402,11 +4432,11 @@ function renderSubInspector(tab) {
       </select>
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">🎵 Background Music</div>
+      <div class="cc-insp-label">Background music</div>
       <label class="cc-toggle"><input type="checkbox" id="ccBgMusic" ${TL_STATE.studioSettings.bgm_track !== "none" ? "checked" : ""}> <span>Add lo-fi background</span></label>
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">🔇 Mute Preview</div>
+      <div class="cc-insp-label">Preview sound</div>
       <label class="cc-toggle"><input type="checkbox" id="ccMuteToggle" ${TL_STATE.isMuted?'checked':''}> <span>Mute video preview</span></label>
     </div>`;
   }
@@ -4414,18 +4444,18 @@ function renderSubInspector(tab) {
   if (tab === "covers") {
     return `
     <div class="cc-insp-section">
-      <div class="cc-insp-label">🖼 Thumbnail Color</div>
+      <div class="cc-insp-label">Thumbnail color</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         ${["#ff4444","#ff9800","#4caf50","#2196f3","#9c27b0","#FFD700"].map(col =>
           `<div class="cc-color-swatch" style="background:${col}" data-act="cc_cover_color" data-color="${col}"></div>`).join('')}
       </div>
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">💧 Watermark Text</div>
+      <div class="cc-insp-label">Watermark text</div>
       <input class="cc-insp-title-input" data-field="watermark" placeholder="@YourHandle" value="">
     </div>
     <div class="cc-insp-section">
-      <div class="cc-insp-label">📸 Cover Styles (2 per clip)</div>
+      <div class="cc-insp-label">Cover styles</div>
       <div style="font-size:11px;color:#888">Editorial hook and key-points summary; applied after re-render</div>
     </div>`;
   }
@@ -4545,7 +4575,7 @@ function renderEditorMediaLibrary() {
   return `
     <aside class="cc-media-library" aria-label="Project media">
       <div class="cc-panel-heading">
-        <div><strong>Clip bin</strong><span>Source and timeline clips</span></div>
+        <div><strong>Clips</strong><span>Click a clip to edit it</span></div>
         <span class="cc-media-count">${TL_STATE.clips.length}</span>
       </div>
       <label class="cc-media-search">
@@ -4555,8 +4585,8 @@ function renderEditorMediaLibrary() {
       <div class="cc-source-card">
         <div class="cc-source-thumb">${sourcePoster ? `<img src="${esc(sourcePoster)}" alt="">` : `<span>▶</span>`}</div>
         <div class="cc-source-meta">
-          <strong>${esc(sourceName)}</strong>
-          <small>Original source · ${fmtTimecode(TL_STATE.duration)}</small>
+          <strong title="${esc(sourceName)}">Original video</strong>
+          <small>${fmtTimecode(TL_STATE.duration)} long</small>
         </div>
         <button class="cc-add-source-btn" data-act="cc_add_clip" title="Add a clip at the playhead">＋</button>
       </div>
@@ -4620,7 +4650,7 @@ function renderCapCutStudio() {
 
       <div class="cc-center-canvas">
         <div class="cc-preview-heading">
-          <strong>OUTPUT PREVIEW</strong>
+          <strong>Preview</strong>
           <span>9:16 · ${TL_STATE.width} × ${TL_STATE.height} · ${TL_STATE.fps} fps</span>
           <button id="ccExactPreviewBtn" class="cc-exact-preview-btn" data-act="cc_exact_preview" aria-pressed="false" title="Render an exact frame using the export layout and subtitles">Render exact frame</button>
         </div>
@@ -4663,7 +4693,7 @@ function renderCapCutStudio() {
           <div class="cc-speed-group">
             ${[0.5, 1, 1.5, 2].map(r => `<button class="cc-speed-btn ${r===1?'active':''}" data-act="cc_speed" data-rate="${r}">${r}x</button>`).join('')}
           </div>
-          <button class="cc-transport-btn ${TL_STATE.isMuted ? 'active' : ''}" data-act="cc_mute" title="Mute preview">Vol</button>
+          <button class="cc-transport-btn ${TL_STATE.isMuted ? 'active' : ''}" data-act="cc_mute" title="Mute preview">${TL_STATE.isMuted ? "Unmute" : "Mute"}</button>
         </div>
         </div>
       </div>
@@ -4680,7 +4710,7 @@ function renderCapCutStudio() {
 
     <div class="cc-timeline-section">
       <div class="cc-tl-toolbar">
-        <span class="cc-timeline-title">TIMELINE</span>
+        <span class="cc-timeline-title">Timeline</span>
         <button class="cc-tl-tool-btn" data-act="cc_zoom" data-delta="-0.25" title="Zoom out">−</button>
         <input type="range" id="ccZoomSlider" min="0" max="1000" step="1" value="${ccZoomToSlider(TL_STATE.zoom)}" aria-label="Timeline zoom" title="Timeline zoom" style="width:104px;accent-color:var(--brand)">
         <button class="cc-tl-tool-btn" data-act="cc_zoom" data-delta="0.25" title="Zoom in">＋</button>
@@ -4716,8 +4746,8 @@ function renderCapCutStudio() {
       </div>
 
       <div class="cc-status-bar">
-        <span>Drag clips to reorder · Drag an edge to trim · Click timeline to seek</span>
-        <span class="cc-status-summary">${TL_STATE.clips.length} clips · ${fmtTimecode(TL_STATE.timelineDuration)} sequence · ${fmtTimecode(TL_STATE.duration)} source</span>
+        <span>Click the timeline to seek · Drag a clip edge to trim</span>
+        <span class="cc-status-summary">${ccStatusSummary()}</span>
         <span class="cc-export-result" id="ccExportResult" aria-live="polite"></span>
       </div>
     </div>
@@ -4870,20 +4900,12 @@ function attachCapCutEvents() {
         const clip = TL_STATE.clips[idx];
         if (!clip) return;
         if (e.ctrlKey || e.metaKey) {
-          e.preventDefault();
           TL_STATE.suppressClickClipId = clip.id;
           ccSelectClip(idx, true);
           return;
         }
-        TL_STATE.dragTarget = {
-          type: "move",
-          idx,
-          clipId: clip.id,
-          undoSaved: false,
-          originStart: ccTimelineStart(clip),
-          grabX: e.clientX
-        };
         ccSelectClip(idx);
+        return;
       }
       viewport.setPointerCapture(e.pointerId);
     });
@@ -4915,9 +4937,8 @@ function attachCapCutEvents() {
         ccRefreshTracks();
         return;
       }
-      if (type === "trim" || type === "move") {
-        const originX = type === "trim" ? TL_STATE.dragTarget.originX : TL_STATE.dragTarget.grabX;
-        if (Math.abs(e.clientX - originX) < 2) return;
+      if (type === "trim") {
+        if (Math.abs(e.clientX - TL_STATE.dragTarget.originX) < 2) return;
         if (!TL_STATE.dragTarget.undoSaved) {
           ccSaveUndo();
           TL_STATE.dragTarget.undoSaved = true;
@@ -4949,18 +4970,6 @@ function attachCapCutEvents() {
         }
         ccReflowTimeline();
         ccSyncPreviewToClip();
-        ccRefreshTracks();
-      } else if (type === "move") {
-        const c = TL_STATE.clips[idx];
-        if (!c) return;
-        const deltaSec = (e.clientX - TL_STATE.dragTarget.grabX) / (60 * TL_STATE.zoom);
-        const duration = ccClipDuration(c);
-        const newStart = Math.max(0, Math.min(TL_STATE.duration - duration, TL_STATE.dragTarget.originStart + deltaSec));
-        ccSetSourceRange(c,
-          framesToSec(secToFrames(newStart)),
-          framesToSec(secToFrames(newStart + duration))
-        );
-        ccReflowTimeline();
         ccRefreshTracks();
       } else if (type === "playhead") {
         ccSeekTimeline(Math.max(0, relX / pxPerSec));
@@ -5132,7 +5141,7 @@ function ccRefreshTracks() {
   }
   const summary = document.querySelector(".cc-status-summary");
   if (summary) {
-    summary.textContent = `${TL_STATE.clips.length} clips · ${fmtTimecode(TL_STATE.timelineDuration)} sequence · ${fmtTimecode(TL_STATE.duration)} source`;
+    summary.textContent = ccStatusSummary();
   }
   document.querySelectorAll(".cc-media-item").forEach(item => {
     const clip = TL_STATE.clips[Number(item.dataset.idx)];
@@ -5599,7 +5608,11 @@ document.addEventListener("click", async e => {
     return;
   }
   if (a === "pickfile") { $("#file").click(); return; }
-  if (a === "focusurl") { $("#url")?.focus(); return; }
+  if (a === "focusurl") {
+    if (!$("#url")) go("overview");
+    setTimeout(() => $("#url")?.focus(), 0);
+    return;
+  }
   if (a === "clearlink") {
     DRAFT.link = null; DRAFT.sourceProject = null; DRAFT.fetchError = "";
     drawAtt(); updateSourceActions(); return;
@@ -5643,6 +5656,7 @@ document.addEventListener("click", async e => {
       TL_STATE.previewResizeObserver.disconnect();
       TL_STATE.previewResizeObserver = null;
     }
+    ccFlushPendingSave();
     return;
   }
   if (a === "cc_playpause") {
@@ -5688,6 +5702,7 @@ document.addEventListener("click", async e => {
     const v = document.getElementById("ccVideo");
     if (v) v.muted = TL_STATE.isMuted;
     b.classList.toggle("active", TL_STATE.isMuted);
+    b.textContent = TL_STATE.isMuted ? "Unmute" : "Mute";
     ccMarkDirty();
     return;
   }
@@ -7162,15 +7177,16 @@ function drawChat() {
   const dec = ai.decision || {};
   const isCloud = Boolean(ai.free_api_working);
   const engineLabel = isCloud
-    ? `Online · ${dec.provider || "gemini"} · ${dec.model || "gemini"}`
-    : `Offline · Ollama · ${ai.model || "local"}`;
+    ? `${dec.model || "Gemini"}`
+    : `${ai.model || "Local model"}`;
+  const engineSource = isCloud ? "Online · Gemini" : (ai.ready ? "Offline · Ollama on this PC" : "Not connected");
 
   box.innerHTML = `
     <div class="chat-shell">
       <div class="chat-bar">
         <div>
-          <div class="chat-engine">${esc(engineLabel)}</div>
-          <div class="chat-reason">${esc(dec.reason || "Online Gemini when a key works. Local Ollama when it does not.")}</div>
+          <div class="chat-engine"><span class="ai-dot ${isCloud || ai.ready ? "on" : ""}" aria-hidden="true"></span>${esc(engineLabel)}</div>
+          <div class="chat-reason">${esc(engineSource)}</div>
         </div>
         <div class="row">
           <button type="button" class="btn sm" data-act="go" data-v="settings" data-tab="ai">AI settings</button>
@@ -7194,7 +7210,7 @@ function drawChat() {
           <div class="chat-bubble ${m.role === "user" ? "me" : "ai"}">
             <div>${esc(m.content)}</div>
             ${m.meta ? `<div class="chat-meta">${esc(m.meta.source)} · ${esc(m.meta.model)} · ${m.meta.elapsed_seconds}s${m.meta.warning ? ` · ${esc(m.meta.warning)}` : ""}</div>` : ""}
-          </div>`).join("") : `<div class="chat-empty">Ask about hooks, scripts, or a YouTube link.</div>`}
+          </div>`).join("") : `<div class="chat-empty"><b>Start a conversation</b><span>Paste a YouTube link above for answers based on that video, or pick a prompt.</span></div>`}
       </div>
 
       <div class="chat-compose">
