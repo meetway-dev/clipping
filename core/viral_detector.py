@@ -126,6 +126,7 @@ class ViralDetector:
                     if progress_cb:
                         progress_cb("Snapping AI story moments to complete sentence boundaries...", 38.0)
                     llm_clips = self._snap_llm_clips(sentences, llm_clips, min_seconds, max_seconds)
+                    llm_clips = self._finalize_clip_edges(sentences, llm_clips)
                     if llm_clips:
                         for clip in llm_clips:
                             clip["model_provenance"] = dict(self._last_ai_provenance)
@@ -172,6 +173,7 @@ class ViralDetector:
             for clip in res:
                 clip.setdefault("model_provenance", heuristic_provenance)
 
+        res = self._finalize_clip_edges(sentences, res)
         if progress_cb:
             progress_cb(f"Finalized {len(res)} complete high-retention viral clips...", 41.0)
         return res
@@ -270,8 +272,16 @@ class ViralDetector:
                     end_idx = last_complete_idx
 
             # Snap backwards across dependent sentence starts.
-            while start_idx > 0 and sentences[start_idx].get("is_dependent_start"):
-                start_idx -= 1
+            back_idx = start_idx
+            while back_idx > 0 and sentences[back_idx].get("is_dependent_start"):
+                back_idx -= 1
+            if sentences[end_idx]["end"] - sentences[back_idx]["start"] + 0.4 <= max_clip_duration:
+                start_idx = back_idx
+            else:
+                fwd_idx = start_idx
+                while fwd_idx < end_idx and sentences[fwd_idx].get("is_dependent_start"):
+                    fwd_idx += 1
+                start_idx = fwd_idx
 
             # Never end on a dangling dependent/hanging sentence.
             while end_idx < len(sentences) - 1 and sentences[end_idx].get("is_hanging_end"):
@@ -286,13 +296,16 @@ class ViralDetector:
             clip_sentences = sentences[start_idx:end_idx + 1]
             transcript = " ".join(s["text"] for s in clip_sentences)
             title = c.get("title", self._extract_topic_headline(transcript, clip_sentences[0]["text"]))
+            ai_hook = " ".join(str(c.get("hook") or "").split())
+            if not (3 <= len(ai_hook.split()) <= 16):
+                ai_hook = clip_sentences[0]["text"]
             snapped.append({
                 **c,
                 "start": round(max(0.0, start - 0.15), 2),
                 "end": round(end + 0.25, 2),
                 "duration": round((end + 0.25) - max(0.0, start - 0.15), 2),
                 "title": str(title).strip(),
-                "hook": clip_sentences[0]["text"],
+                "hook": ai_hook,
                 "full_transcript": transcript,
                 "narrative_breakdown": {
                     "hook_score": min(99, int(c.get("virality_score", 90))),
@@ -302,6 +315,61 @@ class ViralDetector:
                 "reason": f"AI-selected topic snapped to complete sentences. {c.get('reason', '')}".strip()
             })
         return snapped[:len(llm_clips)]
+
+    @staticmethod
+    def _finalize_clip_edges(
+        sentences: List[Dict[str, Any]],
+        clips: List[Dict[str, Any]],
+        max_overlap_ratio: float = 0.15,
+    ) -> List[Dict[str, Any]]:
+        timed = [
+            s for s in sentences
+            if [w for w in (s.get("words") or []) if "start" in w and "end" in w]
+        ]
+        if not timed:
+            return clips
+        mids = [(float(s["words"][0]["start"]) + float(s["words"][-1]["end"])) / 2.0 for s in timed]
+        refined = []
+        for clip in clips:
+            try:
+                clip_start = float(clip["start"])
+                clip_end = float(clip["end"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            inside = [i for i, m in enumerate(mids) if clip_start <= m <= clip_end]
+            if not inside:
+                continue
+            first_i, last_i = inside[0], inside[-1]
+            first_start = float(timed[first_i]["words"][0]["start"])
+            last_end = float(timed[last_i]["words"][-1]["end"])
+            start = max(0.0, first_start - 0.3)
+            if first_i > 0:
+                start = max(start, (float(timed[first_i - 1]["words"][-1]["end"]) + first_start) / 2.0)
+            end = last_end + 0.45
+            if last_i < len(timed) - 1:
+                end = min(end, (last_end + float(timed[last_i + 1]["words"][0]["start"])) / 2.0)
+            start = min(start, first_start)
+            end = max(end, last_end)
+            refined.append({
+                **clip,
+                "start": round(start, 2),
+                "end": round(end, 2),
+                "duration": round(end - start, 2),
+            })
+        kept: List[Dict[str, Any]] = []
+        ranked = sorted(refined, key=lambda c: float(c.get("virality_score", 0) or 0), reverse=True)
+        for clip in ranked:
+            clash = False
+            for other in kept:
+                overlap = max(0.0, min(clip["end"], other["end"]) - max(clip["start"], other["start"]))
+                if overlap / max(1.0, min(clip["duration"], other["duration"])) > max_overlap_ratio:
+                    clash = True
+                    break
+            if not clash:
+                kept.append(clip)
+        order = {id(c): i for i, c in enumerate(refined)}
+        kept.sort(key=lambda c: order[id(c)])
+        return kept
 
     def _cluster_topics(self, sentences: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
         """Segments the stream of sentences into coherent topic episodes."""

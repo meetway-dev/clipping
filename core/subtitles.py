@@ -78,6 +78,70 @@ class SubtitleGenerator:
             "uppercase": False,
             "accent_align": "none",
         },
+        "tiktok_box": {
+            "name": "TikTok White Box",
+            "renderer": "boxes",
+            "font_file": "Poppins-ExtraBold.ttf",
+            "fontname": "Poppins ExtraBold",
+            "box_color": "&H00FFFFFF",
+            "box_alpha": "00",
+            "text_color": "&H00111111",
+            "highlight_color": "&H00552CFE",
+            "outline_color": "&H00000000",
+            "outline": 0.0,
+            "shadow": 0.0,
+            "uppercase": False,
+            "has_card": False,
+            "bold": 0,
+            "hook_color": "&H00111111",
+            "body_color": "&H00111111",
+            "accent_bar": "&H00552CFE",
+        },
+        "tiktok_dark": {
+            "name": "TikTok Dark Pill",
+            "renderer": "boxes",
+            "font_file": "Poppins-ExtraBold.ttf",
+            "fontname": "Poppins ExtraBold",
+            "box_color": "&H00000000",
+            "box_alpha": "26",
+            "text_color": "&H00FFFFFF",
+            "highlight_color": "&H0000E1FF",
+            "outline_color": "&H00000000",
+            "outline": 0.0,
+            "shadow": 0.0,
+            "uppercase": False,
+            "has_card": False,
+            "bold": 0,
+            "hook_color": "&H00FFFFFF",
+            "body_color": "&H00FFFFFF",
+            "accent_bar": "&H0000E1FF",
+        },
+        "tiktok_bold": {
+            "name": "Bold Outline Headline",
+            "renderer": "boxes",
+            "font_file": "Anton-Regular.ttf",
+            "fontname": "Anton",
+            "box_color": "&H00000000",
+            "box_alpha": "FF",
+            "text_color": "&H00FFFFFF",
+            "highlight_color": "&H0000E1FF",
+            "outline_color": "&H00000000",
+            "outline": 7.0,
+            "shadow": 3.0,
+            "uppercase": True,
+            "has_card": False,
+            "bold": 0,
+            "hook_color": "&H00FFFFFF",
+            "body_color": "&H00FFFFFF",
+            "accent_bar": "&H0000E1FF",
+        },
+    }
+
+    HIGHLIGHT_SKIP_WORDS = {
+        "the", "a", "an", "and", "or", "but", "to", "of", "in", "on", "at", "for", "with", "is", "are",
+        "was", "were", "be", "this", "that", "it", "you", "your", "he", "she", "they", "we", "i", "my",
+        "his", "her", "their", "our", "how", "why", "what", "when", "who", "from", "about", "into",
+        "will", "can", "just", "than", "then", "so", "if", "do", "does", "did", "has", "have", "had",
     }
 
     STYLES = {
@@ -493,6 +557,127 @@ class SubtitleGenerator:
                 return line_elements[: idx + 1], line_elements[idx + 1 :]
         return [line_elements[0]], line_elements[1:]
 
+    @classmethod
+    def ass_filter(cls, ass_path: Any) -> str:
+        from core.config import FONTS_DIR
+        safe_ass = Path(ass_path).resolve().as_posix().replace(":", r"\:")
+        if FONTS_DIR.exists():
+            safe_fonts = FONTS_DIR.resolve().as_posix().replace(":", r"\:")
+            return f"ass='{safe_ass}':fontsdir='{safe_fonts}'"
+        return f"ass='{safe_ass}'"
+
+    @staticmethod
+    def _load_caption_font(font_file: str, size: int):
+        try:
+            from PIL import ImageFont
+            from core.config import FONTS_DIR
+            path = FONTS_DIR / font_file
+            if path.exists():
+                return ImageFont.truetype(str(path), size)
+        except Exception:
+            pass
+        return None
+
+    @classmethod
+    def _measure_ass_width(cls, font, fs: int, text: str) -> float:
+        if font is None:
+            return len(text) * fs * 0.52
+        ascent, descent = font.getmetrics()
+        return font.getlength(text) * fs / max(1, ascent + descent)
+
+    @classmethod
+    def _pick_highlight_word(cls, words: List[str]) -> int:
+        best_idx, best_score = -1, 0.0
+        for idx, raw in enumerate(words):
+            clean = re.sub(r"[^\w$%]", "", raw).lower()
+            if not clean or clean in cls.HIGHLIGHT_SKIP_WORDS:
+                continue
+            score = float(len(clean))
+            if re.search(r"\d", clean):
+                score += 8.0
+            if cls._analyze_word_emphasis(clean).get("is_power"):
+                score += 6.0
+            if score > best_score:
+                best_idx, best_score = idx, score
+        return best_idx if best_score >= 5 else -1
+
+    @classmethod
+    def _layout_box_caption(cls, text: str, tc_style: Dict[str, Any], max_width: int = 940):
+        words = text.split() or [""]
+        for fs in (96, 90, 84, 78, 72, 66, 60):
+            font = cls._load_caption_font(tc_style.get("font_file", ""), fs)
+            lines: List[List[str]] = [[]]
+            for w in words:
+                trial = " ".join(lines[-1] + [w])
+                if lines[-1] and cls._measure_ass_width(font, fs, trial) > max_width:
+                    lines.append([w])
+                else:
+                    lines[-1].append(w)
+            if len(lines) <= 3:
+                break
+        count = len(lines)
+        if 2 <= count <= 3 and len(words) <= 16:
+            best = None
+            n = len(words)
+            cuts = [(i,) for i in range(1, n)] if count == 2 else [
+                (i, j) for i in range(1, n - 1) for j in range(i + 1, n)
+            ]
+            for cut in cuts:
+                bounds = (0,) + cut + (n,)
+                trial = [words[bounds[k]:bounds[k + 1]] for k in range(count)]
+                trial_w = [cls._measure_ass_width(font, fs, " ".join(ln)) for ln in trial]
+                if max(trial_w) > max_width:
+                    continue
+                score = max(trial_w) - min(trial_w) * 0.35
+                if best is None or score < best[0]:
+                    best = (score, trial)
+            if best:
+                lines = best[1]
+        widths = [cls._measure_ass_width(font, fs, " ".join(ln)) for ln in lines]
+        return lines, widths, fs
+
+    @classmethod
+    def _box_caption_events(
+        cls,
+        text: str,
+        tc_style: Dict[str, Any],
+        top_y: int,
+        h_start: str,
+        h_end: str,
+    ) -> List[str]:
+        lines, widths, fs = cls._layout_box_caption(text, tc_style)
+        all_words = [w for ln in lines for w in ln]
+        hi = cls._pick_highlight_word(all_words)
+        line_h = fs + 12
+        pad_x, pad_y = 34, 7
+        has_box = tc_style.get("box_alpha", "FF").upper() != "FF"
+        events: List[str] = []
+        cursor = 0
+        center_x = 540
+        for i, (line_words, width) in enumerate(zip(lines, widths)):
+            y = top_y + i * line_h
+            if has_box:
+                half = int(width / 2) + pad_x
+                rect = cls._rounded_rect_ass_path(
+                    center_x - half, y - pad_y, center_x + half, y + fs + pad_y, radius=20
+                )
+                events.append(
+                    f"Dialogue: 0,{h_start},{h_end},TopicHeaderBg,,0,0,0,,"
+                    f"{{\\pos(0,0)\\p1\\bord0\\shad0\\1c{tc_style['box_color']}\\1a&H{tc_style['box_alpha']}&}}{rect}{{\\p0}}"
+                )
+            parts = []
+            for w in line_words:
+                if cursor == hi:
+                    parts.append(f"{{\\1c{tc_style['highlight_color']}}}{w}{{\\1c{tc_style['text_color']}}}")
+                else:
+                    parts.append(w)
+                cursor += 1
+            events.append(
+                f"Dialogue: 2,{h_start},{h_end},TopicHeader,,0,0,0,,"
+                f"{{\\an8\\pos({center_x},{y})\\fs{fs}\\1c{tc_style['text_color']}}}" + " ".join(parts)
+            )
+        return events
+
     @staticmethod
     def _rounded_rect_ass_path(left: int, top: int, right: int, bottom: int, radius: int = 24) -> str:
         r = max(4, min(radius, (right - left) // 3, (bottom - top) // 3))
@@ -576,7 +761,11 @@ class SubtitleGenerator:
             if part_info and part_info.lower() not in raw_headline.lower():
                 part_badge = part_info.upper() if tc_style.get("uppercase") else part_info
                 raw_headline = f"{raw_headline} ({part_badge})"
-            raw_headline = cls._condense_headline(raw_headline, max_words=11, max_chars=64)
+            is_box_caption = tc_style.get("renderer") == "boxes"
+            if is_box_caption:
+                raw_headline = cls._condense_headline(raw_headline, max_words=12, max_chars=72)
+            else:
+                raw_headline = cls._condense_headline(raw_headline, max_words=11, max_chars=64)
             max_chars = 22
             formatted_headline = cls.format_multiline_headline(raw_headline, max_chars_per_line=max_chars, max_lines=3)
             line_elements = [ln for ln in formatted_headline.split("\\N") if ln.strip()]
@@ -594,6 +783,9 @@ class SubtitleGenerator:
         est_text_h = line_h * line_count
         card_pad_v = 30 if tc_style["has_card"] else 0
         est_banner_h = est_text_h + card_pad_v * 2
+        if tc_style.get("renderer") == "boxes" and raw_headline:
+            box_lines, _, box_fs = cls._layout_box_caption(raw_headline, tc_style)
+            est_banner_h = len(box_lines) * (box_fs + 12) + 14
 
         banner_dialogue_line = ""
         if show_headline_banner and formatted_headline:
@@ -680,7 +872,7 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
 Style: Default,{style['fontname']},{caption_font_size},{style['primary_color']},{style['secondary_color']},{style['outline_color']},{style['back_color']},{style['bold']},{style.get('italic', 0)},0,0,100,100,{style.get('spacing', 2)},0,{style.get('border_style', 1)},{style['outline']},{style['shadow']},2,50,50,{active_margin_v},1
 Style: TopicHeaderBg,Arial,20,&H{card_alpha}000000,&H{card_alpha}000000,&H{card_border_alpha}000000,&H00000000,0,0,0,0,100,100,0,0,1,1.2,0,7,0,0,0,1
 Style: TopicHeaderAccent,Arial,20,{tc_style['accent_bar']},{tc_style['accent_bar']},{tc_style['accent_bar']},&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
-Style: TopicHeader,{tc_style['fontname']},{header_font_size},{tc_style['hook_color']},{tc_style['body_color']},{tc_style['outline_color']},{tc_style.get('back_color', '&H00000000')},1,0,0,0,100,100,0.2,0,1,{tc_style['outline']},{tc_style['shadow']},7,{text_left_px},0,{header_margin_v},1
+Style: TopicHeader,{tc_style['fontname']},{header_font_size},{tc_style['hook_color']},{tc_style['body_color']},{tc_style['outline_color']},{tc_style.get('back_color', '&H00000000')},{tc_style.get('bold', 1)},0,0,0,100,100,0.2,0,1,{tc_style['outline']},{tc_style['shadow']},7,{text_left_px},0,{header_margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -693,7 +885,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if show_headline_banner and formatted_headline:
             h_start = cls.format_timestamp(0.0)
             h_end = cls.format_timestamp(total_duration)
-            if tc_style["has_card"] and line_elements:
+            if tc_style.get("renderer") == "boxes":
+                events.extend(cls._box_caption_events(raw_headline, tc_style, header_margin_v, h_start, h_end))
+            elif tc_style["has_card"] and line_elements:
                 side_margin = card_side_margin
                 rail_w = card_rail_w
                 pad_l = card_pad_l
@@ -725,9 +919,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         f"Dialogue: 1,{h_start},{h_end},TopicHeaderAccent,,0,0,0,,{{\\pos(0,0)\\p1}}{rail_path}{{\\p0}}"
                     )
             # Text is anchored to the same left rail via the style's MarginL/MarginV.
-            events.append(
-                f"Dialogue: 2,{h_start},{h_end},TopicHeader,,0,0,0,,{banner_dialogue_line}"
-            )
+            if tc_style.get("renderer") != "boxes":
+                events.append(
+                    f"Dialogue: 2,{h_start},{h_end},TopicHeader,,0,0,0,,{banner_dialogue_line}"
+                )
 
         # 2. Filter and normalize spoken words relative to clip start
         normalized_words = []

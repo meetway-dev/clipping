@@ -1277,7 +1277,17 @@ class TikTokThumbnailDesigner:
                 copy_data["pill_badge"] = concept_info.get("pill_badge", "ATTENTION")
 
         # 4. Render Master Composition (Top Infographic vs Viral Split vs Editorial Master)
-        if style in ("editorial_premium", "editorial_dark", "classic_editorial"):
+        if style in ("clean_bold", "clean_box"):
+            cover_words, cover_highlight = cls._clean_cover_headline(copy_data, title=title, hook=hook)
+            cls._render_clean_cover_composition(
+                base_frame_path=str(temp_speaker_frame),
+                output_path=str(out_p),
+                words=cover_words,
+                highlight=cover_highlight,
+                frame_meta=frame_meta,
+                variant=style,
+            )
+        elif style in ("editorial_premium", "editorial_dark", "classic_editorial"):
             cls._render_editorial_master_composition(
                 base_frame_path=str(temp_speaker_frame),
                 output_path=str(out_p),
@@ -2581,6 +2591,144 @@ class TikTokThumbnailDesigner:
 
         canvas.alpha_composite(layer)
         cls._draw_curved_red_arrow(canvas, start=(cx - 140, cy - 140), end=(cx - 20, cy - 20), control=(cx - 120, cy - 40), width=18)
+
+    @classmethod
+    def _clean_cover_headline(
+        cls,
+        copy_data: Dict[str, Any],
+        title: str = "",
+        hook: str = "",
+    ) -> Tuple[List[str], set]:
+        filler = {"THE REAL STORY", "WHAT MATTERS", "INSIGHT", "KEY INSIGHT", "WATCH THIS", "PODCAST CLIP"}
+        data = copy_data or {}
+        white = " ".join(str(data.get("headline_white") or "").split())
+        main = " ".join(str(data.get("headline_yellow_1") or "").split())
+        ai_made = data.get("generation_source") in ("gemini", "ollama", "groq", "openrouter")
+        words: List[str] = []
+        highlight: set = set()
+        if ai_made and main and white.upper() not in filler and main.upper() not in filler:
+            if len(white.split()) + len(main.split()) <= 6:
+                words = white.split() + main.split()
+                highlight = set(range(len(white.split()), len(words)))
+            elif len(main.split()) >= 2:
+                words = main.split()
+                from .subtitles import SubtitleGenerator
+                pick = SubtitleGenerator._pick_highlight_word(words)
+                highlight = {pick} if pick >= 0 else set()
+        if len(words) < 3:
+            source = " ".join(str(title or hook or "").split())
+            source = re.sub(r"[\"“”#]", "", source).strip(" .,:;-")
+            words = source.split()[:9]
+            from .subtitles import SubtitleGenerator
+            pick = SubtitleGenerator._pick_highlight_word(words)
+            highlight = {pick} if pick >= 0 else set()
+        if len(highlight) > 3:
+            keep = sorted(highlight, key=lambda i: -len(words[i]))[:2]
+            highlight = set(keep)
+        return words, highlight
+
+    @classmethod
+    def _render_clean_cover_composition(
+        cls,
+        base_frame_path: str,
+        output_path: str,
+        words: List[str],
+        highlight: set,
+        frame_meta: Dict[str, Any],
+        variant: str = "clean_bold",
+    ) -> None:
+        from PIL import ImageEnhance
+        from .config import FONTS_DIR
+        W, H = 1080, 1920
+        base = cls._load_speaker_portrait(base_frame_path, frame_meta, W, H, face_target_ratio=0.5).convert("RGB")
+        base = ImageEnhance.Contrast(base).enhance(1.06)
+        base = ImageEnhance.Color(base).enhance(1.1)
+        canvas = base.convert("RGBA")
+
+        is_box = variant == "clean_box"
+        font_file = FONTS_DIR / ("Poppins-ExtraBold.ttf" if is_box else "Anton-Regular.ttf")
+        tokens = [w.upper() for w in words] if not is_box else list(words)
+        max_w = 940 if is_box else 960
+        sizes = (132, 120, 110, 100, 90, 80) if is_box else (210, 190, 172, 156, 140, 124, 110)
+        lines: List[List[int]] = []
+        font = None
+        for size in sizes:
+            font = get_font(str(font_file), size)
+            lines = [[]]
+            for idx, tok in enumerate(tokens):
+                trial = " ".join(tokens[i] for i in lines[-1] + [idx])
+                if lines[-1] and font.getlength(trial) > max_w:
+                    lines.append([idx])
+                else:
+                    lines[-1].append(idx)
+            if len(lines) <= 3 and all(font.getlength(" ".join(tokens[i] for i in ln)) <= max_w for ln in lines):
+                break
+        ascent, descent = font.getmetrics()
+        line_h = int((ascent + descent) * (1.02 if is_box else 0.92))
+        block_h = line_h * len(lines)
+        top_y = 330
+        face = frame_meta.get("best_face") if isinstance(frame_meta, dict) else None
+        if isinstance(face, dict) and not frame_meta.get("is_dual"):
+            try:
+                raw_w, raw_h = Image.open(base_frame_path).size
+                scale = max(W / float(raw_w), H / float(raw_h))
+                crop_y = (int(round(raw_h * scale)) - H) // 2
+                face_top = float(face.get("y", 0)) * scale - crop_y
+                face_bottom = (float(face.get("y", 0)) + float(face.get("h", 0))) * scale - crop_y
+                if face_top < top_y + block_h + 40 and face_bottom > top_y - 40:
+                    above = face_top - 60 - block_h
+                    below = face_bottom + 70
+                    if above >= 240:
+                        top_y = int(above)
+                    elif below + block_h <= 1680:
+                        top_y = int(below)
+            except Exception:
+                pass
+
+        if not is_box:
+            shade = Image.new("L", (1, H), 0)
+            center = top_y + block_h / 2.0
+            reach = block_h / 2.0 + 280
+            for y in range(H):
+                ratio = 1.0 - abs(y - center) / reach
+                if ratio > 0:
+                    shade.putpixel((0, y), int(165 * min(1.0, ratio * 1.6)))
+            shade = shade.resize((W, H))
+            dark = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+            dark.putalpha(shade)
+            canvas = Image.alpha_composite(canvas, dark)
+
+        accent = (254, 44, 85) if is_box else (255, 221, 0)
+        text_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        shadow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(text_layer)
+        sdraw = ImageDraw.Draw(shadow_layer)
+        space_w = font.getlength(" ")
+        for li, line in enumerate(lines):
+            line_text = " ".join(tokens[i] for i in line)
+            line_w = font.getlength(line_text)
+            x = (W - line_w) / 2.0
+            y = top_y + li * line_h
+            if is_box:
+                pad_x, pad_y = 34, 14
+                box = (x - pad_x, y - pad_y + descent * 0.25, x + line_w + pad_x, y + line_h + pad_y - descent * 0.35)
+                sdraw.rounded_rectangle((box[0], box[1] + 10, box[2], box[3] + 10), radius=26, fill=(0, 0, 0, 110))
+                draw.rounded_rectangle(box, radius=26, fill=(255, 255, 255, 255))
+            for i in line:
+                tok = tokens[i]
+                if is_box:
+                    fill = accent if i in highlight else (17, 17, 17)
+                    draw.text((x, y), tok, font=font, fill=fill)
+                else:
+                    fill = accent if i in highlight else (255, 255, 255)
+                    sdraw.text((x + 6, y + 12), tok, font=font, fill=(0, 0, 0, 200), stroke_width=12, stroke_fill=(0, 0, 0, 200))
+                    draw.text((x, y), tok, font=font, fill=fill, stroke_width=9, stroke_fill=(0, 0, 0))
+                x += font.getlength(tok) + space_w
+        shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(10))
+        canvas = Image.alpha_composite(canvas, shadow_layer)
+        canvas = Image.alpha_composite(canvas, text_layer)
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        canvas.convert("RGB").save(output_path, "JPEG", quality=93, optimize=True)
 
     @classmethod
     def _render_takeaway_card_composition(

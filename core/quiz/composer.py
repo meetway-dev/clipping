@@ -1,0 +1,341 @@
+import math
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+from PIL import Image, ImageDraw, ImageOps
+
+from .templates import (
+    GREEN, Ctx, clamp, contain, draw_check, ease_back, ease_in, ease_out, get_template, load_font, make_glow,
+    paste, FONT_FILES, font_path_for,
+)
+from .timeline import (
+    build_timeline, countdown_fraction, countdown_value, frame_size, normalize_settings, segment_at,
+)
+
+
+def compute_layout(w: int, h: int, n_opts: int, has_image: bool) -> Dict[str, Any]:
+    s = min(w, h) / 1080
+    portrait = h > w * 1.2
+    m = (56 if portrait else 80) * s
+    if portrait:
+        header = (m, h * 0.035, w - m, h * 0.035 + 90 * s)
+        qr = (m, h * 0.105, w - m, h * 0.395)
+        orr = (m, h * 0.415, w - m, h * 0.765)
+        footer = (m, h * 0.785, w - m, h * 0.965)
+        cols = 1
+    else:
+        header = (m, h * 0.04, w - m, h * 0.04 + 80 * s)
+        qr = (m, h * 0.15, w - m, h * 0.41)
+        orr = (m, h * 0.44, w - m, h * 0.785)
+        footer = (m, h * 0.805, w - m, h * 0.975)
+        cols = 2 if n_opts > 1 else 1
+    image_box = None
+    if has_image:
+        x0, y0, x1, y1 = qr
+        if portrait:
+            image_box = (x0, y0, x1, y0 + (y1 - y0) * 0.55)
+            qr = (x0, y0 + (y1 - y0) * 0.58, x1, y1)
+        else:
+            image_box = (x0, y0, x0 + (x1 - x0) * 0.3, y1)
+            qr = (x0 + (x1 - x0) * 0.32, y0, x1, y1)
+    rows = max(1, math.ceil(n_opts / cols))
+    gap = (22 if portrait else 26) * s
+    max_h = (165 if portrait else 175) * s
+    ox0, oy0, ox1, oy1 = orr
+    card_h = min(max_h, (oy1 - oy0 - gap * (rows - 1)) / rows)
+    card_w = (ox1 - ox0 - gap * (cols - 1)) / cols
+    total_h = rows * card_h + (rows - 1) * gap
+    top = oy0 + (oy1 - oy0 - total_h) / 2
+    cards = []
+    for i in range(n_opts):
+        r, c = divmod(i, cols)
+        in_row = min(cols, n_opts - r * cols)
+        row_w = in_row * card_w + (in_row - 1) * gap
+        x = ox0 + (ox1 - ox0 - row_w) / 2 + c * (card_w + gap)
+        y = top + r * (card_h + gap)
+        cards.append((x + card_w / 2, y + card_h / 2, int(card_w), int(card_h)))
+    return {"header": header, "question": qr, "image": image_box, "cards": cards, "footer": footer, "portrait": portrait, "s": s}
+
+
+class QuizComposer:
+    def __init__(self, quiz: Dict[str, Any], settings: Dict[str, Any], assets_dir: Optional[Path] = None,
+                 narration: Optional[Dict[str, float]] = None, size: Optional[Tuple[int, int]] = None):
+        self.settings = normalize_settings(settings)
+        self.quiz = quiz
+        self.questions = quiz.get("questions") or []
+        self.w, self.h = size or frame_size(self.settings)
+        self.ctx = Ctx(self.w, self.h)
+        self.tpl = get_template(self.settings["template"])
+        self.assets_dir = Path(assets_dir) if assets_dir else None
+        self.timeline = build_timeline(quiz, self.settings, narration)
+        self._cache: Dict[Any, Any] = {}
+        self._bg: Optional[Image.Image] = None
+        self._g = (0.0, 1.0, 1.0)
+
+    @property
+    def duration(self) -> float:
+        return self.timeline["duration"]
+
+    def asset(self, name: str) -> Optional[Image.Image]:
+        if not name or not self.assets_dir:
+            return None
+        key = ("asset", name)
+        if key not in self._cache:
+            path = self.assets_dir / Path(name).name
+            img = None
+            if path.is_file():
+                try:
+                    with Image.open(path) as src:
+                        img = ImageOps.exif_transpose(src).convert("RGBA")
+                        img.thumbnail((2400, 2400))
+                except (OSError, ValueError):
+                    img = None
+            self._cache[key] = img
+        return self._cache[key]
+
+    def _background(self, t: float) -> Image.Image:
+        if self._bg is None:
+            custom = self.asset(self.settings["background_image"])
+            if custom is not None:
+                bg = ImageOps.fit(custom.convert("RGB"), (self.w, self.h), Image.LANCZOS)
+                bg = Image.blend(bg, Image.new("RGB", bg.size, (0, 0, 0)), 0.45)
+            else:
+                bg = self.tpl.background(self.ctx)
+            self._bg = bg.convert("RGB")
+        frame = self._bg.copy()
+        self.tpl.animate(frame, self.ctx, t)
+        return frame
+
+    def _put(self, frame: Image.Image, img: Image.Image, cx: float, cy: float, alpha: float = 1.0, scale: float = 1.0):
+        dx, ga, gs = self._g
+        alpha *= ga
+        scale *= gs
+        if alpha <= 0.01 or scale <= 0.02:
+            return
+        cx = self.w / 2 + (cx - self.w / 2) * gs + dx
+        cy = self.h / 2 + (cy - self.h / 2) * gs
+        if abs(scale - 1) > 0.004:
+            img = img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))), Image.BILINEAR)
+        paste(frame, img, cx - img.width / 2, cy - img.height / 2, alpha)
+
+    def _qdata(self, i: int) -> Dict[str, Any]:
+        key = ("q", i)
+        if key in self._cache:
+            return self._cache[key]
+        q = self.questions[i]
+        opts = q.get("options") or []
+        qimg = self.asset(q.get("image") or "")
+        L = compute_layout(self.w, self.h, len(opts), qimg is not None)
+        x0, y0, x1, y1 = L["question"]
+        data = {"layout": L, "panel": self.tpl.question_panel(self.ctx, int(x1 - x0), int(y1 - y0), q.get("question") or "")}
+        if qimg is not None:
+            ix0, iy0, ix1, iy1 = L["image"]
+            data["image"] = contain(qimg, int(ix1 - ix0), int(iy1 - iy0))
+        cards = []
+        for j, o in enumerate(opts):
+            _, _, cw, ch = L["cards"][j]
+            oimg = self.asset(o.get("image") or "")
+            normal = self.tpl.card(self.ctx, cw, ch, o["id"], o.get("text") or "", "normal", j, oimg)
+            correct = self.tpl.card(self.ctx, cw, ch, o["id"], o.get("text") or "", "correct", j, oimg) if o["id"] == q.get("correctAnswer") else None
+            cards.append({"normal": normal, "correct": correct})
+        data["cards"] = cards
+        fx0, fy0, fx1, fy1 = L["footer"]
+        fw, fh = fx1 - fx0, fy1 - fy0
+        answer = next((o for o in opts if o["id"] == q.get("correctAnswer")), None)
+        bw = int(fw * (0.92 if L["portrait"] else 0.6))
+        bh = int(min(fh * 0.8, 190 * self.ctx.s))
+        data["badge"] = self.tpl.badge(self.ctx, bw, bh, f"{answer['id']}. {answer['text']}" if answer else "")
+        if (q.get("explanation") or "").strip():
+            data["explanation"] = self.tpl.explanation_panel(self.ctx, int(fw), int(fh), q["explanation"])
+        self._cache = {k: v for k, v in self._cache.items() if not (isinstance(k, tuple) and k[0] == "q" and abs(k[1] - i) > 1)}
+        self._cache[key] = data
+        return data
+
+    def _glow(self, i: int, j: int, img: Image.Image) -> Image.Image:
+        key = ("glow", i, j)
+        if key not in self._cache:
+            self._cache[key] = make_glow(img, GREEN, int(26 * self.ctx.s), 2.2)
+        return self._cache[key]
+
+    def _stamp(self, size: int) -> Image.Image:
+        key = ("stamp", size)
+        if key not in self._cache:
+            k = 2
+            S = size * k
+            img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+            d = ImageDraw.Draw(img, "RGBA")
+            d.ellipse((S * 0.04, S * 0.04, S * 0.96, S * 0.96), fill=GREEN + (255,), outline=(255, 255, 255, 255), width=int(S * 0.06))
+            draw_check(d, S / 2, S / 2, S * 0.55, (255, 255, 255), S * 0.1)
+            self._cache[key] = img.resize((size, size), Image.LANCZOS)
+        return self._cache[key]
+
+    def _text_img(self, text: str, key: str, size: float, color) -> Image.Image:
+        ck = ("txt", text, key, int(size), color)
+        if ck not in self._cache:
+            f = load_font(font_path_for(text, key) if key not in FONT_FILES else FONT_FILES[key], int(size))
+            bbox = f.getbbox(text)
+            img = Image.new("RGBA", (max(1, bbox[2] - bbox[0] + 8), max(1, bbox[3] - bbox[1] + 8)), (0, 0, 0, 0))
+            ImageDraw.Draw(img).text((4 - bbox[0], 4 - bbox[1]), text, font=f, fill=color)
+            self._cache[ck] = img
+        return self._cache[ck]
+
+    def render_frame(self, t: float) -> Image.Image:
+        t = clamp(t, 0.0, max(0.0, self.duration - 1e-6))
+        frame = self._background(t)
+        seg = segment_at(self.timeline, t)
+        self._g = (0.0, 1.0, 1.0)
+        if seg is None:
+            return frame
+        if seg["kind"] == "intro":
+            self._title_scene(frame, seg, t, intro=True)
+        elif seg["kind"] == "outro":
+            self._title_scene(frame, seg, t, intro=False)
+        else:
+            self._question_scene(frame, seg, t)
+        self._g = (0.0, 1.0, 1.0)
+        logo = self.asset(self.settings["logo"])
+        if logo is not None and seg["kind"] == "question":
+            key = ("logo_small",)
+            if key not in self._cache:
+                self._cache[key] = contain(logo, int(self.w * 0.16), int(90 * self.ctx.s))
+            small = self._cache[key]
+            paste(frame, small, self.w - small.width - 24 * self.ctx.s, self.h - small.height - 18 * self.ctx.s, 0.85)
+        return frame
+
+    def _title_scene(self, frame: Image.Image, seg: Dict[str, Any], t: float, intro: bool):
+        s = self.ctx.s
+        n = len(self.questions)
+        key = ("title", intro)
+        if key not in self._cache:
+            cw = int(self.w * 0.86)
+            ch = int(self.h * (0.42 if self.ctx.portrait else 0.6))
+            if intro:
+                card = self.tpl.title_card(self.ctx, cw, ch, self.settings["intro_title"] or self.quiz.get("title") or "Quiz Time",
+                                           self.settings["intro_subtitle"], f"{n} QUESTIONS")
+            else:
+                card = self.tpl.title_card(self.ctx, cw, ch, self.settings["outro_title"], self.settings["outro_subtitle"], self.settings["outro_cta"])
+            self._cache[key] = card
+        card = self._cache[key]
+        local = t - seg["start"]
+        dur = seg["end"] - seg["start"]
+        p = ease_back(local / 0.8)
+        out = ease_in((local - (dur - 0.5)) / 0.5) if intro else 0.0
+        alpha = clamp(local / 0.4) * (1 - out)
+        cy = self.h * 0.5
+        logo = self.asset(self.settings["logo"])
+        if logo is not None:
+            lk = ("logo_big",)
+            if lk not in self._cache:
+                self._cache[lk] = contain(logo, int(self.w * 0.35), int(self.h * 0.13))
+            big = self._cache[lk]
+            self._put(frame, big, self.w / 2, cy - card.height / 2 - big.height / 2 - 20 * s, alpha)
+        if not intro:
+            done = self._text_img(f"QUIZ COMPLETE  ·  {n} QUESTIONS", self.tpl.display, 44 * s, self.tpl.accent2 + (255,))
+            self._put(frame, done, self.w / 2, cy - card.height / 2 + 10 * s, alpha)
+        self._put(frame, card, self.w / 2, cy + (1 - p) * 80 * s, alpha, 0.85 + 0.15 * p + 0.2 * out)
+
+    def _question_scene(self, frame: Image.Image, seg: Dict[str, Any], t: float):
+        i = seg["index"]
+        q = self.questions[i]
+        P = seg["phases"]
+        data = self._qdata(i)
+        L = data["layout"]
+        s = self.ctx.s
+        tr = P["transition"]
+        xp = ease_in((t - tr[0]) / (tr[1] - tr[0])) if tr and t >= tr[0] else 0.0
+        style = self.settings["transition_style"]
+        if style == "fade":
+            self._g = (0.0, 1 - xp, 1.0)
+        elif style == "zoom":
+            self._g = (0.0, 1 - xp, 1 + 0.3 * xp)
+        else:
+            self._g = (-self.w * 1.05 * xp, 1.0, 1.0)
+        es = seg["start"]
+        ed = P["entrance"][1] - es
+        ep = (t - es) / ed
+        if style == "slide":
+            enter_dx, enter_a, enter_s = self.w * 0.6 * (1 - ease_out(ep / 0.8)), clamp(ep / 0.4), 1.0
+        elif style == "zoom":
+            enter_dx, enter_a, enter_s = 0.0, clamp(ep / 0.6), 0.85 + 0.15 * ease_out(ep / 0.8)
+        else:
+            enter_dx, enter_a, enter_s = 0.0, ease_out(ep / 0.8), 1.0
+
+        hx0, hy0, hx1, hy1 = L["header"]
+        dx, ga, gs = self._g
+        self.tpl.header(frame, self.ctx, (hx0 + dx, hy0 - (1 - ease_out(ep / 0.6)) * 60 * s, hx1 + dx, hy1), i + 1, len(self.questions), clamp(ep / 0.5) * ga)
+
+        if "image" in data:
+            ix0, iy0, ix1, iy1 = L["image"]
+            self._put(frame, data["image"], (ix0 + ix1) / 2 + enter_dx, (iy0 + iy1) / 2, enter_a, enter_s)
+        qx0, qy0, qx1, qy1 = L["question"]
+        self._put(frame, data["panel"], (qx0 + qx1) / 2 + enter_dx, (qy0 + qy1) / 2, enter_a, enter_s)
+
+        rs = P["reveal"][0]
+        revealed = t >= rs
+        rp = t - rs
+        correct_id = q.get("correctAnswer")
+        for j, o in enumerate(q.get("options") or []):
+            cx, cy, cw, ch = L["cards"][j]
+            start = es + ed * 0.35 + j * 0.12
+            cp = (t - start) / 0.45
+            if cp <= 0:
+                continue
+            alpha, scale, ox, oy = 1.0, 1.0, 0.0, 0.0
+            mode = self.tpl.card_entrance
+            if mode == "pop":
+                scale = max(0.05, ease_back(cp))
+                alpha = clamp(cp * 3)
+            elif mode == "fade":
+                alpha = ease_out(cp)
+                oy = (1 - ease_out(cp)) * 40 * s
+            else:
+                alpha = clamp(cp * 2)
+                ox = (1 - ease_out(cp)) * self.w * 0.5 * (1 if j % 2 == 0 else -1)
+            img = data["cards"][j]["normal"]
+            is_correct = o["id"] == correct_id
+            if revealed and is_correct and data["cards"][j]["correct"] is not None:
+                img = data["cards"][j]["correct"]
+                rstyle = self.settings["reveal_style"]
+                pop = 1 + 0.07 * math.sin(math.pi * clamp(rp / 0.45))
+                if rstyle == "pulse":
+                    scale *= pop + 0.035 * abs(math.sin(rp * 4.5))
+                else:
+                    scale *= pop
+                if rstyle == "glow":
+                    glow = self._glow(i, j, img)
+                    self._put(frame, glow, cx + ox, cy + oy, alpha * (0.6 + 0.4 * math.sin(rp * 4) ** 2), scale)
+                self._put(frame, img, cx + ox, cy + oy, alpha, scale)
+                if rstyle == "stamp":
+                    sp = clamp(rp / 0.35)
+                    stamp = self._stamp(int(ch * 0.9))
+                    self._put(frame, stamp, cx + cw / 2 - ch * 0.35, cy - ch * 0.3, clamp(sp * 2), 2.2 - 1.2 * ease_out(sp))
+                continue
+            if revealed and not is_correct and self.settings["dim_incorrect"]:
+                alpha *= 1 - 0.65 * ease_out(rp / 0.3)
+            self._put(frame, img, cx + ox, cy + oy, alpha, scale)
+
+        fx0, fy0, fx1, fy1 = L["footer"]
+        fcx, fcy = (fx0 + fx1) / 2, (fy0 + fy1) / 2
+        cs, ce = P["countdown"]
+        if cs <= t < rs + 0.35:
+            a_in = ease_out((t - cs) / 0.3)
+            a_out = 1 - ease_out((t - rs) / 0.35) if revealed else 1.0
+            value = countdown_value(seg, t)
+            value = 0 if value is None else value
+            frac = countdown_fraction(seg, t)
+            box = (fx0 + dx, fy0, fx1 + dx, fy1)
+            self.tpl.draw_countdown(frame, self.ctx, box, value, frac, t - cs, self.settings["countdown_style"], a_in * a_out * ga)
+
+        ex = P["explanation"]
+        if revealed:
+            hide = ease_out((t - ex[0]) / 0.3) if ex and t >= ex[0] else 0.0
+            bp = (t - rs - 0.15) / 0.45
+            if bp > 0 and hide < 1:
+                self._put(frame, data["badge"], fcx, fcy + (1 - ease_out(bp)) * 50 * s, clamp(bp * 2) * (1 - hide), 0.8 + 0.2 * ease_back(bp))
+        if ex and "explanation" in data and t >= ex[0]:
+            xp2 = (t - ex[0]) / 0.45
+            self._put(frame, data["explanation"], fcx, fcy + (1 - ease_out(xp2)) * 70 * s, ease_out(xp2))
+
+    def question_at(self, t: float) -> Optional[int]:
+        seg = segment_at(self.timeline, t)
+        return seg["index"] if seg and seg["kind"] == "question" else None

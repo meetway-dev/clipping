@@ -298,3 +298,17 @@ def test_ai_settings_and_test_endpoints_use_the_registry(monkeypatch, tmp_path):
     assert tested.status_code == 200
     assert tested.json()["model"] == "qwen3.5:4b"
     assert invalid.status_code == 503
+
+
+def test_startup_keeps_user_chosen_primary_and_skips_coder_models(tmp_path):
+    client = FakeOllamaClient()
+    client.models = [
+        {"name": "qwen-coder-pro:latest", "size": 9},
+        {"name": "qwen2.5:7b", "size": 7},
+        {"name": "llama3.2:latest", "size": 3},
+    ]
+    engine = make_engine(tmp_path, client)
+    assert engine.initialize_primary_model() == "qwen2.5:7b"
+
+    engine.update_settings({"model_assignments": {"primary": "llama3.2:latest"}})
+    assert engine.initialize_primary_model() == "llama3.2:latest"

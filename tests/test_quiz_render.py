@@ -1,0 +1,81 @@
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from core.config import FFMPEG_PATH
+from core.quiz.render import cleanup, kill_tree, missing_answers, start_process
+
+QUIZ = {"title": "Render test", "questions": [
+    {"question": "Which planet is red?", "options": [{"id": "A", "text": "Earth"}, {"id": "B", "text": "Mars"}, {"id": "C", "text": "Venus"}], "correctAnswer": "B", "explanation": "Iron oxide."},
+    {"question": "Largest ocean?", "options": [{"id": "A", "text": "Atlantic"}, {"id": "B", "text": "Pacific"}, {"id": "C", "text": "Indian"}, {"id": "D", "text": "Arctic"}], "correctAnswer": "B", "explanation": ""},
+]}
+FAST = {"format": "1:1", "resolution": 720, "fps": 24, "template": "neon",
+        "timing": {"intro": 0.5, "entrance": 0.4, "read": 0.2, "countdown": 3, "reveal": 1, "explanation": 2, "transition": 0.3, "outro": 0.5},
+        "audio": {"music": "none", "sfx": True, "tick": True}}
+
+
+def _job(tmp_path, settings, quiz=QUIZ):
+    job = {"quiz": quiz, "settings": settings, "assets_dir": "", "temp_dir": str(tmp_path / "work"),
+           "out_path": str(tmp_path / "out" / "quiz.mp4"), "preview": True, "workers": 2}
+    path = tmp_path / "job.json"
+    path.write_text(json.dumps(job), encoding="utf-8")
+    return job, path
+
+
+def _events(proc):
+    out, err = proc.communicate(timeout=300)
+    return [json.loads(l) for l in out.splitlines() if l.startswith("{")], err
+
+
+def _probe(path):
+    info = subprocess.run([FFMPEG_PATH, "-hide_banner", "-i", str(path)], capture_output=True, text=True).stderr
+    h, m, s = re.search(r"Duration: (\d+):(\d+):([\d.]+)", info).groups()
+    return info, int(h) * 3600 + int(m) * 60 + float(s)
+
+
+def test_real_render_produces_h264_aac_with_exact_duration(tmp_path):
+    job, path = _job(tmp_path, FAST)
+    events, err = _events(start_process(path))
+    done = [e for e in events if e["event"] == "done"]
+    assert done, (events, err)
+    progress = [e["progress"] for e in events if e["event"] == "progress"]
+    assert progress == sorted(progress) and progress[-1] >= 99
+    assert any(e.get("stage") == "Rendering frames" and e.get("question") for e in events)
+    info, duration = _probe(job["out_path"])
+    assert "Video: h264" in info and "Audio: aac" in info and "480x480" in info
+    assert abs(duration - done[0]["duration"]) < 0.15
+    assert not Path(job["temp_dir"]).exists()
+
+
+def test_voice_render_or_graceful_skip(tmp_path):
+    settings = dict(FAST, voice={"enabled": True, "read_question": False, "read_explanation": False})
+    job, path = _job(tmp_path, settings)
+    events, err = _events(start_process(path))
+    done = [e for e in events if e["event"] == "done"]
+    assert done, (events, err)
+    assert Path(job["out_path"]).is_file()
+
+
+def test_render_refuses_unconfirmed_quiz(tmp_path):
+    bad = {"questions": [dict(QUIZ["questions"][0], correctAnswer=None)]}
+    assert missing_answers(bad) == [1]
+    job, path = _job(tmp_path, FAST, bad)
+    events, _ = _events(start_process(path))
+    assert events[-1]["event"] == "error" and "correct answer" in events[-1]["message"]
+    assert not Path(job["out_path"]).exists()
+
+
+def test_cancel_kills_render_and_leaves_no_files(tmp_path):
+    settings = dict(FAST, timing=dict(FAST["timing"], countdown=30, explanation=10))
+    job, path = _job(tmp_path, settings)
+    proc = start_process(path)
+    for line in proc.stdout:
+        if '"Rendering frames"' in line:
+            break
+    kill_tree(proc)
+    proc.wait(timeout=30)
+    cleanup(job)
+    assert not Path(job["out_path"]).exists()
+    assert not Path(job["out_path"]).with_name("quiz.part.mp4").exists()
+    assert not Path(job["temp_dir"]).exists()

@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -644,9 +645,14 @@ class MultiModelAIEngine:
             raise AIEngineError("No installed chat models with size information are available for automatic selection.")
 
         assignments = self.get_settings()["model_assignments"]
-        primary = max(
+        configured = assignments.get("primary")
+        user_chosen = configured != DEFAULT_ASSIGNMENTS["primary"] and any(
+            model["name"] == configured for model in candidates
+        )
+        primary = configured if user_chosen else max(
             candidates,
             key=lambda model: (
+                "coder" not in str(model["name"]).casefold(),
                 model["size"],
                 model["name"] == assignments["primary"],
             ),
@@ -992,6 +998,7 @@ class MultiModelAIEngine:
         mode = processing_mode or self.get_settings()["processing_mode"]
         if mode not in PROCESSING_MODES:
             raise AIEngineError(f"Unsupported AI processing mode: {mode}.")
+        sentences = [dict(item, sid=pos) for pos, item in enumerate(sentences)]
         chunks = self._chunk_sentences(sentences)
         candidates: List[Dict[str, Any]] = []
         used_models: List[str] = []
@@ -1118,18 +1125,31 @@ class MultiModelAIEngine:
         max_seconds: float,
         count: int,
     ) -> str:
-        lines = [
-            f"[{float(item.get('start', 0)):.2f}-{float(item.get('end', 0)):.2f}] {item.get('text', '').strip()}"
-            for item in sentences
-        ]
+        lines = []
+        for pos, item in enumerate(sentences):
+            sid = item.get("sid", pos)
+            lines.append(
+                f"S{sid} [{float(item.get('start', 0)):.1f}-{float(item.get('end', 0)):.1f}] {item.get('text', '').strip()}"
+            )
         return (
-            f"Find up to {count} distinct, complete podcast clips in this transcript. "
-            f"Each clip should last {min_seconds:.1f} to {max_seconds:.1f} seconds. If needed to finish a complete "
-            f"thought, it may extend up to {max_seconds + 10.0:.1f} seconds. Start and end on the provided sentence "
-            "boundaries, contain a clear hook and a complete thought, and avoid invented claims. "
-            "Timestamps must be absolute seconds from the transcript. Return JSON only in this shape: "
-            '{"clips":[{"start":12.0,"end":48.5,"title":"Clear Engaging Explanatory Topic Title (10-20 words)","hook":"Opening sentence",'
-            '"virality_score":95,"reason":"Why it is a complete story"}]}\n\n'
+            f"You are a viral short-form editor. Find up to {count} distinct clips for TikTok, Reels and Shorts in this "
+            f"podcast transcript. Each clip should last {min_seconds:.0f} to {max_seconds:.0f} seconds "
+            f"(up to {max_seconds + 10.0:.0f} seconds only to finish the answer).\n"
+            "Rules:\n"
+            "1. Pick clips by sentence id. start_id is the first sentence, end_id is the last sentence (inclusive).\n"
+            "2. Best clips are a question and its full answer, a surprising claim with its proof, or a short story with its payoff.\n"
+            "3. start_id must make sense with no context: prefer the question itself or a bold opening line. Never start on "
+            "a sentence that begins with and, but, so, because, that, which, or refers back with it/this/that.\n"
+            "4. end_id must be the sentence that lands the answer or punchline. Never end mid-explanation or on a new question.\n"
+            "5. Clips must not overlap each other.\n"
+            "6. hook: a scroll-stopping caption of 4 to 10 words written by you for the top of the video, grounded in what is said. "
+            "No emojis, no hashtags, no quotes.\n"
+            "7. question: the question the clip answers, in under 12 words.\n"
+            "Return JSON only:\n"
+            '{"clips":[{"start_id":12,"end_id":19,"type":"qa","question":"Why do creators burn out?",'
+            '"hook":"He worked 14 hours a day until this happened","title":"Clear descriptive title of 8-14 words",'
+            '"virality_score":92,"reason":"Complete question and answer with a strong payoff"}]}\n'
+            "type is one of qa, story, insight, hot_take.\n\n"
             "Transcript:\n" + "\n".join(lines)
         )
 
@@ -1142,11 +1162,29 @@ class MultiModelAIEngine:
     ) -> Optional[Dict[str, Any]]:
         if not isinstance(entry, dict):
             return None
-        try:
-            start = float(entry.get("start"))
-            end = float(entry.get("end"))
-        except (TypeError, ValueError):
-            return None
+        start = end = None
+        by_id = {}
+        for pos, item in enumerate(chunk):
+            by_id[MultiModelAIEngine._sentence_id(item.get("sid", pos))] = item
+        first = by_id.get(MultiModelAIEngine._sentence_id(entry.get("start_id")))
+        last = by_id.get(MultiModelAIEngine._sentence_id(entry.get("end_id")))
+        if first is not None and last is not None and "start" in first and "end" in last:
+            start = float(first.get("start", 0))
+            end = float(last.get("end", 0))
+            last_pos = next((pos for pos, item in enumerate(chunk) if item is last), len(chunk) - 1)
+            for item in chunk[last_pos + 1:]:
+                if end - start >= min_seconds:
+                    break
+                next_end = float(item.get("end", end))
+                if next_end - start > max_seconds + 10.0:
+                    break
+                end = next_end
+        if start is None or end is None or end <= start:
+            try:
+                start = float(entry.get("start"))
+                end = float(entry.get("end"))
+            except (TypeError, ValueError):
+                return None
         chunk_start = float(chunk[0].get("start", 0))
         chunk_end = float(chunk[-1].get("end", 0))
         duration = end - start
@@ -1170,7 +1208,16 @@ class MultiModelAIEngine:
             "hook": hook,
             "virality_score": score,
             "reason": str(entry.get("reason", "Selected by the assigned AI model.")),
+            "clip_type": str(entry.get("type", "") or "").strip().lower()[:20],
+            "question": str(entry.get("question", "") or "").strip()[:140],
         }
+
+    @staticmethod
+    def _sentence_id(value: Any) -> Optional[int]:
+        if value is None:
+            return None
+        match = re.search(r"\d+", str(value))
+        return int(match.group(0)) if match else None
 
     @staticmethod
     def _dedupe_by_overlap(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

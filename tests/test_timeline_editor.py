@@ -19,7 +19,7 @@ import time
 import unittest
 import sqlite3
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 from fastapi.testclient import TestClient
 
 root_dir = Path(__file__).resolve().parent.parent
@@ -218,7 +218,7 @@ class TestTimelineEditor(unittest.TestCase):
 
     def test_06_background_render_job_reports_completion(self):
         """The editor can poll a background render job through to its final result."""
-        with patch("app.apply_timeline_edits", new_callable=AsyncMock) as render:
+        with patch("app.apply_timeline_edits", new_callable=MagicMock) as render:
             render.return_value = {"status": "success", "project": {}, "clips": []}
             response = client.post(
                 f"/api/projects/{self.project_id}/apply-timeline-edits/start",
@@ -240,7 +240,7 @@ class TestTimelineEditor(unittest.TestCase):
 
     def test_07_background_render_job_exposes_failure_detail(self):
         """A worker failure is returned to the editor instead of a generic toast."""
-        with patch("app.apply_timeline_edits", new_callable=AsyncMock) as render:
+        with patch("app.apply_timeline_edits", new_callable=MagicMock) as render:
             render.side_effect = RuntimeError("FFmpeg encoder failed")
             response = client.post(
                 f"/api/projects/{self.project_id}/apply-timeline-edits/start",
@@ -260,7 +260,7 @@ class TestTimelineEditor(unittest.TestCase):
 
     def test_08_chapter_extract_runs_as_background_job(self):
         """A topic chapter can be queued and its saved clip is reported as complete."""
-        with patch("app.extract_custom_clip", new_callable=AsyncMock) as extract:
+        with patch("app.extract_custom_clip", new_callable=MagicMock) as extract:
             extract.return_value = {
                 "status": "success",
                 "clip": {"id": "chapter-clip", "title": "Training Intervals"}

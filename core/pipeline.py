@@ -209,7 +209,7 @@ class ClipForgePipeline:
             )
             for mc in more_clips:
                 # Add if not overlapping with existing clips
-                if not any(max(0.0, min(mc["end"], vc["end"]) - max(mc["start"], vc["start"])) / max(1.0, min(mc["duration"], vc["duration"])) > 0.40 for vc in viral_clips):
+                if not any(max(0.0, min(mc["end"], vc["end"]) - max(mc["start"], vc["start"])) / max(1.0, min(mc["duration"], vc["duration"])) > 0.15 for vc in viral_clips):
                     viral_clips.append(mc)
                 if len(viral_clips) >= max_clips:
                     break
@@ -301,7 +301,7 @@ class ClipForgePipeline:
             # Filter words for this clip
             clip_words = [
                 w for w in words
-                if (w["start"] >= clip_start - 0.2 and w["end"] <= clip_end + 0.2)
+                if clip_start <= (float(w["start"]) + float(w["end"])) / 2.0 <= clip_end
             ]
 
             render_src_video = str(video_p)
@@ -535,8 +535,8 @@ class ClipForgePipeline:
 
             # Generate two distinct TikTok covers: an editorial hook and a grounded clip summary.
             thumb_configs = [
-                ("thumb_1", "editorial_premium", "Editorial cover"),
-                ("thumb_2", "takeaway_card", "Key-points cover"),
+                ("thumb_1", "clean_bold", "Bold headline cover"),
+                ("thumb_2", "clean_box", "Text box cover"),
             ]
             generated_covers = []
             for t_suffix, t_style, t_label in thumb_configs:

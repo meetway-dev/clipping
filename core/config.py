@@ -8,9 +8,11 @@ STORAGE_DIR = BASE_DIR / "storage"
 UPLOADS_DIR = STORAGE_DIR / "uploads"
 OUTPUTS_DIR = STORAGE_DIR / "outputs"
 TEMP_DIR = STORAGE_DIR / "temp"
+FONTS_DIR = BASE_DIR / "assets" / "fonts"
+QUIZ_DIR = STORAGE_DIR / "quiz"
 
 # Ensure directories exist
-for directory in [STORAGE_DIR, UPLOADS_DIR, OUTPUTS_DIR, TEMP_DIR]:
+for directory in [STORAGE_DIR, UPLOADS_DIR, OUTPUTS_DIR, TEMP_DIR, QUIZ_DIR]:
     directory.mkdir(parents=True, exist_ok=True)
 
 def get_ffmpeg_binary() -> str:

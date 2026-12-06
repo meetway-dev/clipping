@@ -1,0 +1,895 @@
+/* ============================================================ Quiz Studio */
+const QZ = {
+  list: [], project: null, step: "input", options: null, voices: [], parse: null, job: null,
+  filter: "all", dirty: false, saving: false, timers: {}, upload: null,
+  pv: { t: 0, timeline: null, playing: false, busy: false, pending: null, url: "", mode: "frames", stamp: 0, last: 0 },
+  design: { url: "", busy: false, pending: false }
+};
+const QZ_STEPS = [["input", "Paste"], ["review", "Review"], ["design", "Design"], ["preview", "Preview"], ["export", "Export"]];
+const QZ_SAMPLE = `QUIZ TITLE: General Knowledge Challenge
+
+QUESTION 1:
+Which planet is known as the Red Planet?
+A. Earth
+B. Mars
+C. Venus
+D. Jupiter
+CORRECT ANSWER: B
+EXPLANATION: Mars appears reddish because of iron oxide on its surface.
+
+QUESTION 2:
+Which is the largest ocean on Earth?
+A. Atlantic Ocean
+B. Indian Ocean
+C. Pacific Ocean
+D. Arctic Ocean
+CORRECT ANSWER: C
+EXPLANATION: The Pacific Ocean is the largest and deepest ocean.
+
+QUESTION 3:
+How many continents are there?
+A. 5
+B. 6
+C. 7
+CORRECT ANSWER: C`;
+const QZ_TIMING = [
+  ["intro", "Intro", 0, 15], ["entrance", "Question entrance", 0.3, 3], ["read", "Reading time", 0, 15],
+  ["reveal", "Answer reveal", 1, 10], ["explanation", "Explanation", 2, 15], ["transition", "Transition", 0.3, 2], ["outro", "Outro", 0, 20]
+];
+const QZ_LABELS = {
+  template: "Template default", ring: "Circular ring", number: "Big number", bar: "Progress bar",
+  glow: "Glow", pulse: "Pulse", stamp: "Check stamp", slide: "Slide", fade: "Fade", zoom: "Zoom"
+};
+const qzSleep = ms => new Promise(r => setTimeout(r, ms));
+const qzClone = v => JSON.parse(JSON.stringify(v));
+const qzLetters = "ABCDEF";
+
+function qzBlank() {
+  return { id: null, title: "Untitled quiz", raw_input: "", quiz: null, settings: qzClone(QZ.options?.defaults || {}), exports: [] };
+}
+
+async function openQuizStudio() {
+  const box = $("#quizview");
+  if (!box) return;
+  if (!QZ.options) {
+    put(box, `<div class="qz-loading">${ic("quiz")}<span>Loading Quiz Studio…</span></div>`);
+    try { QZ.options = await api("/api/quiz/options"); }
+    catch (err) { put(box, `<div class="qz-empty bad">Could not load Quiz Studio: ${esc(err.message)} <button class="btn sm" data-act="go" data-v="quiz">Retry</button></div>`); return; }
+  }
+  if (!QZ.project) QZ.project = qzBlank();
+  qzLoadList();
+  drawQuiz();
+  if (!QZ.voices.length) api("/api/quiz/voices").then(r => { QZ.voices = r.voices || []; if (QZ.step === "design") drawQuiz(); }).catch(() => {});
+}
+
+async function qzLoadList() {
+  try { QZ.list = (await api("/api/quiz/projects")).projects || []; } catch { QZ.list = []; }
+  const side = $("#qzSide");
+  if (side) put(side, qzSideHtml());
+}
+
+function qzGet(obj, path) { return path.split(".").reduce((o, k) => (o == null ? o : o[k]), obj); }
+function qzSetPath(obj, path, value) {
+  const keys = path.split(".");
+  let o = obj;
+  keys.slice(0, -1).forEach(k => { if (o[k] == null || typeof o[k] !== "object") o[k] = {}; o = o[k]; });
+  o[keys[keys.length - 1]] = value;
+}
+
+function qzStepAllowed(step) {
+  const q = QZ.project?.quiz;
+  if (step === "input") return true;
+  if (step === "review") return Boolean(q);
+  return Boolean(q && q.confirmed && (q.questions || []).length);
+}
+
+function drawQuiz() {
+  const box = $("#quizview");
+  if (!box || !QZ.project) return;
+  if (!qzStepAllowed(QZ.step)) QZ.step = QZ.project.quiz ? "review" : "input";
+  const P = QZ.project;
+  const steps = QZ_STEPS.map(([id, label], i) => {
+    const allowed = qzStepAllowed(id);
+    return `<button class="qz-step ${QZ.step === id ? "on" : ""}" data-act="qz-step" data-step="${id}" ${allowed ? "" : "disabled"} aria-current="${QZ.step === id ? "step" : "false"}">
+      <span>${i + 1}</span>${label}</button>`;
+  }).join("");
+  const body = { input: qzInputHtml, review: qzReviewHtml, design: qzDesignHtml, preview: qzPreviewHtml, export: qzExportHtml }[QZ.step]();
+  put(box, `
+    <div class="qz">
+      <aside class="qz-side" id="qzSide">${qzSideHtml()}</aside>
+      <section class="qz-main">
+        <header class="qz-head">
+          <input class="qz-title" data-qf="title" value="${esc(P.title)}" aria-label="Quiz title" maxlength="200">
+          <span class="qz-save" id="qzSaveState">${qzSaveLabel()}</span>
+          <button class="btn sm" data-act="qz-save" ${QZ.saving ? "disabled" : ""}>Save</button>
+          ${P.id ? `<button class="btn sm ghost" data-act="qz-delete" title="Delete this quiz project">${ic("trash")}</button>` : ""}
+        </header>
+        <nav class="qz-steps" aria-label="Quiz steps">${steps}</nav>
+        <div class="qz-body qz-body-${QZ.step}">${body}</div>
+      </section>
+      <input type="file" id="qzTxt" accept=".txt,text/plain" hidden>
+      <input type="file" id="qzAsset" accept="image/png,image/jpeg,image/webp" hidden>
+    </div>`);
+  if (QZ.step === "design") qzRefreshDesignFrame();
+  if (QZ.step === "preview") qzEnterPreview();
+}
+
+function qzSaveLabel() {
+  if (QZ.saving) return "Saving…";
+  if (!QZ.project?.id) return "Not saved yet";
+  return QZ.dirty ? "Unsaved changes" : "All changes saved";
+}
+
+function qzSideHtml() {
+  const items = QZ.list.map(p => `
+    <button class="qz-proj ${QZ.project?.id === p.id ? "on" : ""}" data-act="qz-open" data-id="${esc(p.id)}">
+      <b>${esc(p.title)}</b>
+      <small>${p.question_count} question${p.question_count === 1 ? "" : "s"} · ${new Date(p.updated_at * 1000).toLocaleDateString()}${p.export_count ? ` · ${p.export_count} export${p.export_count === 1 ? "" : "s"}` : ""}</small>
+    </button>`).join("");
+  return `
+    <button class="btn primary qz-new" data-act="qz-new">${ic("plusc")}New quiz</button>
+    <h4>Saved quizzes</h4>
+    ${items || `<p class="qz-side-empty">Saved quizzes appear here so you can reopen and edit them.</p>`}`;
+}
+
+/* ---------- Step 1: Paste */
+function qzInputHtml() {
+  const P = QZ.project;
+  const lines = P.raw_input ? P.raw_input.split("\n").length : 0;
+  const parsing = QZ.parse && ["queued", "running"].includes(QZ.parse.status);
+  return `
+    <div class="qz-card qz-input">
+      <div class="qz-toolbar">
+        <button class="btn sm" data-act="qz-paste">${ic("copy")}Paste</button>
+        <button class="btn sm" data-act="qz-import">${ic("up")}Import .txt</button>
+        <button class="btn sm ghost" data-act="qz-sample">Load example</button>
+        <button class="btn sm ghost" data-act="qz-clear" ${P.raw_input ? "" : "disabled"}>${ic("x")}Clear</button>
+        <span class="qz-count" id="qzCount">${P.raw_input.length.toLocaleString()} characters · ${lines} lines</span>
+      </div>
+      <textarea id="qzRaw" class="qz-raw" data-qf="raw_input" spellcheck="false" placeholder="Paste your whole quiz here. Numbered questions, A/B/C/D options, &quot;Answer: B&quot;, explanations — any common layout works.">${esc(P.raw_input)}</textarea>
+      <div class="qz-input-foot">
+        <p>Most quizzes are read by fixed rules, instantly. Only blocks the rules can't read go to your local Ollama model, one at a time. Nothing is sent to the cloud. Answers are never guessed.</p>
+        <button class="btn primary" data-act="qz-parse" ${parsing ? "disabled" : ""}>${ic("sparkles")}${parsing ? "Parsing…" : "Parse quiz"}</button>
+      </div>
+      <div id="qzParse">${qzParseHtml()}</div>
+    </div>`;
+}
+
+function qzParseHtml() {
+  const j = QZ.parse;
+  if (!j) return "";
+  if (j.status === "failed") return `<div class="qz-alert bad">${ic("warn")}<span>${esc(j.error || "Parsing failed")}</span></div>`;
+  return `<div class="qz-progress"><div class="qz-bar"><i style="width:${Math.max(4, j.progress || 0)}%"></i></div><small>${esc(j.stage || "Working")}${j.detail ? ` · ${esc(j.detail)}` : ""}</small></div>`;
+}
+
+async function qzParse() {
+  const P = QZ.project;
+  if (!P.raw_input.trim()) { toast("Paste a quiz first.", "warn"); return; }
+  if (P.quiz?.questions?.length && !confirm("Replace the current questions with a fresh parse of the text?")) return;
+  QZ.parse = { status: "running", progress: 2, stage: "Reading quiz" };
+  drawQuiz();
+  try {
+    const { job_id } = await send("/api/quiz/parse", { text: P.raw_input });
+    let j;
+    for (;;) {
+      await qzSleep(400);
+      j = await api(`/api/quiz/jobs/${job_id}`);
+      QZ.parse = j;
+      const el = $("#qzParse");
+      if (el) put(el, qzParseHtml());
+      if (j.status === "completed") break;
+      if (j.status === "failed") throw new Error(j.error || "Parsing failed");
+    }
+    P.quiz = j.result;
+    if (!P.title || P.title === "Untitled quiz") P.title = j.result.title || P.title;
+    QZ.parse = null;
+    QZ.step = "review";
+    QZ.filter = j.result.stats.needs_attention ? "attention" : "all";
+    await qzSave();
+    drawQuiz();
+    const st = j.result.stats;
+    toast(`${st.total} questions found, ${st.needs_attention} need attention.`, st.needs_attention ? "warn" : "ok", "Quiz parsed");
+  } catch (err) {
+    QZ.parse = { status: "failed", error: err.message };
+    drawQuiz();
+  }
+}
+
+/* ---------- Step 2: Review */
+function qzReviewHtml() {
+  const quiz = QZ.project.quiz;
+  const qs = quiz.questions || [];
+  const st = quiz.stats || {};
+  const stat = (v, label, cls = "") => `<div class="qz-stat ${cls}"><b>${v ?? 0}</b><small>${label}</small></div>`;
+  const notes = (quiz.notes || []).map(n => `<li>${esc(n)}</li>`).join("");
+  const shown = qs.map((q, i) => [q, i]).filter(([q]) => QZ.filter === "all" || q.validationStatus !== "valid");
+  return `
+    <div class="qz-stats">
+      ${stat(st.total, "Questions")}${stat(st.valid, "Valid", "good")}${stat(st.needs_attention, "Need attention", st.needs_attention ? "bad" : "")}
+      ${stat(st.three_option, "3-option")}${stat(st.four_option, "4-option")}
+      <div class="qz-filter seg" role="group" aria-label="Filter questions">
+        <button data-act="qz-filter" data-v="all" aria-pressed="${QZ.filter === "all"}">All</button>
+        <button data-act="qz-filter" data-v="attention" aria-pressed="${QZ.filter !== "all"}">Needs attention</button>
+      </div>
+    </div>
+    ${notes ? `<ul class="qz-notes">${notes}</ul>` : ""}
+    <div class="qz-qlist" id="qzList">
+      ${shown.map(([q, i]) => qzQuestionHtml(q, i)).join("") || `<div class="qz-empty">${QZ.filter === "all" ? "No questions yet. Add one below." : "Every question looks good."}</div>`}
+    </div>
+    <div class="qz-review-foot">
+      <button class="btn" data-act="qz-qadd">${ic("plus")}Add question</button>
+      <span class="qz-spacer"></span>
+      ${quiz.confirmed ? `<span class="qz-ok">${ic("check")}Confirmed</span>` : ""}
+      <button class="btn primary" data-act="qz-confirm">${ic("check")}Confirm quiz &amp; design video</button>
+    </div>`;
+}
+
+function qzQuestionHtml(q, i) {
+  const status = q.validationStatus || "valid";
+  const pill = { valid: "Ready", needs_review: "Check this", invalid: "Incomplete" }[status] || status;
+  const n = (QZ.project.quiz.questions || []).length;
+  const pid = QZ.project.id;
+  const opts = (q.options || []).map((o, j) => `
+    <div class="qz-opt ${q.correctAnswer === o.id ? "correct" : ""}">
+      <input type="radio" name="qzc${i}" value="${o.id}" data-qi="${i}" data-qk="correct" ${q.correctAnswer === o.id ? "checked" : ""} aria-label="Mark ${o.id} as the correct answer">
+      <span class="qz-letter">${o.id}</span>
+      <input class="qz-opt-text" data-qi="${i}" data-qo="${j}" data-qk="opt" value="${esc(o.text)}" aria-label="Option ${o.id}" maxlength="300">
+      ${o.image ? `<img class="qz-thumb sm" src="/api/quiz/projects/${pid}/assets/${esc(o.image)}" alt=""><button class="icon-btn" data-act="qz-unset" data-target="o:${i}:${j}" title="Remove image">${ic("x")}</button>`
+        : `<button class="icon-btn" data-act="qz-upload" data-target="o:${i}:${j}" title="Add an image to this option">${ic("image")}</button>`}
+      <button class="icon-btn" data-act="qz-optdel" data-qi="${i}" data-qo="${j}" title="Remove option" ${(q.options || []).length <= 2 ? "disabled" : ""}>${ic("trash")}</button>
+    </div>`).join("");
+  const issues = (q.issues || []).map(s => `<li>${esc(s)}</li>`).join("");
+  return `
+    <article class="qz-q ${status}" data-qcard="${i}">
+      <div class="qz-q-top">
+        <span class="qz-grip" draggable="true" data-qgrip="${i}" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+        <b>Q${i + 1}</b>
+        <span class="qz-pill ${status}">${pill}</span>
+        ${q.parsedBy === "llm" ? `<span class="qz-pill ai">Read by local AI</span>` : ""}
+        <span class="qz-spacer"></span>
+        <button class="icon-btn" data-act="qz-qmove" data-qi="${i}" data-dir="-1" title="Move up" ${i === 0 ? "disabled" : ""}><span class="qz-chev up">${ic("caret")}</span></button>
+        <button class="icon-btn" data-act="qz-qmove" data-qi="${i}" data-dir="1" title="Move down" ${i === n - 1 ? "disabled" : ""}><span class="qz-chev">${ic("caret")}</span></button>
+        <button class="icon-btn" data-act="qz-upload" data-target="q:${i}" title="Add a question image">${ic("image")}</button>
+        <button class="icon-btn" data-act="qz-qdup" data-qi="${i}" title="Duplicate">${ic("copy")}</button>
+        <button class="icon-btn" data-act="qz-qdel" data-qi="${i}" title="Delete question">${ic("trash")}</button>
+      </div>
+      <textarea class="qz-qtext" data-qi="${i}" data-qk="question" rows="2" placeholder="Question text" aria-label="Question ${i + 1}">${esc(q.question)}</textarea>
+      ${q.image ? `<div class="qz-qimg"><img class="qz-thumb" src="/api/quiz/projects/${pid}/assets/${esc(q.image)}" alt=""><button class="btn sm ghost" data-act="qz-unset" data-target="q:${i}">Remove image</button></div>` : ""}
+      <div class="qz-opts">${opts}</div>
+      ${(q.options || []).length < 6 ? `<button class="btn sm ghost" data-act="qz-optadd" data-qi="${i}">${ic("plus")}Add option</button>` : ""}
+      <div class="qz-q-meta">
+        <textarea data-qi="${i}" data-qk="explanation" rows="2" placeholder="Explanation (optional, shown after the reveal)" aria-label="Explanation">${esc(q.explanation || "")}</textarea>
+        <select data-qi="${i}" data-qk="difficulty" aria-label="Difficulty">
+          ${["", "easy", "medium", "hard", "expert"].map(d => `<option value="${d}" ${q.difficulty === d ? "selected" : ""}>${d ? d[0].toUpperCase() + d.slice(1) : "No difficulty"}</option>`).join("")}
+        </select>
+      </div>
+      ${issues ? `<ul class="qz-issues">${issues}</ul>` : ""}
+    </article>`;
+}
+
+async function qzRevalidate(redraw = true) {
+  const P = QZ.project;
+  if (!P.quiz) return;
+  const confirmed = P.quiz.confirmed;
+  try {
+    P.quiz = await send("/api/quiz/validate", { quiz: P.quiz });
+    P.quiz.confirmed = confirmed;
+  } catch (err) { toast(err.message, "bad"); return; }
+  if (redraw && QZ.step === "review") {
+    const y = $("#main").scrollTop;
+    drawQuiz();
+    $("#main").scrollTop = y;
+  }
+}
+
+function qzEdited() {
+  QZ.project.quiz.confirmed = false;
+  qzDirty();
+}
+
+function qzNewQuestion() {
+  return { question: "", options: [{ id: "A", text: "" }, { id: "B", text: "" }, { id: "C", text: "" }, { id: "D", text: "" }], correctAnswer: null, explanation: "", difficulty: "" };
+}
+
+function qzRelabel(q) { q.options.forEach((o, j) => { if (q.correctAnswer === o.id) o._c = 1; o.id = qzLetters[j]; }); q.correctAnswer = (q.options.find(o => o._c) || {}).id || null; q.options.forEach(o => delete o._c); }
+
+async function qzConfirm() {
+  await qzRevalidate(false);
+  const q = QZ.project.quiz;
+  if (!q.questions.length) { toast("Add at least one question.", "warn"); drawQuiz(); return; }
+  if (q.stats.needs_attention) {
+    QZ.filter = "attention";
+    drawQuiz();
+    toast(`${q.stats.needs_attention} question${q.stats.needs_attention === 1 ? "" : "s"} still need a correct answer or text.`, "warn", "Not ready yet");
+    return;
+  }
+  q.confirmed = true;
+  await qzSave();
+  QZ.step = "design";
+  drawQuiz();
+}
+
+/* ---------- Step 3: Design */
+function qzSel(path, values, labeler = v => QZ_LABELS[v] || v) {
+  const cur = String(qzGet(QZ.project, path));
+  return `<select data-qf="${path}" ${typeof qzGet(QZ.project, path) === "number" ? "data-num=\"1\"" : ""}>${values.map(v => `<option value="${esc(v)}" ${String(v) === cur ? "selected" : ""}>${esc(labeler(v))}</option>`).join("")}</select>`;
+}
+function qzCheck(path, label) {
+  return `<label class="qz-check"><input type="checkbox" data-qf="${path}" ${qzGet(QZ.project, path) ? "checked" : ""}><span>${label}</span></label>`;
+}
+const qzUnit = (v, unit) => unit === "%" ? `${Math.round(v * 100)}%` : unit === "x" ? `${Number(v).toFixed(2)}×` : `${v}s`;
+function qzRange(path, label, min, max, step, unit) {
+  const v = qzGet(QZ.project, path);
+  return `<label class="qz-field"><span>${label}</span><span class="qz-range"><input type="range" data-qf="${path}" data-unit="${unit}" min="${min}" max="${max}" step="${step}" value="${v}"><output>${qzUnit(v, unit)}</output></span></label>`;
+}
+function qzText(path, label, placeholder = "") {
+  return `<label class="qz-field"><span>${label}</span><input data-qf="${path}" value="${esc(qzGet(QZ.project, path) || "")}" placeholder="${esc(placeholder)}" maxlength="300"></label>`;
+}
+function qzAssetField(key, label) {
+  const name = QZ.project.settings[key];
+  return `<div class="qz-field"><span>${label}</span><div class="qz-asset">
+    ${name ? `<img class="qz-thumb sm" src="/api/quiz/projects/${QZ.project.id}/assets/${esc(name)}" alt=""><button class="btn sm ghost" data-act="qz-unset" data-target="${key}">Remove</button>`
+      : `<button class="btn sm" data-act="qz-upload" data-target="${key}">${ic("image")}Upload</button>`}</div></div>`;
+}
+
+function qzDesignHtml() {
+  const s = QZ.project.settings;
+  const O = QZ.options;
+  const tpls = O.templates.map(t => `
+    <button class="qz-tpl ${s.template === t.id ? "on" : ""}" data-act="qz-set" data-k="settings.template" data-v="${t.id}" aria-pressed="${s.template === t.id}">
+      <img src="/api/quiz/templates/${t.id}/thumb" alt="" loading="lazy">
+      <b>${esc(t.label)}</b><small>${esc(t.description)}</small>
+    </button>`).join("");
+  const formats = [["9:16", "Vertical", "Shorts · TikTok · Reels"], ["16:9", "Landscape", "YouTube"], ["1:1", "Square", "Feeds"]].map(([v, a, b]) => `
+    <button data-act="qz-set" data-k="settings.format" data-v="${v}" aria-pressed="${s.format === v}">${a} ${v}<small>${b}</small></button>`).join("");
+  const voices = QZ.voices.length
+    ? qzSel("settings.voice.voice", ["", ...QZ.voices.map(v => v.id)], v => v ? (QZ.voices.find(x => x.id === v)?.name || v) : "System default voice")
+    : `<p class="qz-hint">No local voices found. Videos render without narration.</p>`;
+  const lang = QZ.project.quiz?.language;
+  return `
+    <div class="qz-design">
+      <div class="qz-design-controls">
+        <section class="qz-card"><h3>Template</h3><div class="qz-tpls">${tpls}</div></section>
+        <section class="qz-card"><h3>Format</h3>
+          <div class="seg qz-seg">${formats}</div>
+          <div class="qz-grid">
+            <label class="qz-field"><span>Resolution</span>${qzSel("settings.resolution", O.resolutions, v => ({ 720: "720p", 1080: "1080p", 1440: "1440p", 2160: "4K (slow to render)" }[v] || v))}</label>
+            <label class="qz-field"><span>Frame rate</span>${qzSel("settings.fps", O.fps, v => `${v} fps`)}</label>
+          </div>
+        </section>
+        <section class="qz-card"><h3>Timing</h3>
+          ${qzRange("settings.timing.countdown", "Countdown", 3, 30, 1, "s")}
+          <div class="qz-grid">${QZ_TIMING.map(([k, label, min, max]) => `
+            <label class="qz-field"><span>${label} (s)</span><input type="number" data-qf="settings.timing.${k}" min="${min}" max="${max}" step="0.1" value="${s.timing[k]}"></label>`).join("")}</div>
+          ${qzCheck("settings.show_explanation", "Show explanations after the reveal")}
+        </section>
+        <section class="qz-card"><h3>Animation</h3>
+          <div class="qz-grid">
+            <label class="qz-field"><span>Countdown style</span>${qzSel("settings.countdown_style", O.countdown_styles)}</label>
+            <label class="qz-field"><span>Correct answer</span>${qzSel("settings.reveal_style", O.reveal_styles)}</label>
+            <label class="qz-field"><span>Transition</span>${qzSel("settings.transition_style", O.transition_styles)}</label>
+          </div>
+          ${qzCheck("settings.dim_incorrect", "Dim wrong answers on reveal")}
+        </section>
+        <section class="qz-card"><h3>Voice</h3>
+          ${qzCheck("settings.voice.enabled", "Narrate with a local voice")}
+          ${s.voice.enabled ? `
+            ${lang && lang !== "en" ? `<p class="qz-hint warn">Your quiz looks non-English (${esc(lang)}). Installed voices may only speak English.</p>` : ""}
+            <label class="qz-field"><span>Voice</span>${voices}</label>
+            ${qzRange("settings.voice.rate", "Speed", 0.5, 2, 0.05, "x")}
+            ${qzRange("settings.voice.volume", "Volume", 0, 1, 0.05, "%")}
+            <div class="qz-checks">${qzCheck("settings.voice.read_question", "Question")}${qzCheck("settings.voice.read_answer", "Answer")}${qzCheck("settings.voice.read_explanation", "Explanation")}</div>
+            <p class="qz-hint">Scenes stretch to fit narration. Hear it in the rendered preview.</p>` : ""}
+        </section>
+        <section class="qz-card"><h3>Music &amp; sound</h3>
+          <label class="qz-field"><span>Background music</span>${qzSel("settings.audio.music", O.music.map(m => m.id), v => (O.music.find(m => m.id === v) || {}).name || v)}</label>
+          ${s.audio.music !== "none" ? qzRange("settings.audio.music_volume", "Music volume", 0, 1, 0.05, "%") : ""}
+          <div class="qz-checks">${qzCheck("settings.audio.sfx", "Sound effects")}${qzCheck("settings.audio.tick", "Countdown ticks")}</div>
+          ${s.audio.sfx ? qzRange("settings.audio.sfx_volume", "Effects volume", 0, 1, 0.05, "%") : ""}
+        </section>
+        <section class="qz-card"><h3>Branding</h3>
+          <div class="qz-grid">${qzAssetField("logo", "Logo")}${qzAssetField("background_image", "Background image")}</div>
+          ${qzText("settings.intro_title", "Intro title", QZ.project.quiz?.title || "")}
+          ${qzText("settings.intro_subtitle", "Intro subtitle")}
+          ${qzText("settings.outro_title", "Final screen title")}
+          ${qzText("settings.outro_subtitle", "Final screen message")}
+          ${qzText("settings.outro_cta", "Call to action")}
+        </section>
+      </div>
+      <aside class="qz-design-preview">
+        <div class="qz-stage ar-${s.format.replace(":", "x")}"><img id="qzDesignFrame" alt="Preview of question 1 at the answer reveal" ${QZ.design.url ? `src="${QZ.design.url}"` : ""}></div>
+        <small>Question 1 at the answer reveal. Same renderer as the final video.</small>
+        <button class="btn primary" data-act="qz-step" data-step="preview">${ic("play")}Preview the video</button>
+      </aside>
+    </div>`;
+}
+
+async function qzFrameBlob(body) {
+  const r = await fetch(`/api/quiz/projects/${QZ.project.id}/frame`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ quiz: QZ.project.quiz, settings: QZ.project.settings, ...body })
+  });
+  if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch {} throw new Error(d); }
+  return URL.createObjectURL(await r.blob());
+}
+
+async function qzRefreshDesignFrame() {
+  if (!QZ.project.id) return;
+  if (QZ.design.busy) { QZ.design.pending = true; return; }
+  QZ.design.busy = true;
+  try {
+    const url = await qzFrameBlob({ at: { question: 0, phase: "reveal", offset: 0.8 }, width: 420 });
+    if (QZ.design.url) URL.revokeObjectURL(QZ.design.url);
+    QZ.design.url = url;
+    const img = $("#qzDesignFrame");
+    if (img) img.src = url;
+  } catch (err) { toast(err.message, "bad", "Preview failed"); }
+  QZ.design.busy = false;
+  if (QZ.design.pending) { QZ.design.pending = false; qzRefreshDesignFrame(); }
+}
+
+/* ---------- Step 4: Preview */
+function qzPreviewHtml() {
+  const s = QZ.project.settings;
+  const pv = QZ.pv;
+  const tl = pv.timeline;
+  const dur = tl ? tl.duration : 0;
+  const marks = tl ? tl.segments.map(seg => `<i class="qz-mark ${seg.kind}" style="left:${(seg.start / dur) * 100}%;width:${((seg.end - seg.start) / dur) * 100}%" title="${seg.kind === "question" ? `Question ${seg.index + 1}` : seg.kind}"></i>`).join("") : "";
+  const video = pv.mode === "video";
+  return `
+    <div class="qz-preview">
+      <div class="seg qz-seg qz-pv-mode" role="group" aria-label="Preview mode">
+        <button data-act="qz-pv-mode" data-v="frames" aria-pressed="${!video}">Live frames<small>Instant, no sound</small></button>
+        <button data-act="qz-pv-mode" data-v="video" aria-pressed="${video}">Preview video<small>480p render with sound</small></button>
+      </div>
+      <div class="qz-stage big ar-${s.format.replace(":", "x")}">
+        ${video
+          ? (pv.stamp ? `<video id="qzPvVideo" controls src="/api/quiz/projects/${QZ.project.id}/video?kind=preview&v=${pv.stamp}#t=1"></video>` : `<div class="qz-stage-empty">Render a quick 480p preview to watch it with voice, music and sound effects.</div>`)
+          : `<img id="qzFrame" alt="Quiz preview frame" ${pv.url ? `src="${pv.url}"` : ""}>`}
+      </div>
+      ${video ? `
+        <div class="qz-pv-video-actions">
+          <button class="btn ${pv.stamp ? "" : "primary"}" data-act="qz-render" data-preview="1" ${qzJobRunning() ? "disabled" : ""}>${ic("play")}${pv.stamp ? "Re-render preview" : "Render preview video"}</button>
+          <div id="qzJob">${qzJob("preview")}</div>
+        </div>` : `
+        <div class="qz-controls">
+          <button class="icon-btn" data-act="qz-pv-restart" title="Restart">${ic("arrowr")}</button>
+          <button class="icon-btn" data-act="qz-pv-prev" title="Previous question"><span class="qz-chev left">${ic("caret")}</span></button>
+          <button class="icon-btn play" data-act="qz-pv-play" title="${pv.playing ? "Pause" : "Play"}">${ic(pv.playing ? "pause" : "play")}</button>
+          <button class="icon-btn" data-act="qz-pv-next" title="Next question"><span class="qz-chev right">${ic("caret")}</span></button>
+          <button class="btn sm" data-act="qz-pv-reveal">Jump to answer reveal</button>
+          <span class="qz-time" id="qzTime">${qzTimeLabel()}</span>
+        </div>
+        <div class="qz-scrub"><div class="qz-marks">${marks}</div>
+          <input type="range" id="qzScrub" data-qf="pv.t" min="0" max="${dur}" step="${tl ? 1 / tl.fps : 0.05}" value="${pv.t}" aria-label="Timeline">
+        </div>
+        <p class="qz-hint">Live frames come from the same renderer as the export. Playback here skips frames to keep up; narration stretches scenes in the final render.</p>`}
+      <div class="qz-pv-foot"><button class="btn primary" data-act="qz-step" data-step="export">Continue to export ${ic("arrowr")}</button></div>
+    </div>`;
+}
+
+function qzSegAt(t) {
+  const segs = QZ.pv.timeline?.segments || [];
+  return segs.find(s => s.start <= t && t < s.end) || segs[segs.length - 1];
+}
+
+function qzTimeLabel() {
+  const tl = QZ.pv.timeline;
+  if (!tl) return "Loading timeline…";
+  const t = QZ.pv.t;
+  const seg = qzSegAt(t);
+  let where = seg?.kind === "intro" ? "Intro" : seg?.kind === "outro" ? "Final screen" : "";
+  if (seg?.kind === "question") {
+    const ph = Object.entries(seg.phases).find(([, span]) => span && span[0] <= t && t < span[1]);
+    where = `Question ${seg.index + 1} of ${tl.segments.filter(s => s.kind === "question").length} · ${ph ? ph[0] : ""}`;
+  }
+  const f = v => `${Math.floor(v / 60)}:${(v % 60).toFixed(1).padStart(4, "0")}`;
+  return `${f(t)} / ${f(tl.duration)} · ${where}`;
+}
+
+async function qzEnterPreview() {
+  try {
+    const r = await send(`/api/quiz/projects/${QZ.project.id}/timeline`, { quiz: QZ.project.quiz, settings: QZ.project.settings });
+    const first = !QZ.pv.timeline;
+    QZ.pv.timeline = r.timeline;
+    QZ.pv.t = Math.min(QZ.pv.t, r.timeline.duration);
+    if (first || !$("#qzScrub") || Number($("#qzScrub").max) !== r.timeline.duration) {
+      if (QZ.step === "preview") { const keep = QZ.pv.url; put($(".qz-body"), qzPreviewHtml()); QZ.pv.url = keep; }
+    }
+    if (QZ.pv.mode === "frames") qzSeek(QZ.pv.t);
+  } catch (err) { toast(err.message, "bad", "Preview failed"); }
+}
+
+function qzSeek(t) {
+  const pv = QZ.pv;
+  if (!pv.timeline) return;
+  pv.t = Math.max(0, Math.min(pv.timeline.duration, t));
+  const scrub = $("#qzScrub");
+  if (scrub && Number(scrub.value) !== pv.t) scrub.value = pv.t;
+  const lbl = $("#qzTime");
+  if (lbl) lbl.textContent = qzTimeLabel();
+  qzFetchFrame();
+}
+
+async function qzFetchFrame() {
+  const pv = QZ.pv;
+  if (pv.busy) { pv.pending = pv.t; return; }
+  pv.busy = true;
+  const t = pv.t;
+  try {
+    const box = $("#qzFrame")?.parentElement;
+    const width = Math.min(1080, Math.round((box?.clientWidth || 540) * (window.devicePixelRatio || 1)));
+    const url = await qzFrameBlob({ t, width });
+    if (pv.url) URL.revokeObjectURL(pv.url);
+    pv.url = url;
+    const img = $("#qzFrame");
+    if (img) img.src = url;
+  } catch (err) { pv.playing = false; toast(err.message, "bad", "Frame failed"); }
+  pv.busy = false;
+  if (pv.pending != null && !pv.playing) { const next = pv.pending; pv.pending = null; if (next !== t) qzFetchFrame(); }
+  else pv.pending = null;
+}
+
+function qzPlayTick(now) {
+  const pv = QZ.pv;
+  if (!pv.playing || QZ.step !== "preview" || pv.mode !== "frames") { pv.playing = false; return; }
+  const dt = (now - pv.last) / 1000;
+  pv.last = now;
+  const next = pv.t + dt;
+  if (next >= pv.timeline.duration) { pv.playing = false; qzSeek(pv.timeline.duration); put($(".qz-body"), qzPreviewHtml()); return; }
+  pv.t = next;
+  const scrub = $("#qzScrub");
+  if (scrub) scrub.value = pv.t;
+  const lbl = $("#qzTime");
+  if (lbl) lbl.textContent = qzTimeLabel();
+  if (!pv.busy) qzFetchFrame();
+  requestAnimationFrame(qzPlayTick);
+}
+
+function qzJumpQuestion(dir) {
+  const segs = (QZ.pv.timeline?.segments || []).filter(s => s.kind === "question");
+  if (!segs.length) return;
+  const cur = qzSegAt(QZ.pv.t);
+  let idx = cur?.kind === "question" ? cur.index + dir : (cur?.kind === "outro" ? segs.length - 1 : 0);
+  if (cur?.kind === "question" && dir < 0 && QZ.pv.t - cur.start > 1) idx = cur.index;
+  idx = Math.max(0, Math.min(segs.length - 1, idx));
+  qzSeek(segs[idx].start + 0.6);
+}
+
+/* ---------- Step 5: Export */
+function qzJobRunning() { return QZ.job && ["queued", "running"].includes(QZ.job.status); }
+
+function qzJob(kind) {
+  const j = QZ.job;
+  if (!j || (kind === "preview") !== Boolean(j.preview) || j.quiz_id !== QZ.project.id) return "";
+  if (j.status === "failed") return `<div class="qz-alert bad">${ic("warn")}<span>${esc(j.error || "Render failed")}</span></div>`;
+  if (j.status === "cancelled") return `<div class="qz-alert">${ic("x")}<span>Render cancelled. Your quiz is unchanged.</span></div>`;
+  if (j.status === "completed") {
+    const warn = (j.result?.warnings || []).map(w => `<li>${esc(w)}</li>`).join("");
+    return warn ? `<ul class="qz-notes">${warn}</ul>` : "";
+  }
+  const eta = j.eta != null && j.frame ? ` · about ${fmt(j.eta)} left` : "";
+  const q = j.question ? `Question ${j.question} of ${j.total}` : `${j.total} questions`;
+  return `
+    <div class="qz-render">
+      <div class="qz-render-top"><b>${esc(j.stage || "Working")}</b><span>${Math.round(j.progress || 0)}%</span></div>
+      <div class="qz-bar"><i style="width:${Math.max(2, j.progress || 0)}%"></i></div>
+      <div class="qz-render-top"><small>${q}${j.frames ? ` · frame ${j.frame.toLocaleString()} of ${j.frames.toLocaleString()}` : ""}${eta}</small>
+        <button class="btn sm" data-act="qz-cancel">${ic("x")}Cancel</button></div>
+    </div>`;
+}
+
+function qzExportHtml() {
+  const P = QZ.project;
+  const s = P.settings;
+  const tpl = QZ.options.templates.find(t => t.id === s.template);
+  const exports = (P.exports || []).map((e, i) => ({ ...e, i })).reverse();
+  const latest = exports[0];
+  const [w, h] = qzSize(s);
+  const dur = QZ.pv.timeline?.duration;
+  const row = (k, v) => `<div><small>${k}</small><b>${esc(v)}</b></div>`;
+  const music = (QZ.options.music.find(m => m.id === s.audio.music) || {}).name || "None";
+  return `
+    <div class="qz-export">
+      <section class="qz-card">
+        <h3>Render settings</h3>
+        <div class="qz-summary">
+          ${row("Template", tpl?.label || s.template)}${row("Format", `${s.format} · ${w}×${h}`)}${row("Frame rate", `${s.fps} fps`)}
+          ${row("Questions", String(P.quiz.questions.length))}${row("Countdown", `${s.timing.countdown}s`)}
+          ${row("Length", dur ? `about ${fmt(dur)}${s.voice.enabled ? " + narration" : ""}` : "—")}
+          ${row("Voice", s.voice.enabled ? "On" : "Off")}${row("Music", music)}${row("Output", "MP4 · H.264 · AAC")}
+        </div>
+        <div class="qz-export-actions">
+          <button class="btn primary" data-act="qz-render" data-preview="0" ${qzJobRunning() ? "disabled" : ""}>${ic("film")}${latest ? "Export again" : "Render MP4"}</button>
+          <button class="btn ghost" data-act="qz-step" data-step="design">Change design</button>
+        </div>
+        <div id="qzJob">${qzJob("export")}</div>
+      </section>
+      ${latest ? `
+      <section class="qz-card qz-result">
+        <h3>Latest export</h3>
+        <div class="qz-stage ar-${String(latest.settings?.format || s.format).replace(":", "x")}"><video controls src="/api/quiz/projects/${P.id}/video?kind=export&i=${latest.i}#t=1"></video></div>
+        <code class="qz-path">${esc(latest.path)}</code>
+        <div class="qz-export-actions">
+          <button class="btn" data-act="qz-openfolder" data-i="${latest.i}">${ic("folder")}Open folder</button>
+          <a class="btn" href="/api/quiz/projects/${P.id}/video?kind=export&i=${latest.i}" download>${ic("down")}Download MP4</a>
+        </div>
+      </section>` : ""}
+      ${exports.length > 1 ? `
+      <section class="qz-card"><h3>Export history</h3>
+        <ul class="qz-history">${exports.slice(1).map(e => `
+          <li><span>${new Date(e.created_at * 1000).toLocaleString()} · ${e.width}×${e.height} · ${fmt(e.duration)}</span>
+            <a class="btn sm ghost" href="/api/quiz/projects/${P.id}/video?kind=export&i=${e.i}" target="_blank">${ic("play")}Play</a>
+            <button class="btn sm ghost" data-act="qz-openfolder" data-i="${e.i}">${ic("folder")}Folder</button></li>`).join("")}</ul>
+      </section>` : ""}
+    </div>`;
+}
+
+function qzSize(s) {
+  const [a, b] = s.format.split(":").map(Number);
+  const short = Number(s.resolution);
+  let w = a <= b ? short : Math.round(short * a / b);
+  let h = a <= b ? Math.round(short * b / a) : short;
+  return [w - (w % 2), h - (h % 2)];
+}
+
+async function qzRender(preview) {
+  if (qzJobRunning()) return;
+  if (!(await qzSave())) return;
+  try {
+    const { job_id } = await send(`/api/quiz/projects/${QZ.project.id}/render`, { preview });
+    QZ.job = { job_id, quiz_id: QZ.project.id, preview, status: "running", progress: 0, stage: "Starting renderer", total: QZ.project.quiz.questions.length };
+    drawQuiz();
+    qzPollJob(job_id);
+  } catch (err) { toast(err.message, "bad", "Render not started"); }
+}
+
+async function qzPollJob(jobId) {
+  for (;;) {
+    await qzSleep(700);
+    let j;
+    try { j = await api(`/api/quiz/jobs/${jobId}`); } catch (err) { QZ.job = { ...QZ.job, status: "failed", error: err.message }; break; }
+    if (!QZ.job || QZ.job.job_id !== jobId) return;
+    QZ.job = j;
+    const el = $("#qzJob");
+    if (el) put(el, qzJob(j.preview ? "preview" : "export"));
+    if (!["queued", "running"].includes(j.status)) break;
+  }
+  const j = QZ.job;
+  if (j.status === "completed") {
+    if (j.preview) { QZ.pv.stamp = Date.now(); QZ.pv.mode = "video"; }
+    else {
+      try { QZ.project.exports = (await api(`/api/quiz/projects/${j.quiz_id}`)).exports; } catch {}
+      qzLoadList();
+      toast("Your quiz video is ready.", "ok", "Export complete");
+    }
+  }
+  if (QZ.project?.id === j.quiz_id && ["preview", "export"].includes(QZ.step)) drawQuiz();
+}
+
+/* ---------- Saving, assets, actions */
+function qzDirty(designChange = false) {
+  QZ.dirty = true;
+  const el = $("#qzSaveState");
+  if (el) el.textContent = qzSaveLabel();
+  clearTimeout(QZ.timers.save);
+  if (QZ.project.id) QZ.timers.save = setTimeout(() => qzSave(), 1500);
+  if (designChange && QZ.step === "design") { clearTimeout(QZ.timers.frame); QZ.timers.frame = setTimeout(qzRefreshDesignFrame, 350); }
+}
+
+async function qzSave() {
+  const P = QZ.project;
+  clearTimeout(QZ.timers.save);
+  QZ.saving = true;
+  const el = $("#qzSaveState");
+  if (el) el.textContent = qzSaveLabel();
+  try {
+    const saved = await send("/api/quiz/projects", { id: P.id, title: P.title, raw_input: P.raw_input, quiz: P.quiz, settings: P.settings });
+    const firstSave = !P.id;
+    P.id = saved.id;
+    P.exports = saved.exports;
+    if (P.quiz && saved.quiz) { const c = P.quiz.confirmed; P.quiz.stats = saved.quiz.stats; P.quiz.confirmed = c; }
+    QZ.dirty = false;
+    if (firstSave) history.replaceState({ v: "quiz" }, "", "/app/quiz");
+    qzLoadList();
+    return true;
+  } catch (err) {
+    toast(err.message, "bad", "Save failed");
+    return false;
+  } finally {
+    QZ.saving = false;
+    const s2 = $("#qzSaveState");
+    if (s2) s2.textContent = qzSaveLabel();
+  }
+}
+
+async function qzUpload(file) {
+  const target = QZ.upload;
+  QZ.upload = null;
+  if (!file || !target) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  try {
+    const r = await api(`/api/quiz/projects/${QZ.project.id}/assets`, { method: "POST", body: fd });
+    qzApplyAsset(target, r.name);
+    await qzSave();
+    drawQuiz();
+  } catch (err) { toast(err.message, "bad", "Upload failed"); }
+}
+
+function qzApplyAsset(target, name) {
+  const P = QZ.project;
+  const [kind, i, j] = target.split(":");
+  if (kind === "q") P.quiz.questions[+i].image = name;
+  else if (kind === "o") P.quiz.questions[+i].options[+j].image = name;
+  else P.settings[kind] = name;
+  if (kind === "q" || kind === "o") P.quiz.confirmed = false;
+  QZ.dirty = true;
+}
+
+async function qzOpen(id) {
+  if (QZ.dirty && QZ.project?.id && !(await qzSave())) return;
+  try {
+    const p = await api(`/api/quiz/projects/${id}`);
+    p.settings = { ...qzClone(QZ.options.defaults), ...p.settings };
+    QZ.project = p;
+    QZ.dirty = false;
+    QZ.parse = null;
+    QZ.pv = { ...QZ.pv, t: 0, timeline: null, playing: false, url: "", mode: "frames", stamp: 0 };
+    QZ.step = p.quiz?.confirmed ? (p.exports?.length ? "export" : "design") : (p.quiz ? "review" : "input");
+    drawQuiz();
+  } catch (err) { toast(err.message, "bad"); }
+}
+
+async function quizAction(a, d, b, e) {
+  const P = QZ.project;
+  if (!P) return;
+  const qs = P.quiz?.questions;
+  switch (a) {
+    case "qz-new":
+      if (QZ.dirty && P.id) await qzSave();
+      QZ.project = qzBlank(); QZ.step = "input"; QZ.parse = null; QZ.dirty = false;
+      QZ.pv = { ...QZ.pv, t: 0, timeline: null, playing: false, url: "", mode: "frames", stamp: 0 };
+      drawQuiz(); $("#qzRaw")?.focus(); return;
+    case "qz-open": qzOpen(d.id); return;
+    case "qz-delete":
+      if (!confirm(`Delete "${P.title}"? Exported MP4 files stay on disk.`)) return;
+      try { await api(`/api/quiz/projects/${P.id}`, { method: "DELETE" }); } catch (err) { toast(err.message, "bad"); return; }
+      QZ.project = qzBlank(); QZ.step = "input"; QZ.dirty = false; qzLoadList(); drawQuiz(); toast("Quiz deleted.", "ok"); return;
+    case "qz-save": if (await qzSave()) toast("Quiz saved.", "ok"); return;
+    case "qz-step":
+      if (!qzStepAllowed(d.step)) return;
+      if (QZ.dirty) await qzSave();
+      QZ.pv.playing = false; QZ.step = d.step; drawQuiz(); $("#main").scrollTo(0, 0); return;
+    case "qz-paste":
+      try { const txt = await navigator.clipboard.readText(); if (!txt) { toast("Clipboard is empty.", "warn"); return; } P.raw_input = txt; qzDirty(); drawQuiz(); }
+      catch { toast("Browser blocked clipboard access. Click the box and press Ctrl+V.", "warn"); $("#qzRaw")?.focus(); }
+      return;
+    case "qz-import": $("#qzTxt")?.click(); return;
+    case "qz-sample": if (P.raw_input && !confirm("Replace the text with the example quiz?")) return; P.raw_input = QZ_SAMPLE; qzDirty(); drawQuiz(); return;
+    case "qz-clear": if (!confirm("Clear the pasted text? Parsed questions are kept.")) return; P.raw_input = ""; qzDirty(); drawQuiz(); return;
+    case "qz-parse": qzParse(); return;
+    case "qz-filter": QZ.filter = d.v; drawQuiz(); return;
+    case "qz-qadd":
+      if (!P.quiz) P.quiz = { title: P.title, questions: [], stats: {} };
+      P.quiz.questions.push(qzNewQuestion()); QZ.filter = "all"; qzEdited(); await qzRevalidate();
+      $(`[data-qcard="${P.quiz.questions.length - 1}"] textarea`)?.focus(); return;
+    case "qz-qdel":
+      if (!confirm(`Delete question ${+d.qi + 1}?`)) return;
+      qs.splice(+d.qi, 1); qzEdited(); qzRevalidate(); return;
+    case "qz-qdup": qs.splice(+d.qi + 1, 0, qzClone(qs[+d.qi])); qzEdited(); qzRevalidate(); return;
+    case "qz-qmove": {
+      const i = +d.qi, j = i + Number(d.dir);
+      if (j < 0 || j >= qs.length) return;
+      [qs[i], qs[j]] = [qs[j], qs[i]]; qzEdited(); qzRevalidate(); return;
+    }
+    case "qz-optadd": { const q = qs[+d.qi]; if (q.options.length >= 6) return; q.options.push({ id: qzLetters[q.options.length], text: "" }); qzEdited(); qzRevalidate(); return; }
+    case "qz-optdel": { const q = qs[+d.qi]; if (q.options.length <= 2) return; q.options.splice(+d.qo, 1); qzRelabel(q); qzEdited(); qzRevalidate(); return; }
+    case "qz-upload":
+      if (!P.id && !(await qzSave())) return;
+      QZ.upload = d.target; $("#qzAsset").value = ""; $("#qzAsset").click(); return;
+    case "qz-unset": qzApplyAsset(d.target, ""); await qzSave(); if (d.target.includes(":")) qzRevalidate(); else drawQuiz(); return;
+    case "qz-confirm": qzConfirm(); return;
+    case "qz-set":
+      qzSetPath(P, d.k, d.v); qzDirty(true); drawQuiz(); return;
+    case "qz-pv-mode": QZ.pv.playing = false; QZ.pv.mode = d.v; drawQuiz(); return;
+    case "qz-pv-play":
+      if (!QZ.pv.timeline) return;
+      QZ.pv.playing = !QZ.pv.playing;
+      if (QZ.pv.playing) { if (QZ.pv.t >= QZ.pv.timeline.duration - 0.05) QZ.pv.t = 0; QZ.pv.last = performance.now(); requestAnimationFrame(qzPlayTick); }
+      b.innerHTML = ic(QZ.pv.playing ? "pause" : "play"); b.title = QZ.pv.playing ? "Pause" : "Play"; return;
+    case "qz-pv-restart": qzSeek(0); return;
+    case "qz-pv-prev": qzJumpQuestion(-1); return;
+    case "qz-pv-next": qzJumpQuestion(1); return;
+    case "qz-pv-reveal": {
+      const seg = qzSegAt(QZ.pv.t);
+      const target = seg?.kind === "question" ? seg : (QZ.pv.timeline?.segments || []).find(s => s.kind === "question");
+      if (target) qzSeek(target.phases.reveal[0] + 0.5);
+      return;
+    }
+    case "qz-render": qzRender(d.preview === "1"); return;
+    case "qz-cancel":
+      if (!QZ.job) return;
+      try { await send(`/api/quiz/jobs/${QZ.job.job_id}/cancel`, {}); } catch (err) { toast(err.message, "bad"); }
+      return;
+    case "qz-openfolder":
+      try { await send(`/api/quiz/projects/${P.id}/open-folder?i=${d.i}`, {}); } catch (err) { toast(err.message, "bad"); }
+      return;
+  }
+}
+
+document.addEventListener("input", e => {
+  const el = e.target;
+  if (!el.closest?.("#quizview") || !QZ.project) return;
+  const P = QZ.project;
+  if (el.dataset.qf) {
+    const path = el.dataset.qf;
+    const numeric = el.type === "range" || el.type === "number" || el.dataset.num;
+    const v = el.type === "checkbox" ? el.checked : numeric ? Number(el.value) : el.value;
+    if (path === "pv.t") { QZ.pv.playing = false; qzSeek(v); return; }
+    if (numeric && !Number.isFinite(v)) return;
+    qzSetPath(P, path, v);
+    if (el.nextElementSibling?.tagName === "OUTPUT") el.nextElementSibling.textContent = qzUnit(v, el.dataset.unit);
+    if (path === "raw_input") { const c = $("#qzCount"); if (c) c.textContent = `${v.length.toLocaleString()} characters · ${v ? v.split("\n").length : 0} lines`; }
+    qzDirty(path.startsWith("settings"));
+    if (el.type === "checkbox" || el.tagName === "SELECT") {
+      if (["settings.voice.enabled", "settings.audio.music", "settings.audio.sfx"].includes(path)) drawQuiz();
+    }
+    return;
+  }
+  if (el.dataset.qk && el.dataset.qi != null && P.quiz) {
+    const q = P.quiz.questions[+el.dataset.qi];
+    if (!q) return;
+    const k = el.dataset.qk;
+    if (k === "opt") q.options[+el.dataset.qo].text = el.value;
+    else if (k === "correct") q.correctAnswer = el.value;
+    else q[k] = el.value;
+    qzEdited();
+  }
+});
+
+document.addEventListener("change", e => {
+  const el = e.target;
+  if (!el.closest?.("#quizview") || !QZ.project) return;
+  if (el.id === "qzTxt") {
+    const file = el.files?.[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { toast("That file is over 2 MB.", "warn"); return; }
+    file.text().then(txt => { QZ.project.raw_input = txt; if (QZ.project.title === "Untitled quiz") QZ.project.title = file.name.replace(/\.[^.]+$/, ""); qzDirty(); drawQuiz(); });
+    el.value = "";
+    return;
+  }
+  if (el.id === "qzAsset") { qzUpload(el.files?.[0]); return; }
+  if (el.dataset.qk && el.dataset.qi != null) qzRevalidate();
+});
+
+let QZ_DRAG = null;
+document.addEventListener("dragstart", e => {
+  const grip = e.target.closest?.("[data-qgrip]");
+  if (!grip) return;
+  QZ_DRAG = +grip.dataset.qgrip;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", String(QZ_DRAG));
+  grip.closest(".qz-q")?.classList.add("dragging");
+});
+document.addEventListener("dragover", e => {
+  const card = QZ_DRAG != null && e.target.closest?.("[data-qcard]");
+  if (!card) return;
+  e.preventDefault();
+  $$(".qz-q.drop").forEach(c => c !== card && c.classList.remove("drop"));
+  card.classList.add("drop");
+});
+document.addEventListener("dragend", () => { QZ_DRAG = null; $$(".qz-q.drop, .qz-q.dragging").forEach(c => c.classList.remove("drop", "dragging")); });
+document.addEventListener("drop", e => {
+  const card = QZ_DRAG != null && e.target.closest?.("[data-qcard]");
+  if (!card) return;
+  e.preventDefault();
+  const from = QZ_DRAG, to = +card.dataset.qcard;
+  QZ_DRAG = null;
+  if (from === to) { drawQuiz(); return; }
+  const qs = QZ.project.quiz.questions;
+  const [moved] = qs.splice(from, 1);
+  qs.splice(to, 0, moved);
+  qzEdited();
+  qzRevalidate();
+});

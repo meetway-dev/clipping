@@ -12,10 +12,10 @@ try:
 except Exception:
     pass
 
+import html
 import uuid
 import shutil
 import threading
-import asyncio
 import io
 import re
 import zipfile
@@ -60,6 +60,19 @@ from core.docs_generator import (
 )
 from core.thumbnail_designer import TikTokThumbnailDesigner
 from core.ai_engine import AIEngineError, MultiModelAIEngine, PROCESSING_MODES
+from core.config import QUIZ_DIR
+from core.quiz.parser import parse_quiz_text, validate_quiz
+from core.quiz.timeline import (
+    FORMATS as QUIZ_FORMATS, RESOLUTIONS as QUIZ_RESOLUTIONS, FPS_CHOICES as QUIZ_FPS,
+    build_timeline as build_quiz_timeline, frame_size as quiz_frame_size, normalize_settings as normalize_quiz_settings,
+)
+from core.quiz.templates import list_templates, COUNTDOWN_STYLES, REVEAL_STYLES, TRANSITION_STYLES
+from core.quiz.composer import QuizComposer
+from core.quiz.render import (
+    cleanup as quiz_render_cleanup, kill_tree as kill_quiz_render, missing_answers as quiz_missing_answers,
+    start_process as start_quiz_render_process,
+)
+from core.quiz.tts import list_voices as list_quiz_voices
 
 # Initialize FastAPI Application
 app = FastAPI(title="ClipForge AI Studio", version="1.1.0")
@@ -84,7 +97,7 @@ async def startup_event():
 # Enable CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://127.0.0.1:8000", "http://localhost:8000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -235,7 +248,7 @@ def _run_editor_render_job(job_id: str, project_id: str, payload: Dict[str, Any]
                 "detail": "Checking project and source video",
                 "progress": 2
             })
-        result = asyncio.run(apply_timeline_edits(project_id, payload))
+        result = apply_timeline_edits(project_id, payload)
         output_root = OUTPUTS_DIR.resolve()
         clip_files = []
         for clip in result.get("clips", []):
@@ -291,7 +304,7 @@ def _run_custom_extract_job(job_id: str, payload: Dict[str, Any]):
                 "detail": "Checking project and source video",
                 "progress": 2
             })
-        result = asyncio.run(extract_custom_clip(payload))
+        result = extract_custom_clip(payload)
         clip = result.get("clip") or {}
         with EDITOR_RENDER_JOBS_LOCK:
             EDITOR_RENDER_JOBS[job_id].update({
@@ -409,17 +422,22 @@ async def serve_index(rest: Optional[str] = None):
         }
     )
 
+def _safe_child(base: Path, name: str) -> Optional[Path]:
+    root = base.resolve()
+    p = (root / name).resolve()
+    return p if p.is_relative_to(root) else None
+
 @app.get("/brand/{name}")
 async def serve_brand_asset(name: str):
-    p = STATIC_DIR / "brand" / name
-    if p.exists():
+    p = _safe_child(STATIC_DIR / "brand", name)
+    if p and p.is_file():
         return FileResponse(p)
     raise HTTPException(status_code=404, detail="Brand asset not found")
 
 @app.get("/assets/{name}")
 async def serve_static_asset(name: str):
-    p = STATIC_DIR / name
-    if p.exists():
+    p = _safe_child(STATIC_DIR, name)
+    if p and p.is_file():
         return FileResponse(p)
     raise HTTPException(status_code=404, detail="Asset not found")
 
@@ -794,10 +812,10 @@ async def preview_layout_frame(
 
         safe_ass = Path(ass_path).resolve().as_posix().replace(":", r"\:")
         if "[outv]" in crop_filter:
-            full_filter = crop_filter.replace("[outv]", f"[base];[base]ass='{safe_ass}'[outv]")
+            full_filter = crop_filter.replace("[outv]", f"[base];[base]{SubtitleGenerator.ass_filter(ass_path)}[outv]")
             filter_args = ["-filter_complex", full_filter, "-map", "[outv]"]
         else:
-            full_filter = f"{crop_filter},ass='{safe_ass}'"
+            full_filter = f"{crop_filter},{SubtitleGenerator.ass_filter(ass_path)}"
             filter_args = ["-vf", full_filter]
     else:
         if "[outv]" in crop_filter:
@@ -937,8 +955,8 @@ async def serve_flat_media(name: str):
         raise HTTPException(status_code=400, detail="Invalid media filename")
 
     for directory in [OUTPUTS_DIR, TEMP_DIR, UPLOADS_DIR]:
-        candidate = directory / name
-        if candidate.is_file():
+        candidate = _safe_child(directory, name)
+        if candidate and candidate.is_file():
             if candidate.suffix.lower() in (".jpg", ".jpeg", ".png"):
                 return FileResponse(candidate, media_type="image/jpeg")
             if candidate.suffix.lower() in (".mp4", ".webm", ".mov"):
@@ -952,6 +970,8 @@ async def serve_flat_media(name: str):
 async def serve_media(jid: str, name: str):
     # Resolve file inside OUTPUTS_DIR or topic subfolder
     clean_name = name.lstrip("/")
+    if not all(_safe_child(d, clean_name) for d in (OUTPUTS_DIR, UPLOADS_DIR, TEMP_DIR)):
+        raise HTTPException(status_code=404, detail="Media file not found")
     target_path = OUTPUTS_DIR / clean_name
     if not target_path.exists():
         fname_only = Path(clean_name).name
@@ -1007,7 +1027,7 @@ async def serve_media(jid: str, name: str):
     raise HTTPException(status_code=404, detail="Media file not found")
 
 @app.post("/api/jobs/{jid}/clips/{cid}/render")
-async def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
+def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
     start_sec = float(payload.get("start", 0))
     end_sec = float(payload.get("end", start_sec + 30))
     hook_text = payload.get("hook", "")
@@ -1044,7 +1064,7 @@ async def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
         existing_clip = HistoryManager.get_clip_by_id(cid)
         if existing_clip and existing_clip.get("words"):
             for w in existing_clip["words"]:
-                if (w.get("start", 0) >= start_sec - 0.5) and (w.get("end", 0) <= end_sec + 0.5):
+                if start_sec <= (float(w.get("start", 0)) + float(w.get("end", 0))) / 2.0 <= end_sec:
                     words.append(w)
 
     if not words:
@@ -1133,7 +1153,7 @@ async def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
         transcript=" ".join(w.get("word", "") for w in words),
         archetype="curiosity",
     )
-    for suffix, cover_style in (("thumb_1", "editorial_premium"), ("thumb_2", "takeaway_card")):
+    for suffix, cover_style in (("thumb_1", "clean_bold"), ("thumb_2", "clean_box")):
         cover_variant = OUTPUTS_DIR / f"{Path(out_filename).stem}_{suffix}.jpg"
         try:
             TikTokThumbnailDesigner.create_tiktok_thumbnail(
@@ -2049,7 +2069,7 @@ async def gdrive_callback(code: Optional[str] = None, error: Optional[str] = Non
         )
         return HTMLResponse(
             f"<html><body style='background:#0E0C0A;color:#E0DACB;font-family:sans-serif;padding:40px;line-height:1.6'>"
-            f"<h2 style='color:#FF6B6B'>Google Drive Authentication Failed ({error})</h2>"
+            f"<h2 style='color:#FF6B6B'>Google Drive Authentication Failed ({html.escape(error)})</h2>"
             f"<p>{help_note}</p></body></html>",
             status_code=400,
         )
@@ -2085,7 +2105,7 @@ if(window.opener) {
 </body>
 </html>""")
     except Exception as e:
-        return HTMLResponse(f"<html><body style='background:#0E0C0A;color:#FF5555;padding:40px'><h2>Google Drive Connection Error</h2><p>{e}</p></body></html>", status_code=500)
+        return HTMLResponse(f"<html><body style='background:#0E0C0A;color:#FF5555;padding:40px'><h2>Google Drive Connection Error</h2><p>{html.escape(str(e))}</p></body></html>", status_code=500)
 
 @app.post("/api/gdrive/upload")
 async def gdrive_upload(payload: Dict[str, Any] = Body(...)):
@@ -2373,7 +2393,7 @@ async def create_clips(
         if file_ext not in allowed_exts:
             raise HTTPException(status_code=400, detail=f"Unsupported format {file_ext}. Use MP4, MOV, or MKV.")
 
-        upload_filename = f"{job_id}_{file.filename}"
+        upload_filename = f"{job_id}_{Path(file.filename).name}"
         upload_dest = str(UPLOADS_DIR / upload_filename)
 
         with open(upload_dest, "wb") as buffer:
@@ -2556,7 +2576,7 @@ async def get_editor_render_job(job_id: str):
 
 
 @app.post("/api/projects/{project_id}/apply-timeline-edits")
-async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(...)):
+def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(...)):
     """
     Applies timeline edits: re-renders vertical clips from the source video
     based on user-adjusted start/end points, updated titles, and hook captions.
@@ -2872,8 +2892,8 @@ async def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(.
         )
         # Create two distinct styles from one grounded copy pass.
         thumb_configs = [
-            ("thumb_1", "editorial_premium", "Editorial cover"),
-            ("thumb_2", "takeaway_card", "Key-points cover"),
+            ("thumb_1", "clean_bold", "Bold headline cover"),
+            ("thumb_2", "clean_box", "Text box cover"),
         ]
         generated_covers = []
         for t_suffix, t_style, t_label in thumb_configs:
@@ -3064,8 +3084,8 @@ async def list_outputs():
 @app.get("/api/video/{filename}")
 async def stream_video(filename: str):
     """Stream vertical video file with byte-range support."""
-    video_path = OUTPUTS_DIR / filename
-    if not video_path.exists():
+    video_path = _safe_child(OUTPUTS_DIR, filename)
+    if not video_path or not video_path.is_file():
         raise HTTPException(status_code=404, detail="Video file not found")
     return FileResponse(
         path=str(video_path),
@@ -3177,7 +3197,7 @@ class TrimClipRequest(BaseModel):
     layout_mode: Optional[str] = None
 
 @app.post("/api/clips/trim")
-async def trim_clip(req: TrimClipRequest):
+def trim_clip(req: TrimClipRequest):
     """
     Fine-nudge trimming engine (±1s / ±2s buttons).
     Rapidly re-slices and re-renders a single clip with GPU NVENC in ~2-3 seconds,
@@ -3295,8 +3315,370 @@ async def get_bgm_tracks():
     return {"tracks": BGMManager.get_tracks()}
 
 
+# ==== Quiz Studio
+QUIZ_JOBS: Dict[str, Dict[str, Any]] = {}
+QUIZ_JOBS_LOCK = threading.Lock()
+QUIZ_ID_RE = re.compile(r"^[a-f0-9]{32}$")
+QUIZ_ASSET_RE = re.compile(r"^[a-f0-9]{32}\.(png|jpg|jpeg|webp)$")
+QUIZ_COMPOSERS: Dict[str, Any] = {}
+QUIZ_COMPOSERS_LOCK = threading.Lock()
+QUIZ_SAMPLE = {"title": "Sample", "questions": [{
+    "question": "Which planet is known as the Red Planet?",
+    "options": [{"id": "A", "text": "Earth"}, {"id": "B", "text": "Mars"}, {"id": "C", "text": "Venus"}, {"id": "D", "text": "Jupiter"}],
+    "correctAnswer": "B", "explanation": "Iron oxide on its surface makes Mars look red."}]}
+
+
+def _quiz_project_or_404(quiz_id: str) -> Dict[str, Any]:
+    if not QUIZ_ID_RE.match(quiz_id or ""):
+        raise HTTPException(status_code=404, detail="Quiz project not found")
+    project = HistoryManager.get_quiz_project(quiz_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Quiz project not found")
+    return project
+
+
+def _set_quiz_job(job_id: str, **fields):
+    with QUIZ_JOBS_LOCK:
+        job = QUIZ_JOBS.get(job_id)
+        if job and job["status"] in ("queued", "running"):
+            if "progress" in fields:
+                fields["progress"] = max(job.get("progress", 0), round(min(100.0, float(fields["progress"])), 1))
+            job.update(fields)
+
+
+def _public_quiz_job(job: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in job.items() if not k.startswith("_")}
+
+
+def _run_quiz_parse(job_id: str, text: str):
+    _set_quiz_job(job_id, status="running", stage="Reading quiz", progress=5)
+    try:
+        quiz = parse_quiz_text(
+            text, progress=lambda done, total: _set_quiz_job(
+                job_id, progress=10 + 85 * done / max(1, total), stage="Local AI reading unclear questions", detail=f"Block {done} of {total}"
+            )
+        )
+        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result=quiz)
+    except Exception as exc:
+        _set_quiz_job(job_id, status="failed", stage="Parse failed", error=str(exc)[:500])
+
+
+@app.post("/api/quiz/parse", status_code=202)
+async def start_quiz_parse(payload: Dict[str, Any] = Body(...)):
+    text = payload.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise HTTPException(status_code=400, detail="Paste a quiz first")
+    if len(text) > 2_000_000:
+        raise HTTPException(status_code=413, detail="Quiz text is too large (2 MB max)")
+    job_id = uuid.uuid4().hex
+    with QUIZ_JOBS_LOCK:
+        QUIZ_JOBS[job_id] = {"job_id": job_id, "kind": "parse", "status": "queued", "progress": 0, "stage": "Queued", "created_at": time.time()}
+    threading.Thread(target=_run_quiz_parse, args=(job_id, text), daemon=True).start()
+    return {"job_id": job_id, "status": "queued"}
+
+
+@app.post("/api/quiz/validate")
+async def validate_quiz_route(payload: Dict[str, Any] = Body(...)):
+    quiz = payload.get("quiz")
+    if not isinstance(quiz, dict) or not isinstance(quiz.get("questions"), list):
+        raise HTTPException(status_code=400, detail="quiz.questions must be a list")
+    return validate_quiz(quiz)
+
+
+@app.get("/api/quiz/options")
+async def quiz_options():
+    return {
+        "templates": list_templates(),
+        "countdown_styles": list(COUNTDOWN_STYLES),
+        "reveal_styles": list(REVEAL_STYLES),
+        "transition_styles": list(TRANSITION_STYLES),
+        "formats": list(QUIZ_FORMATS),
+        "resolutions": list(QUIZ_RESOLUTIONS),
+        "fps": list(QUIZ_FPS),
+        "defaults": normalize_quiz_settings({}),
+        "music": [{"id": t["id"], "name": t["name"]} for t in BGMManager.get_tracks()],
+    }
+
+
+@app.get("/api/quiz/voices")
+async def quiz_voices():
+    return {"voices": await run_in_threadpool(list_quiz_voices)}
+
+
+@app.get("/api/quiz/templates/{template_id}/thumb")
+def quiz_template_thumb(template_id: str):
+    if template_id not in {t["id"] for t in list_templates()}:
+        raise HTTPException(status_code=404, detail="Template not found")
+    path = QUIZ_DIR / "_thumbs" / f"{template_id}_v1.jpg"
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        c = QuizComposer(QUIZ_SAMPLE, {"template": template_id, "format": "9:16"}, size=(270, 480))
+        seg = c.timeline["segments"][1]
+        c.render_frame(seg["phases"]["reveal"][0] + 0.8).save(path, quality=88)
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
+@app.get("/api/quiz/projects")
+async def list_quiz_projects():
+    return {"projects": HistoryManager.list_quiz_projects()}
+
+
+@app.post("/api/quiz/projects")
+async def save_quiz_project(payload: Dict[str, Any] = Body(...)):
+    quiz_id = payload.get("id")
+    if quiz_id:
+        _quiz_project_or_404(quiz_id)
+    quiz = payload.get("quiz")
+    if quiz is not None:
+        if not isinstance(quiz, dict) or not isinstance(quiz.get("questions"), list):
+            raise HTTPException(status_code=400, detail="quiz.questions must be a list")
+        quiz = validate_quiz(quiz)
+    raw = payload.get("raw_input") or ""
+    if not isinstance(raw, str) or len(raw) > 2_000_000:
+        raise HTTPException(status_code=400, detail="raw_input must be text under 2 MB")
+    return HistoryManager.save_quiz_project({
+        "id": quiz_id,
+        "title": payload.get("title") or (quiz or {}).get("title") or "Untitled quiz",
+        "raw_input": raw,
+        "quiz": quiz,
+        "settings": normalize_quiz_settings(payload.get("settings")),
+    })
+
+
+@app.get("/api/quiz/projects/{quiz_id}")
+async def get_quiz_project(quiz_id: str):
+    return _quiz_project_or_404(quiz_id)
+
+
+@app.delete("/api/quiz/projects/{quiz_id}")
+async def delete_quiz_project(quiz_id: str):
+    _quiz_project_or_404(quiz_id)
+    HistoryManager.delete_quiz_project(quiz_id)
+    shutil.rmtree(QUIZ_DIR / quiz_id, ignore_errors=True)
+    return {"status": "deleted"}
+
+
+@app.post("/api/quiz/projects/{quiz_id}/assets")
+async def upload_quiz_asset(quiz_id: str, file: UploadFile = File(...)):
+    _quiz_project_or_404(quiz_id)
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+        raise HTTPException(status_code=400, detail="Use a PNG, JPG or WEBP image")
+    data = await file.read(15 * 1024 * 1024 + 1)
+    if len(data) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Image is larger than 15 MB")
+    try:
+        from PIL import Image as PILImage
+        with PILImage.open(io.BytesIO(data)) as img:
+            img.verify()
+    except Exception:
+        raise HTTPException(status_code=400, detail="File is not a readable image")
+    name = f"{uuid.uuid4().hex}{ext}"
+    folder = QUIZ_DIR / quiz_id
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_bytes(data)
+    return {"name": name, "url": f"/api/quiz/projects/{quiz_id}/assets/{name}"}
+
+
+@app.get("/api/quiz/projects/{quiz_id}/assets/{name}")
+async def get_quiz_asset(quiz_id: str, name: str):
+    if not QUIZ_ID_RE.match(quiz_id) or not QUIZ_ASSET_RE.match(name):
+        raise HTTPException(status_code=404, detail="Asset not found")
+    path = QUIZ_DIR / quiz_id / name
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Asset not found")
+    return FileResponse(path)
+
+
+def _quiz_composer(quiz_id: str, quiz: Dict[str, Any], settings: Dict[str, Any], width: int):
+    norm = normalize_quiz_settings(settings)
+    fw, fh = quiz_frame_size(norm)
+    k = min(1.0, max(160, min(width, 1080)) / fw)
+    size = (max(2, int(fw * k)), max(2, int(fh * k)))
+    key = json.dumps([quiz_id, quiz, norm, size], sort_keys=True, default=str)
+    with QUIZ_COMPOSERS_LOCK:
+        composer = QUIZ_COMPOSERS.get(key)
+        if composer is None:
+            composer = QuizComposer(quiz, norm, QUIZ_DIR / quiz_id, None, size)
+            if len(QUIZ_COMPOSERS) >= 3:
+                QUIZ_COMPOSERS.pop(next(iter(QUIZ_COMPOSERS)))
+            QUIZ_COMPOSERS[key] = composer
+    return composer
+
+
+def _quiz_preview_input(quiz_id: str, payload: Dict[str, Any]):
+    project = _quiz_project_or_404(quiz_id)
+    quiz = payload.get("quiz") if isinstance(payload.get("quiz"), dict) else project["quiz"]
+    if not quiz or not isinstance(quiz.get("questions"), list) or not quiz["questions"]:
+        raise HTTPException(status_code=400, detail="Parse or add questions first")
+    settings = payload.get("settings") if isinstance(payload.get("settings"), dict) else project["settings"]
+    return quiz, settings
+
+
+@app.post("/api/quiz/projects/{quiz_id}/timeline")
+async def quiz_timeline(quiz_id: str, payload: Dict[str, Any] = Body(...)):
+    quiz, settings = _quiz_preview_input(quiz_id, payload)
+    norm = normalize_quiz_settings(settings)
+    w, h = quiz_frame_size(norm)
+    return {"timeline": build_quiz_timeline(quiz, norm), "width": w, "height": h}
+
+
+@app.post("/api/quiz/projects/{quiz_id}/frame")
+def quiz_frame(quiz_id: str, payload: Dict[str, Any] = Body(...)):
+    quiz, settings = _quiz_preview_input(quiz_id, payload)
+    try:
+        t = float(payload.get("t") or 0)
+        width = int(payload.get("width") or 540)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="t and width must be numbers")
+    composer = _quiz_composer(quiz_id, quiz, settings, width)
+    at = payload.get("at")
+    if isinstance(at, dict):
+        seg = next((s for s in composer.timeline["segments"] if s.get("index") == at.get("question")), None)
+        span = (seg or {}).get("phases", {}).get(at.get("phase") or "")
+        if span:
+            t = span[0] + float(at.get("offset") or 0)
+    with QUIZ_COMPOSERS_LOCK:
+        frame = composer.render_frame(t)
+    buf = io.BytesIO()
+    frame.save(buf, format="JPEG", quality=85)
+    return Response(content=buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+def _watch_quiz_render(job_id: str, proc: subprocess.Popen, job_spec: Dict[str, Any], job_file: Path):
+    result = None
+    error = None
+    for line in proc.stdout:
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        kind = event.pop("event", "")
+        if kind == "progress":
+            _set_quiz_job(job_id, status="running", **{k: v for k, v in event.items() if k in ("stage", "progress", "question", "total", "frame", "frames", "eta", "detail")})
+        elif kind == "done":
+            result = event
+        elif kind == "error":
+            error = event.get("message") or "Render failed"
+    proc.wait()
+    stderr_tail = (proc.stderr.read() or "")[-400:] if proc.stderr else ""
+    job_file.unlink(missing_ok=True)
+    with QUIZ_JOBS_LOCK:
+        job = QUIZ_JOBS.get(job_id) or {}
+        cancelled = job.get("status") == "cancelled"
+    if cancelled:
+        quiz_render_cleanup(job_spec)
+        return
+    if result:
+        export = {
+            "path": result["output"], "kind": "preview" if job_spec["preview"] else "export",
+            "created_at": time.time(), "duration": result["duration"], "width": result["width"], "height": result["height"],
+            "fps": result["fps"], "settings": job_spec["settings"], "warnings": result.get("warnings", []),
+        }
+        if not job_spec["preview"]:
+            HistoryManager.add_quiz_export(job_spec["quiz_id"], export)
+        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result=export)
+    else:
+        quiz_render_cleanup(job_spec)
+        _set_quiz_job(job_id, status="failed", stage="Render failed", error=error or stderr_tail.strip() or "Render process stopped")
+
+
+@app.post("/api/quiz/projects/{quiz_id}/render", status_code=202)
+async def start_quiz_render(quiz_id: str, payload: Dict[str, Any] = Body(default={})):
+    project = _quiz_project_or_404(quiz_id)
+    quiz = project["quiz"]
+    if not quiz or not quiz.get("questions"):
+        raise HTTPException(status_code=400, detail="Save a quiz with questions first")
+    bad = quiz_missing_answers(quiz)
+    if bad:
+        raise HTTPException(status_code=400, detail=f"Fix questions {', '.join(map(str, bad[:10]))}: each needs text, 2+ options and a correct answer")
+    preview = bool(payload.get("preview"))
+    with QUIZ_JOBS_LOCK:
+        if any(j.get("quiz_id") == quiz_id and j["kind"] == "render" and j["status"] in ("queued", "running") for j in QUIZ_JOBS.values()):
+            raise HTTPException(status_code=409, detail="A render is already running for this quiz")
+        job_id = uuid.uuid4().hex
+        QUIZ_JOBS[job_id] = {"job_id": job_id, "kind": "render", "quiz_id": quiz_id, "preview": preview, "status": "queued",
+                             "progress": 0, "stage": "Starting renderer", "question": 0, "total": len(quiz["questions"]), "created_at": time.time()}
+    settings = normalize_quiz_settings(project["settings"])
+    if preview:
+        out_path = QUIZ_DIR / quiz_id / "preview.mp4"
+    else:
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        out_path = OUTPUTS_DIR / "Quiz" / f"{sanitize_topic_filename(project['title']) or 'Quiz'}_{settings['format'].replace(':', 'x')}_{stamp}.mp4"
+    job_spec = {"quiz_id": quiz_id, "quiz": quiz, "settings": settings, "assets_dir": str(QUIZ_DIR / quiz_id),
+                "temp_dir": str(TEMP_DIR / f"quiz_{job_id}"), "out_path": str(out_path), "preview": preview}
+    job_file = TEMP_DIR / f"quiz_{job_id}.json"
+    job_file.write_text(json.dumps(job_spec, ensure_ascii=False), encoding="utf-8")
+    try:
+        proc = start_quiz_render_process(job_file)
+    except OSError as exc:
+        job_file.unlink(missing_ok=True)
+        _set_quiz_job(job_id, status="failed", error=str(exc))
+        raise HTTPException(status_code=500, detail=f"Could not start renderer: {exc}")
+    with QUIZ_JOBS_LOCK:
+        QUIZ_JOBS[job_id].update({"status": "running", "_proc": proc, "_spec": job_spec})
+    threading.Thread(target=_watch_quiz_render, args=(job_id, proc, job_spec, job_file), daemon=True).start()
+    return {"job_id": job_id, "status": "running"}
+
+
+@app.get("/api/quiz/jobs/{job_id}")
+async def get_quiz_job(job_id: str):
+    with QUIZ_JOBS_LOCK:
+        job = QUIZ_JOBS.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Quiz job not found")
+        return _public_quiz_job(job)
+
+
+@app.post("/api/quiz/jobs/{job_id}/cancel")
+async def cancel_quiz_job(job_id: str):
+    with QUIZ_JOBS_LOCK:
+        job = QUIZ_JOBS.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Quiz job not found")
+        if job["status"] not in ("queued", "running"):
+            return _public_quiz_job(job)
+        job.update({"status": "cancelled", "stage": "Cancelled"})
+        proc = job.get("_proc")
+    if proc is not None:
+        await run_in_threadpool(kill_quiz_render, proc)
+    return {"job_id": job_id, "status": "cancelled"}
+
+
+def _quiz_video_path(project: Dict[str, Any], kind: str, index: int) -> Path:
+    if kind == "preview":
+        path = QUIZ_DIR / project["id"] / "preview.mp4"
+    else:
+        exports = project["exports"]
+        if not exports or not -len(exports) <= index < len(exports):
+            raise HTTPException(status_code=404, detail="Export not found")
+        path = Path(exports[index]["path"])
+        if OUTPUTS_DIR.resolve() not in path.resolve().parents:
+            raise HTTPException(status_code=404, detail="Export not found")
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Video file is missing")
+    return path
+
+
+@app.get("/api/quiz/projects/{quiz_id}/video")
+async def get_quiz_video(quiz_id: str, kind: str = "export", i: int = -1):
+    path = _quiz_video_path(_quiz_project_or_404(quiz_id), kind, i)
+    return FileResponse(path, media_type="video/mp4", filename=path.name if kind == "export" else None)
+
+
+@app.post("/api/quiz/projects/{quiz_id}/open-folder")
+async def open_quiz_export_folder(quiz_id: str, i: int = -1):
+    path = _quiz_video_path(_quiz_project_or_404(quiz_id), "export", i)
+    if os.name != "nt":
+        raise HTTPException(status_code=501, detail="Open folder is only available on Windows")
+    subprocess.Popen(["explorer", "/select,", str(path.resolve())])
+    return {"status": "opened", "path": str(path)}
+
+
 @app.post("/api/clips/reburn")
-async def reburn_clip_subtitles(payload: Dict[str, Any] = Body(...)):
+def reburn_clip_subtitles(payload: Dict[str, Any] = Body(...)):
     """
     In-Browser Subtitle Editor Re-Burn Endpoint:
     Re-generates ASS subtitles with custom user-edited words & power colors,
@@ -3509,7 +3891,7 @@ async def start_custom_extract_job(payload: Dict[str, Any] = Body(...)):
 
 
 @app.post("/api/clips/custom-extract")
-async def extract_custom_clip(payload: Dict[str, Any] = Body(...)):
+def extract_custom_clip(payload: Dict[str, Any] = Body(...)):
     """
     Extracts a custom 9:16 vertical short from specified timestamps.
     Automatically formats subtitles, facial tracking, and BGM ducking!
@@ -3685,7 +4067,7 @@ async def extract_custom_clip(payload: Dict[str, Any] = Body(...)):
         transcript=full_text,
         archetype="curiosity",
     )
-    for suffix, cover_style in (("thumb_1", "editorial_premium"), ("thumb_2", "takeaway_card")):
+    for suffix, cover_style in (("thumb_1", "clean_bold"), ("thumb_2", "clean_box")):
         cover_variant = OUTPUTS_DIR / f"{Path(out_filename).stem}_{suffix}.jpg"
         try:
             TikTokThumbnailDesigner.create_tiktok_thumbnail(

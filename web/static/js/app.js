@@ -83,6 +83,7 @@ const I = {
   "target": `<path d="M128 24a104 104 0 1 0 0 208 104 104 0 0 0 0-208zm0 24a80 80 0 1 1 0 160 80 80 0 0 1 0-160zm0 32a48 48 0 1 0 0 96 48 48 0 0 0 0-96zm0 24a24 24 0 1 1 0 48 24 24 0 0 1 0-48z"/>`,
   "alert": `<path d="M128 24 8 232h240L128 24zm0 48 78 136H50l78-136zm-8 40v52h16v-52zm8 64a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"/>`,
   "sparkles": `<path d="M128 16 151 89l73 23-73 23-23 73-23-73-73-23 73-23zm80 144 10 32 32 10-32 10-10 32-10-32-32-10 32-10zm-144 8 8 24 24 8-24 8-8 24-8-24-24-8 24-8z"/>`,
+  "quiz": `<path d="M208 32H48a16 16 0 0 0-16 16v160a16 16 0 0 0 16 16h160a16 16 0 0 0 16-16V48a16 16 0 0 0-16-16zm-80 160a12 12 0 1 1 0-24 12 12 0 0 1 0 24zm8-46v2a8 8 0 0 1-16 0v-8a8 8 0 0 1 8-8 20 20 0 1 0-20-20 8 8 0 0 1-16 0 36 36 0 1 1 44 34z"/>`,
   "share": `<path d="M208 32a32 32 0 1 0 31 40l-94 50a32 32 0 1 0 0 12l94 50a32 32 0 1 0 8-17l-94-50a32 32 0 0 0 0-8l94-50a32 32 0 0 0-39-27z"/>`
 };
 
@@ -286,8 +287,12 @@ function drawShell() {
   const workingBadge = w ? `<span class="working" title="${w} working now"><i></i>${w} working</span>` : S.jobs.length ? `<span class="count">${S.jobs.length}</span>` : "";
 
   put($("#nav"),
+    `<h4><span>Clipping</span></h4>` +
     navItem("overview", navIc("home", "overview"), "Home") +
     navItem("library", navIc("film", "library"), "All videos", workingBadge) +
+    `<h4><span>Studios</span></h4>` +
+    navItem("quiz", ic("quiz"), "Quiz Studio") +
+    `<h4><span>Assistant</span></h4>` +
     navItem("chat", ic("bolt"), "AI Chat") +
     `<h4><span>Creators</span></h4>` +
     S.creators.map(c => navItem("c:" + c.id, `<span class="avatar">${esc(c.name.slice(0, 1).toUpperCase())}</span>`, c.name)).join("") +
@@ -325,9 +330,10 @@ function drawShell() {
     </div>`
   );
 
-  let title = { overview: "Home", library: "All videos", chat: "AI Chat", settings: "Settings" }[S.view] || "Creator Studio";
+  let title = { overview: "Home", library: "All videos", chat: "AI Chat", settings: "Settings", quiz: "Quiz Studio" }[S.view] || "Creator Studio";
   let sub = S.view === "overview" ? "Start a new clip or pick up where you left off." : "Every video you have clipped.";
   if (S.view === "chat") sub = "Brainstorm hooks, scripts, and clip ideas.";
+  if (S.view === "quiz") sub = "Turn a pasted quiz into an animated countdown video.";
   if (S.view === "settings") sub = "AI models, Google Drive, publishing, and storage.";
   if (S.view.startsWith("c:")) {
     const creator = S.creators.find(c => c.id === S.view.slice(2));
@@ -353,7 +359,7 @@ function drawShell() {
   put($("#actions"), act);
 }
 
-const ROUTES = { overview: "", library: "videos", chat: "chat", settings: "settings" };
+const ROUTES = { overview: "", library: "videos", chat: "chat", settings: "settings", quiz: "quiz" };
 function pathFor(v, tab) {
   if (v === "settings") return "/app/settings" + (tab ? "/" + tab : "");
   if (v.startsWith("c:")) return "/app/creator/" + encodeURIComponent(v.slice(2));
@@ -365,6 +371,7 @@ function routeFromPath(pathname) {
   if (path === "/" || path === "/app") return { view: "overview" };
   if (path === "/app/videos") return { view: "library" };
   if (path === "/app/chat") return { view: "chat" };
+  if (path === "/app/quiz") return { view: "quiz" };
 
   const settingsMatch = path.match(/^\/app\/settings(?:\/([^/]+))?$/);
   if (settingsMatch) {
@@ -407,6 +414,7 @@ function go(v, tab, { historyMode = "push" } = {}) {
   else if (v === "library") view.innerHTML = `<div id="jobs"></div>`;
   else if (v === "chat") view.innerHTML = `<div id="chatview"></div>`;
   else if (v === "settings") view.innerHTML = `<div id="sform"></div>`;
+  else if (v === "quiz") view.innerHTML = `<div id="quizview"></div>`;
   else if (v.startsWith("c:")) view.innerHTML = `<div id="creatorView"></div>`;
   else view.innerHTML = `<div id="add"></div><div id="jobs"></div>`;
 
@@ -414,6 +422,7 @@ function go(v, tab, { historyMode = "push" } = {}) {
 
   if (v === "settings") { SETTINGS_SIG = ""; drawSettings(); }
   else if (v === "chat") { CHAT_SIG = ""; drawChat(); }
+  else if (v === "quiz") openQuizStudio();
   render();
   $("#main").scrollTo(0, 0);
 }
@@ -658,7 +667,10 @@ function drawAdd(variant) {
                 <small class="setting-help">AI reads the whole clip transcript to craft engaging top captions; lengthy captions smoothly overlap the video.</small>
               </div>
               <select id="o_top_caption_style" style="min-width:210px" onchange="if(typeof updateComposerCaptionPreview==='function') updateComposerCaptionPreview();">
-                <option value="editorial_glass" selected>Editorial Glass Card (Gold)</option>
+                <option value="tiktok_box" selected>TikTok white box</option>
+                <option value="tiktok_dark">TikTok dark box</option>
+                <option value="tiktok_bold">Bold outline (all caps)</option>
+                <option value="editorial_glass">Editorial Glass Card (Gold)</option>
                 <option value="neon_cinema">Neon Cinema Card (Cyan)</option>
                 <option value="clean_light">Clean Editorial Light</option>
                 <option value="bold_impact">Bold Floating Text</option>
@@ -2406,6 +2418,9 @@ function openClip(jid, cid) {
             </label>
             <label class="f">Top Caption Style
               <select id="ed_top_caption_style">
+                <option value="tiktok_box" ${c.top_caption_style === "tiktok_box" ? "selected" : ""}>TikTok white box</option>
+                <option value="tiktok_dark" ${c.top_caption_style === "tiktok_dark" ? "selected" : ""}>TikTok dark box</option>
+                <option value="tiktok_bold" ${c.top_caption_style === "tiktok_bold" ? "selected" : ""}>Bold outline (all caps)</option>
                 <option value="editorial_glass" ${(c.top_caption_style || "editorial_glass") === "editorial_glass" ? "selected" : ""}>Editorial Glass Card (Gold)</option>
                 <option value="neon_cinema" ${c.top_caption_style === "neon_cinema" ? "selected" : ""}>Neon Cinema Card (Cyan)</option>
                 <option value="clean_light" ${c.top_caption_style === "clean_light" ? "selected" : ""}>Clean Editorial Light</option>
@@ -5587,6 +5602,7 @@ document.addEventListener("click", async e => {
   const a = b.dataset.act, d = b.dataset;
 
   if (a === "go") { go(d.v, d.tab); return; }
+  if (a.startsWith("qz-")) { quizAction(a, d, b, e); return; }
   if (a === "newcreator") { openCreateCreatorDialog(); return; }
   if (a === "bell") { toast("ClipForge Studio active. GPU NVENC engine and offline Ollama AI operational.", "ok", "System Status"); return; }
   if (a === "collapse") { $("#app").classList.toggle("mini"); return; }

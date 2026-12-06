@@ -1,0 +1,159 @@
+import subprocess
+import wave
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+
+from core.config import FFMPEG_PATH
+
+SR = 32000
+
+
+def _env(n: int, attack: float, decay: float) -> np.ndarray:
+    t = np.arange(n) / SR
+    return np.minimum(1.0, t / max(attack, 1e-4)) * np.exp(-t / decay)
+
+
+def _tone(freq: float, dur: float, decay: float, harmonics=(1.0, 0.3)) -> np.ndarray:
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    sig = sum(a * np.sin(2 * np.pi * freq * (i + 1) * t) for i, a in enumerate(harmonics))
+    return (sig * _env(n, 0.004, decay)).astype(np.float32)
+
+
+def sfx_bank() -> Dict[str, np.ndarray]:
+    rnd = np.random.default_rng(7)
+    reveal = np.zeros(int(SR * 0.9), dtype=np.float32)
+    for k, f in enumerate((523.25, 659.25, 783.99, 1046.5)):
+        note = _tone(f, 0.6, 0.25, (1.0, 0.35, 0.1))
+        start = int(SR * 0.07 * k)
+        reveal[start:start + len(note)] += note * 0.5
+    n = int(SR * 0.4)
+    noise = rnd.standard_normal(n).astype(np.float32)
+    smooth = np.convolve(noise, np.ones(24) / 24, mode="same")
+    whoosh = (smooth * np.sin(np.linspace(0, np.pi, n)) ** 2 * 2.2).astype(np.float32)
+    intro = sum(_tone(f, 1.6, 0.7, (1.0, 0.2)) for f in (261.63, 329.63, 392.0)) * 0.3
+    return {
+        "tick": _tone(1300, 0.06, 0.012, (1.0, 0.2)) * 0.6,
+        "tick_urgent": _tone(1900, 0.09, 0.02, (1.0, 0.4)) * 0.8,
+        "reveal": reveal,
+        "whoosh": whoosh,
+        "intro": intro.astype(np.float32),
+    }
+
+
+def decode(path: Path) -> np.ndarray:
+    proc = subprocess.run(
+        [FFMPEG_PATH, "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
+        capture_output=True, timeout=300, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"Could not decode audio {Path(path).name}")
+    return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+
+
+def wav_duration(path: Path) -> float:
+    with wave.open(str(path), "rb") as w:
+        return w.getnframes() / float(w.getframerate())
+
+
+def narration_lines(quiz: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str, str]:
+    v = settings["voice"]
+    lines: Dict[str, str] = {}
+    if not v["enabled"]:
+        return lines
+    if settings["timing"]["intro"] > 0:
+        lines["intro"] = f"{settings['intro_title'] or quiz.get('title') or ''}. {settings['intro_subtitle']}".strip(". ")
+    for i, q in enumerate(quiz.get("questions") or []):
+        if v["read_question"]:
+            lines[f"q{i}"] = f"Question {i + 1}. {q.get('question', '')}"
+        ans = next((o for o in q.get("options") or [] if o["id"] == q.get("correctAnswer")), None)
+        if v["read_answer"] and ans:
+            lines[f"a{i}"] = f"The answer is {ans['id']}. {ans['text']}."
+        if v["read_explanation"] and settings["show_explanation"] and (q.get("explanation") or "").strip():
+            lines[f"e{i}"] = q["explanation"]
+    if settings["timing"]["outro"] > 0:
+        lines["outro"] = f"{settings['outro_title']}. {settings['outro_subtitle']} {settings['outro_cta']}".strip()
+    return {k: t for k, t in lines.items() if t.strip()}
+
+
+def audio_events(timeline: Dict[str, Any], settings: Dict[str, Any], narration: Dict[str, Path]) -> List[Tuple[float, str, float]]:
+    a = settings["audio"]
+    sfx_gain = a["sfx_volume"] if a["sfx"] else 0.0
+    events: List[Tuple[float, str, float]] = []
+    for seg in timeline["segments"]:
+        if seg["kind"] == "intro":
+            events.append((seg["start"], "sfx:intro", sfx_gain))
+            if "intro" in narration:
+                events.append((seg["start"] + 0.3, "voice:intro", 1.0))
+        elif seg["kind"] == "outro":
+            events.append((seg["start"], "sfx:reveal", sfx_gain * 0.7))
+            if "outro" in narration:
+                events.append((seg["start"] + 0.3, "voice:outro", 1.0))
+        else:
+            i = seg["index"]
+            P = seg["phases"]
+            events.append((seg["start"], "sfx:whoosh", sfx_gain * 0.6))
+            if f"q{i}" in narration:
+                events.append((seg["start"] + 0.15, f"voice:q{i}", 1.0))
+            cs, ce = P["countdown"]
+            if a["tick"]:
+                n = int(round(ce - cs))
+                for k in range(n):
+                    remaining = n - k
+                    events.append((cs + k, "sfx:tick_urgent" if remaining <= 3 else "sfx:tick", sfx_gain))
+            events.append((P["reveal"][0], "sfx:reveal", sfx_gain))
+            if f"a{i}" in narration:
+                events.append((P["reveal"][0] + 0.25, f"voice:a{i}", 1.0))
+            if P["explanation"] and f"e{i}" in narration:
+                events.append((P["explanation"][0] + 0.2, f"voice:e{i}", 1.0))
+    return [e for e in events if e[2] > 0]
+
+
+def mix(timeline: Dict[str, Any], settings: Dict[str, Any], narration: Dict[str, Path], out_wav: Path,
+        music_path: Optional[Path] = None) -> Dict[str, Any]:
+    total = int(np.ceil(timeline["duration"] * SR)) + 1
+    track = np.zeros(total, dtype=np.float32)
+    voice_mask = np.zeros(total, dtype=np.float32)
+    bank = sfx_bank()
+    voice_cache: Dict[str, np.ndarray] = {}
+    vol = settings["voice"]["volume"]
+    for start, name, gain in audio_events(timeline, settings, narration):
+        kind, key = name.split(":", 1)
+        if kind == "voice":
+            if key not in voice_cache:
+                voice_cache[key] = decode(narration[key])
+            clip = voice_cache[key] * vol
+        else:
+            clip = bank[key] * gain
+        s0 = int(round(start * SR))
+        if s0 >= total:
+            continue
+        clip = clip[: total - s0]
+        track[s0:s0 + len(clip)] += clip
+        if kind == "voice":
+            voice_mask[s0:s0 + len(clip)] = 1.0
+    if music_path is not None and settings["audio"]["music_volume"] > 0:
+        music = decode(music_path)
+        if len(music):
+            reps = int(np.ceil(total / len(music)))
+            music = np.tile(music, reps)[:total] * settings["audio"]["music_volume"]
+            duck = np.convolve(voice_mask, np.ones(int(SR * 0.25)) / int(SR * 0.25), mode="same")
+            music *= 1 - 0.6 * np.clip(duck, 0, 1)
+            fade_in = min(total, SR)
+            music[:fade_in] *= np.linspace(0, 1, fade_in)
+            fade_out = min(total, SR * 2)
+            music[-fade_out:] *= np.linspace(1, 0, fade_out)
+            track += music
+    peak = float(np.max(np.abs(track))) if total else 0.0
+    if peak > 0.98:
+        track *= 0.98 / peak
+    pcm = (np.clip(track, -1, 1) * 32767).astype(np.int16)
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(out_wav), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(pcm.tobytes())
+    return {"samples": total, "peak": peak}
