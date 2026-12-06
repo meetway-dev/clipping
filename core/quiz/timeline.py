@@ -27,7 +27,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "outro": 5.0,
     },
     "voice": {
-        "enabled": False,
+        "enabled": True,
         "voice": "",
         "rate": 1.0,
         "volume": 1.0,

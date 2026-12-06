@@ -3,6 +3,8 @@ import re
 import unicodedata
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from .cleaner import clean_quiz_text
+
 logger = logging.getLogger("ClipForge.QuizParser")
 
 LETTERS = "ABCDEF"
@@ -342,7 +344,7 @@ def parse_quiz_text(
     llm: Optional[Callable[[str], Any]] = default_llm,
     progress: Optional[Callable[[int, int], None]] = None,
 ) -> Dict[str, Any]:
-    text = str(text or "")
+    text, cleanup = clean_quiz_text(str(text or ""))
     title, blocks = _tokenize(text)
     questions: List[Dict[str, Any]] = []
     notes: List[str] = []
@@ -376,5 +378,6 @@ def parse_quiz_text(
         "questions": questions,
     })
     quiz["notes"] = notes
+    quiz["cleanup"] = cleanup
     quiz["llm_blocks"] = len(pending)
     return quiz

@@ -37,3 +37,6 @@ Thumbs.db
 outputs/
 .claude/settings.local.json
 .claude/backup-*/
+
+# Downloaded TTS models
+assets/models/

@@ -14,6 +14,7 @@ except Exception:
 
 import html
 import uuid
+import hashlib
 import shutil
 import threading
 import io
@@ -62,6 +63,7 @@ from core.thumbnail_designer import TikTokThumbnailDesigner
 from core.ai_engine import AIEngineError, MultiModelAIEngine, PROCESSING_MODES
 from core.config import QUIZ_DIR
 from core.quiz.parser import parse_quiz_text, validate_quiz
+from core.quiz.cleaner import clean_quiz_text
 from core.quiz.timeline import (
     FORMATS as QUIZ_FORMATS, RESOLUTIONS as QUIZ_RESOLUTIONS, FPS_CHOICES as QUIZ_FPS,
     build_timeline as build_quiz_timeline, frame_size as quiz_frame_size, normalize_settings as normalize_quiz_settings,
@@ -72,10 +74,10 @@ from core.quiz.render import (
     cleanup as quiz_render_cleanup, kill_tree as kill_quiz_render, missing_answers as quiz_missing_answers,
     start_process as start_quiz_render_process,
 )
-from core.quiz.tts import list_voices as list_quiz_voices
+from core.quiz.tts import list_voices as list_quiz_voices, preview as preview_quiz_voice, warm as warm_quiz_voice
 
 # Initialize FastAPI Application
-app = FastAPI(title="ClipForge AI Studio", version="1.1.0")
+app = FastAPI(title="Hookline Studio", version="1.1.0")
 
 @app.on_event("startup")
 async def startup_event():
@@ -1232,7 +1234,7 @@ async def bulk_delete(payload: Dict[str, Any] = Body(...)):
             deleted_clips += 1
     return {"videos": deleted_vids, "clips": deleted_clips}
 
-def package_clips_into_zip(zf: zipfile.ZipFile, clips: List[Dict[str, Any]], session_title: str = "ClipForge Session"):
+def package_clips_into_zip(zf: zipfile.ZipFile, clips: List[Dict[str, Any]], session_title: str = "Hookline Session"):
     """
     Packages clips into a clean multi-folder structure:
     Every clip gets its own dedicated topic folder containing:
@@ -1394,7 +1396,7 @@ async def get_clips_zip(ids: Optional[str] = None):
                     
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        package_clips_into_zip(zf, target_clips, session_title="ClipForge Clips")
+        package_clips_into_zip(zf, target_clips, session_title="Hookline Clips")
             
     buf.seek(0)
     return Response(
@@ -1559,7 +1561,7 @@ async def ai_chat_endpoint(payload: Dict[str, Any] = Body(...)):
 
     youtube_url = str(payload.get("youtube_url", "") or "").strip()
     system_prompt = str(payload.get("system_prompt", "") or "").strip() or (
-        "You are ClipForge AI, an expert short-form video strategist, viral hook writer, "
+        "You are Hookline AI, an expert short-form video strategist, viral hook writer, "
         "and podcast clip researcher. Give concrete, actionable, timestamped advice."
     )
 
@@ -2093,7 +2095,7 @@ p { color:#A89F91; line-height:1.5; }
 <body>
 <div class="card">
   <h2>⚡ Google Drive Connected!</h2>
-  <p>Your ClipForge Studio is now connected to Google Drive. You can close this window and start uploading your clips directly to Drive for mobile TikTok posting!</p>
+  <p>Your Hookline Studio is now connected to Google Drive. You can close this window and start uploading your clips directly to Drive for mobile TikTok posting!</p>
   <a href="/app" class="btn" onclick="if(window.opener){window.opener.postMessage('gdrive_connected','*');window.close();return false;}">Return to Studio</a>
 </div>
 <script>
@@ -3377,6 +3379,15 @@ async def start_quiz_parse(payload: Dict[str, Any] = Body(...)):
     return {"job_id": job_id, "status": "queued"}
 
 
+@app.post("/api/quiz/clean")
+async def clean_quiz_route(payload: Dict[str, Any] = Body(...)):
+    text = payload.get("text")
+    if not isinstance(text, str) or len(text) > 2_000_000:
+        raise HTTPException(status_code=400, detail="text must be under 2 MB")
+    cleaned, changes = clean_quiz_text(text)
+    return {"text": cleaned, "changes": changes, "changed": cleaned.strip() != text.strip()}
+
+
 @app.post("/api/quiz/validate")
 async def validate_quiz_route(payload: Dict[str, Any] = Body(...)):
     quiz = payload.get("quiz")
@@ -3402,7 +3413,35 @@ async def quiz_options():
 
 @app.get("/api/quiz/voices")
 async def quiz_voices():
+    threading.Thread(target=warm_quiz_voice, daemon=True).start()
     return {"voices": await run_in_threadpool(list_quiz_voices)}
+
+
+QUIZ_VOICE_LOCK = threading.Lock()
+QUIZ_VOICE_SAMPLE = "Question one. Which planet is known as the Red Planet? The answer is B. Mars."
+
+
+@app.post("/api/quiz/voices/preview")
+def quiz_voice_preview(payload: Dict[str, Any] = Body(...)):
+    voice = str(payload.get("voice") or "")
+    if len(voice) > 300:
+        raise HTTPException(status_code=400, detail="Invalid voice")
+    try:
+        rate = min(2.0, max(0.5, float(payload.get("rate") or 1.0)))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid rate")
+    key = hashlib.sha1(json.dumps([voice, rate, QUIZ_VOICE_SAMPLE]).encode("utf-8")).hexdigest()[:20]
+    path = QUIZ_DIR / "_voices" / f"{key}.wav"
+    with QUIZ_VOICE_LOCK:
+        if not path.is_file():
+            part = path.with_suffix(".part.wav")
+            try:
+                preview_quiz_voice(voice, rate, str(part), QUIZ_VOICE_SAMPLE)
+                os.replace(part, path)
+            except Exception as e:
+                part.unlink(missing_ok=True)
+                raise HTTPException(status_code=500, detail=f"Voice preview failed: {e}")
+    return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "max-age=3600"})
 
 
 @app.get("/api/quiz/templates/{template_id}/thumb")
@@ -4333,11 +4372,11 @@ if __name__ == "__main__":
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_check:
         server_check.settimeout(0.25)
         if server_check.connect_ex(("127.0.0.1", 8000)) == 0:
-            print("ClipForge is already running at http://127.0.0.1:8000; not starting a duplicate server.")
+            print("Hookline is already running at http://127.0.0.1:8000; not starting a duplicate server.")
             sys.exit(0)
 
     print("\n" + "=" * 60)
-    print("  ClipForge AI Studio is starting up!")
+    print("  Hookline Studio is starting up!")
     print("  Open your browser at: http://localhost:8000")
     print("=" * 60 + "\n")
     uvicorn.run("app:app", host="127.0.0.1", port=8000, reload=False)

@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from .templates import (
     GREEN, Ctx, clamp, contain, draw_check, ease_back, ease_in, ease_out, get_template, load_font, make_glow,
-    paste, FONT_FILES, font_path_for,
+    paste, particles, FONT_FILES, font_path_for,
 )
 from .timeline import (
     build_timeline, countdown_fraction, countdown_value, frame_size, normalize_settings, segment_at,
@@ -169,6 +169,21 @@ class QuizComposer:
             self._cache[key] = img.resize((size, size), Image.LANCZOS)
         return self._cache[key]
 
+    def _confetti(self, frame: Image.Image, cx: float, cy: float, cw: float, ch: float, rp: float, seed: int):
+        s = self.ctx.s
+        d = ImageDraw.Draw(frame, "RGBA")
+        colors = (GREEN, self.tpl.accent, self.tpl.accent2, (250, 204, 21), (236, 72, 153), (255, 255, 255))
+        fade = 1 - clamp((rp - 1.1) / 0.7)
+        for n, (x, y, z, vx, ph) in enumerate(particles(900 + seed, 72)):
+            ang = (x - 0.5) * math.pi * 1.6 - math.pi / 2
+            speed = (380 + 620 * y) * s
+            px = cx + (x - 0.5) * cw * 0.8 + math.cos(ang) * speed * rp
+            py = cy + math.sin(ang) * speed * rp + 900 * s * rp * rp
+            r = (6 + 9 * z) * s
+            spin = ph * 6 + rp * 9
+            w2, h2 = r, r * abs(math.cos(spin)) * 0.6 + 1
+            d.rectangle((px - w2, py - h2, px + w2, py + h2), fill=colors[n % len(colors)] + (int(255 * fade),))
+
     def _text_img(self, text: str, key: str, size: float, color) -> Image.Image:
         ck = ("txt", text, key, int(size), color)
         if ck not in self._cache:
@@ -292,6 +307,10 @@ class QuizComposer:
                 alpha = clamp(cp * 2)
                 ox = (1 - ease_out(cp)) * self.w * 0.5 * (1 if j % 2 == 0 else -1)
             img = data["cards"][j]["normal"]
+            if mode == "wipe" and cp < 1:
+                cut = max(1, int(img.width * ease_out(cp)))
+                ox = -(img.width - cut) / 2
+                img = img.crop((0, 0, cut, img.height))
             is_correct = o["id"] == correct_id
             if revealed and is_correct and data["cards"][j]["correct"] is not None:
                 img = data["cards"][j]["correct"]
@@ -305,6 +324,8 @@ class QuizComposer:
                     glow = self._glow(i, j, img)
                     self._put(frame, glow, cx + ox, cy + oy, alpha * (0.6 + 0.4 * math.sin(rp * 4) ** 2), scale)
                 self._put(frame, img, cx + ox, cy + oy, alpha, scale)
+                if rstyle == "confetti" and rp < 1.8:
+                    self._confetti(frame, cx + ox + dx, cy + oy, cw, ch, rp, i * 10 + j)
                 if rstyle == "stamp":
                     sp = clamp(rp / 0.35)
                     stamp = self._stamp(int(ch * 0.9))

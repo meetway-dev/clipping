@@ -859,7 +859,7 @@ class SubtitleGenerator:
         card_pad_r = 26
         text_left_px = card_side_margin + card_pad_l + card_rail_w + 10
         header = f"""[Script Info]
-Title: ClipForge Viral Subtitles
+Title: Hookline Subtitles
 ScriptType: v4.00+
 WrapStyle: 0
 ScaledBorderAndShadow: yes

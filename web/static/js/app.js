@@ -320,7 +320,7 @@ function drawShell() {
     </button>` : "") +
     `<div class="me">
       <button class="me-btn" data-act="go" data-v="settings">
-        <span class="avatar" style="background:#FF8B33;color:#1E1612;font-weight:800">CF</span>
+        <span class="avatar" style="background:#C5F23A;color:#101311;font-weight:800">HL</span>
         <span class="who">
           <b>Settings</b>
           <span>AI Engine, Pipeline, Apps</span>
@@ -682,39 +682,39 @@ function drawAdd(variant) {
           <div class="ob wide options-gallery opt-panel" data-panel="frame">
             <div class="ot" style="display:flex;justify-content:space-between;align-items:center">
               <span>Camera layout & framing</span>
-              <span style="font-size:11.5px;font-weight:400;color:var(--frame-dim)">Opus Clip & Submagic Framing</span>
+              <span style="font-size:11.5px;font-weight:400;color:var(--soft-text)">Opus Clip & Submagic Framing</span>
             </div>
             <input type="hidden" id="o_layout" value="gameplay">
             <div class="tiles-layout" role="group">
               <button type="button" class="tile-o" data-seg="o_layout" data-v="fit_canvas" aria-pressed="false">
                 <span class="lay-prev fit"><span class="ph"><i></i></span></span>
                 <b>Fit Full Video</b>
-                <span style="font-size:10.5px;color:var(--frame-dim);margin-top:-2px">Top Hook + Captions (Uncropped)</span>
+                <span style="font-size:10.5px;color:var(--soft-text);margin-top:-2px">Top Hook + Captions (Uncropped)</span>
               </button>
               <button type="button" class="tile-o" data-seg="o_layout" data-v="face_center" aria-pressed="false">
                 <span class="lay-prev face"><span class="ph"><i></i></span></span>
                 <b>Smart Face Center</b>
-                <span style="font-size:10.5px;color:var(--frame-dim);margin-top:-2px">Dead-Center Face Lock</span>
+                <span style="font-size:10.5px;color:var(--soft-text);margin-top:-2px">Dead-Center Face Lock</span>
               </button>
               <button type="button" class="tile-o" data-seg="o_layout" data-v="gameplay" aria-pressed="true">
                 <span class="lay-prev"><span class="ph"><i style="left:2px;right:2px;height:18px"></i></span></span>
                 <b>Speaker Track</b>
-                <span style="font-size:10.5px;color:var(--frame-dim);margin-top:-2px">YuNet 0.25s Whip Cut</span>
+                <span style="font-size:10.5px;color:var(--soft-text);margin-top:-2px">YuNet 0.25s Whip Cut</span>
               </button>
               <button type="button" class="tile-o" data-seg="o_layout" data-v="split" aria-pressed="false">
                 <span class="lay-prev split"><span class="ph"><i></i></span></span>
                 <b>Split Screen</b>
-                <span style="font-size:10.5px;color:var(--frame-dim);margin-top:-2px">Host + Guest Stack</span>
+                <span style="font-size:10.5px;color:var(--soft-text);margin-top:-2px">Host + Guest Stack</span>
               </button>
               <button type="button" class="tile-o" data-seg="o_layout" data-v="blur" aria-pressed="false">
                 <span class="lay-prev"><span class="ph"><i></i></span></span>
                 <b>Blurred Fill</b>
-                <span style="font-size:10.5px;color:var(--frame-dim);margin-top:-2px">Classic Ambience</span>
+                <span style="font-size:10.5px;color:var(--soft-text);margin-top:-2px">Classic Ambience</span>
               </button>
               <button type="button" class="tile-o" data-seg="o_layout" data-v="crop" aria-pressed="false">
                 <span class="lay-prev crop"><span class="ph"><i style="top:0;height:100%;transform:none"></i></span></span>
                 <b>Center Crop</b>
-                <span style="font-size:10.5px;color:var(--frame-dim);margin-top:-2px">Direct 9:16 Full Cut</span>
+                <span style="font-size:10.5px;color:var(--soft-text);margin-top:-2px">Direct 9:16 Full Cut</span>
               </button>
             </div>
 
@@ -724,11 +724,11 @@ function drawAdd(variant) {
               <div class="fit-opt-card">
               <div style="display:flex;justify-content:space-between;align-items:center">
                 <span style="font-size:12.5px;font-weight:700;color:var(--text)">Canvas Spacing & Layout Distribution</span>
-                <span id="o_top_space_val" style="font-size:13px;font-weight:800;color:var(--brand)">450px Top Spacing</span>
+                <span id="o_top_space_val" style="font-size:13px;font-weight:800;color:var(--brand-text)">450px Top Spacing</span>
               </div>
               
               <div class="preset-row">
-                <span style="font-size:11px;color:var(--frame-dim);align-self:center">Presets:</span>
+                <span style="font-size:11px;color:var(--soft-text);align-self:center">Presets:</span>
                 <button type="button" class="preset-btn" data-act="settopspace" data-val="450">450px (Balanced)</button>
                 <button type="button" class="preset-btn" data-act="settopspace" data-val="320">320px (Hook Compact)</button>
                 <button type="button" class="preset-btn" data-act="settopspace" data-val="550">550px (Spacious Hook)</button>
@@ -736,22 +736,22 @@ function drawAdd(variant) {
               </div>
 
               <div style="display:flex;gap:12px;align-items:center">
-                <span style="font-size:11px;color:var(--frame-dim)">Compact (150px)</span>
+                <span style="font-size:11px;color:var(--soft-text)">Compact (150px)</span>
                 <input type="range" id="o_top_space" min="150" max="800" step="10" value="450" style="flex:1"
                   oninput="document.getElementById('o_top_space_val').textContent = this.value + 'px Top Spacing'">
-                <span style="font-size:11px;color:var(--frame-dim)">Spacious (800px)</span>
+                <span style="font-size:11px;color:var(--soft-text)">Spacious (800px)</span>
               </div>
 
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px">
                 <label class="f" style="margin:0">
                   <span class="ot" style="margin:0 0 4px">Background canvas style</span>
                   <select id="o_canvas_bg">
-                    <option value="solid_black" selected>Studio Black (#0E0C0A) — 100% Solid Clean</option>
+                    <option value="solid_black" selected>Studio Black (#0B0D0C) — 100% Solid Clean</option>
                     <option value="heavy_blur">Ultra-Heavy Ambient Blur (100% Vignette)</option>
                   </select>
                 </label>
-                <div style="font-size:11.5px;color:var(--frame-dim);line-height:1.45;padding:4px 0">
-                  <b style="color:var(--brand)">✨ Layout Benefits:</b> 100% uncropped widescreen video (zero side crop!). Bold Topic Hook sits in top canvas; Submagic captions sit in bottom canvas.
+                <div style="font-size:11.5px;color:var(--soft-text);line-height:1.45;padding:4px 0">
+                  <b style="color:var(--brand-text)">✨ Layout Benefits:</b> 100% uncropped widescreen video (zero side crop!). Bold Topic Hook sits in top canvas; Submagic captions sit in bottom canvas.
                 </div>
               </div>
               </div>
@@ -824,7 +824,7 @@ function drawAdd(variant) {
                         <span class="tt-search">🔍</span>
                       </div>
                       <div class="tt-right-actions">
-                        <div class="tt-action-btn"><div class="tt-avatar"><img src="/brand/logo.svg" alt=""><span>+</span></div></div>
+                        <div class="tt-action-btn"><div class="tt-avatar"><img src="/brand/logo.svg?v=5" alt=""><span>+</span></div></div>
                         <div class="tt-action-btn"><span class="tt-icon">❤️</span><span class="tt-count">248.5K</span></div>
                         <div class="tt-action-btn"><span class="tt-icon">💬</span><span class="tt-count">1,842</span></div>
                         <div class="tt-action-btn"><span class="tt-icon">🔖</span><span class="tt-count">42.1K</span></div>
@@ -832,9 +832,9 @@ function drawAdd(variant) {
                         <div class="tt-action-btn disc"><div class="tt-disc"><span>🎵</span></div></div>
                       </div>
                       <div class="tt-bottom-meta">
-                        <div class="tt-creator-tag">@creator <span class="tt-verified">✓</span> • ClipForge Studio</div>
+                        <div class="tt-creator-tag">@creator <span class="tt-verified">✓</span> • Hookline</div>
                         <div class="tt-caption-text">Watch how smart 9:16 safe area padding preserves full widescreen content! 🚀 #viral #podcast #shorts #fyp</div>
-                        <div class="tt-sound-bar"><span>🎵</span> <marquee scrollamount="3">original sound - ClipForge Studio High Retention Voice</marquee></div>
+                        <div class="tt-sound-bar"><span>🎵</span> <marquee scrollamount="3">original sound - Hookline</marquee></div>
                       </div>
                     </div>
 
@@ -968,7 +968,7 @@ function drawAdd(variant) {
                   <div class="telemetry-card" id="composerTelemetry">
                     <div class="telem-header-row">
                       <div style="display:flex;align-items:center;gap:6px">
-                        <span style="font-size:12px;color:var(--brand)">📐</span>
+                        <span style="font-size:12px;color:var(--brand-text)">📐</span>
                         <span class="telem-title">Framing & Retention Telemetry</span>
                       </div>
                       <span class="telem-badge-opt standard" id="o_fov_status_badge">Standard 9:16 Crop</span>
@@ -982,7 +982,7 @@ function drawAdd(variant) {
                     <div class="telem-metrics-grid">
                       <div class="telem-metric-item">
                         <span class="telem-k">Active Canvas</span>
-                        <span class="telem-v" id="o_active_area_val"><strong style="color:var(--brand)">100%</strong> (1920px)</span>
+                        <span class="telem-v" id="o_active_area_val"><strong style="color:var(--brand-text)">100%</strong> (1920px)</span>
                       </div>
                       <div class="telem-metric-item">
                         <span class="telem-k">Widescreen Kept</span>
@@ -1002,7 +1002,7 @@ function drawAdd(variant) {
                   <!-- Interactive Tip on Widescreen Preservation -->
                   <div class="pad-explanation-box">
                     <div style="font-size:12px;font-weight:800;color:var(--brand-ink);display:flex;align-items:center;gap:6px">
-                      <span style="color:var(--brand);font-size:14px">💡</span> Why Safe Area Padding Helps
+                      <span style="color:var(--brand-text);font-size:14px">💡</span> Why Safe Area Padding Helps
                     </div>
                     <div id="composerPaddingExplanation" style="font-size:11.5px;color:var(--dim);line-height:1.48;margin-top:5px"></div>
                   </div>
@@ -1208,9 +1208,9 @@ function drawAtt() {
         </div>
         <div class="tx">
           <b>${esc(l.title || "YouTube Podcast")}</b>
-          <span>${esc(l.uploader || "YouTube Video")} · <b style="color:var(--brand)">AI Research &amp; Verification Ready</b></span>
+          <span>${esc(l.uploader || "YouTube Video")} · <b style="color:var(--brand-text)">AI Research &amp; Verification Ready</b></span>
           <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
-            <button type="button" class="btn sm" data-act="ytresearch" style="background:rgba(255,139,51,0.14);color:var(--brand);border:1px solid rgba(255,139,51,0.35)">${ic("bolt")} Research Viral Clips (AI)</button>
+            <button type="button" class="btn sm" data-act="ytresearch" style="background:rgba(132, 184, 18,0.14);color:var(--brand-text);border:1px solid rgba(132, 184, 18,0.35)">${ic("bolt")} Research Viral Clips (AI)</button>
             <button type="button" class="btn sm" data-act="openytchat">Ask in AI Chat</button>
           </div>
         </div>
@@ -1222,10 +1222,10 @@ function drawAtt() {
     const f = DRAFT.file;
     box.innerHTML = `
       <div class="lp">
-        <div class="th" style="background:#332014;display:grid;place-items:center;color:#FFB27A">${ic("film")}</div>
+        <div class="th" style="background:#222523;display:grid;place-items:center;color:#D2F466">${ic("film")}</div>
         <div class="tx">
           <b>${esc(f.name)}</b>
-          <span>${(f.size / (1024 * 1024)).toFixed(1)} MB · <b style="color:var(--brand)">AI Research &amp; Verification Ready</b></span>
+          <span>${(f.size / (1024 * 1024)).toFixed(1)} MB · <b style="color:var(--brand-text)">AI Research &amp; Verification Ready</b></span>
         </div>
         <span class="ok">${ic("check")}Ready</span>
         <button type="button" class="rm" data-act="clearfile">${ic("x")}</button>
@@ -1323,10 +1323,10 @@ function jobHtml(j) {
 
   if (isFailed) {
     return `
-    <section class="job" data-job="${j.id}" style="border:1px solid #FF3B30;background:#181111">
+    <section class="job" data-job="${j.id}" style="border:1px solid #FF3B30;background:#111412">
       <div class="job-head">
         <div class="jt">
-          <span class="jthumb" style="background:#331414;color:#FF453A">${ic("trash")}</span>
+          <span class="jthumb" style="background:#1B1E1C;color:#FF453A">${ic("trash")}</span>
           <div>
             <h3 style="color:#FF453A">${esc(j.title || "Video Processing Error")}</h3>
             <p class="sub" style="color:#FF6961">${esc(j.stage || j.error || "An error occurred during clipping")}</p>
@@ -1518,9 +1518,9 @@ function drawJobs() {
   if (!S.jobs.length) {
     root.innerHTML = `
       <div class="empty">
-        <img src="/brand/favicon.svg" alt="">
+        <img src="/brand/favicon.svg?v=5" alt="">
         <b>No videos yet</b>
-        Paste a YouTube podcast link above or drop a video file. ClipForge will detect viral moments and render 9:16 shorts.
+        Paste a YouTube podcast link above or drop a video file. Hookline will detect viral moments and render 9:16 shorts.
       </div>`;
     return;
   }
@@ -1663,7 +1663,7 @@ function updateComposerPaddingPreview(topVal, bottomVal) {
     if (tagBottom) tagBottom.innerHTML = `<span class="tag-dot"></span>Bottom Safe Area: ${bottomVal}% (${botPx}px)`;
   }
 
-  if (activeAreaVal) activeAreaVal.innerHTML = `<strong style="color:var(--brand)">${activeVal}%</strong> (${activeHPx}px)`;
+  if (activeAreaVal) activeAreaVal.innerHTML = `<strong style="color:var(--brand-text)">${activeVal}%</strong> (${activeHPx}px)`;
   if (padSummary) padSummary.textContent = `Top: ${topPx}px • Bottom: ${botPx}px`;
   if (fovVal) {
     fovVal.innerHTML = fovPct === null
@@ -2278,7 +2278,7 @@ function openClip(jid, cid) {
 
         <div class="stage-canvas-frame" id="stageCanvasFrame">
           <!-- Video Player Mode -->
-          <video id="editorVideo" src="${videoSrc}" controls autoplay playsinline style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:1;background:#0E0C0A"></video>
+          <video id="editorVideo" src="${videoSrc}" controls autoplay playsinline style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:1;background:#0B0D0C"></video>
 
           <!-- Top Safe Area Shaded Overlay -->
           <div class="safe-pad-zone top" id="previewPadTop" style="height:${topPad}%;display:${topPad > 0 ? "flex" : "none"};z-index:4">
@@ -2334,7 +2334,7 @@ function openClip(jid, cid) {
             <div class="thumb-scrubber-bar">
               <span style="font-size:11px;font-weight:700;color:var(--dim);white-space:nowrap">📸 Frame:</span>
               <input type="range" id="ed_thumb_sec" min="${c.start || 0}" max="${c.end || 30}" step="0.5" value="${D.thumbSec}" oninput="document.getElementById('ed_thumb_sec_val').textContent = Number(this.value).toFixed(1) + 's'; D.thumbSec = Number(this.value);">
-              <span id="ed_thumb_sec_val" style="font-size:11px;font-weight:800;color:var(--brand);min-width:32px">${D.thumbSec.toFixed(1)}s</span>
+              <span id="ed_thumb_sec_val" style="font-size:11px;font-weight:800;color:var(--brand-text);min-width:32px">${D.thumbSec.toFixed(1)}s</span>
               <button type="button" class="btn sm" data-act="grabthumbframe" data-c="${c.id}" style="padding:2px 8px;font-size:11px" title="Scrub & re-render cover with this speaker frame">Sample</button>
             </div>
           </div>
@@ -2503,26 +2503,26 @@ function openClip(jid, cid) {
             </div>
 
             <div class="pad-active-bar">
-              <span>Active Framing: <strong id="ed_active_area_val" style="color:var(--brand)">${activeArea}%</strong> (<span id="ed_fov_val">${Math.min(100, Math.round(((1080 / Math.round(1920 * (activeArea / 100))) / (16/9)) * 1000) / 10)}% kept</span>)</span>
-              <span id="ed_pad_summary" style="font-size:10px;color:var(--frame-dim)">Top: ${Math.round(1920*topPad/100)}px • Bottom: ${Math.round(1920*bottomPad/100)}px</span>
+              <span>Active Framing: <strong id="ed_active_area_val" style="color:var(--brand-text)">${activeArea}%</strong> (<span id="ed_fov_val">${Math.min(100, Math.round(((1080 / Math.round(1920 * (activeArea / 100))) / (16/9)) * 1000) / 10)}% kept</span>)</span>
+              <span id="ed_pad_summary" style="font-size:10px;color:var(--soft-text)">Top: ${Math.round(1920*topPad/100)}px • Bottom: ${Math.round(1920*bottomPad/100)}px</span>
             </div>
 
-            <button type="button" class="btn sm" data-act="rendereditorframe" style="width:100%;margin-top:8px;background:rgba(255,139,51,0.12);border:1px solid rgba(255,139,51,0.4);color:var(--brand);font-weight:700">
+            <button type="button" class="btn sm" data-act="rendereditorframe" style="width:100%;margin-top:8px;background:rgba(132, 184, 18,0.12);border:1px solid rgba(132, 184, 18,0.4);color:var(--brand-text);font-weight:700">
               ${ic("film")}📸 Snapshot Exact FFmpeg Rendered Frame
             </button>
           </div>
 
-          <div id="ed_fit_options" style="display:${(c.layout_mode === 'fit_canvas' || !c.layout_mode) ? 'block' : 'none'};background:#201712;border:1px solid rgba(255,255,255,0.1);border-radius:8px;padding:10px;margin-bottom:8px;color:#F8F3EF">
+          <div id="ed_fit_options" style="display:${(c.layout_mode === 'fit_canvas' || !c.layout_mode) ? 'block' : 'none'};background:#171A18;border:1px solid rgba(255,255,255,0.1);border-radius:8px;padding:10px;margin-bottom:8px;color:var(--strong-text)">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
               <span style="font-size:11.5px;font-weight:700">Top Space (Hook Placement)</span>
-              <span id="ed_top_space_val" style="font-size:12px;font-weight:800;color:var(--brand)">450px</span>
+              <span id="ed_top_space_val" style="font-size:12px;font-weight:800;color:var(--brand-text)">450px</span>
             </div>
             <input type="range" id="ed_top_space" min="150" max="800" step="10" value="450" style="width:100%"
               oninput="document.getElementById('ed_top_space_val').textContent = this.value + 'px'">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
               <span style="font-size:11.5px;font-weight:700">Canvas Background</span>
               <select id="ed_canvas_bg" style="font-size:11.5px;padding:3px 6px">
-                <option value="solid_black" selected>Studio Black (#0E0C0A) — 100% Solid Clean</option>
+                <option value="solid_black" selected>Studio Black (#0B0D0C) — 100% Solid Clean</option>
                 <option value="heavy_blur">Ultra-Heavy Ambient Blur</option>
               </select>
             </div>
@@ -2544,7 +2544,7 @@ function openClip(jid, cid) {
           </div>
 
           <div style="margin-bottom:8px">
-            <label class="sw"><input type="checkbox" id="ed_clarifier" checked><span style="color:#EDE4DE">Studio Voice Clarifier (FFT Denoising & Broadcast Normalizer)</span></label>
+            <label class="sw"><input type="checkbox" id="ed_clarifier" checked><span style="color:var(--strong-text)">Studio Voice Clarifier (FFT Denoising & Broadcast Normalizer)</span></label>
           </div>
 
           <div style="margin-bottom:12px">
@@ -2568,20 +2568,20 @@ function openClip(jid, cid) {
         <!-- TAB 2: CAPTIONS & WORD KARAOKE -->
         <div class="modal-tab-pane" id="pane_modaltab_captions">
           <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px">
-            <span style="font-size:12px;font-weight:700;color:#F8F3EF">Interactive Word Karaoke</span>
-            <span style="font-size:11px;color:#C8BCB4">Click any word to seek, correct, or color-tag</span>
+            <span style="font-size:12px;font-weight:700;color:var(--strong-text)">Interactive Word Karaoke</span>
+            <span style="font-size:11px;color:var(--soft-text)">Click any word to seek, correct, or color-tag</span>
           </div>
 
           <div class="karaoke-chips-flow" id="karaokeChips">
             ${words.length ? words.map((w, idx) => `
               <span class="word-chip ${w.color ? "hl-" + w.color : ""}" data-idx="${idx}" data-word="${esc(w.word)}" data-start="${w.start}" data-end="${w.end}">${esc(w.word)}</span>
-            `).join("") : `<span class="sub" style="color:#C8BCB4">Click words in video to seek</span>`}
+            `).join("") : `<span class="sub" style="color:var(--soft-text)">Click words in video to seek</span>`}
           </div>
 
           <!-- Word Inspector Card -->
-          <div id="word_inspector" style="display:none;background:#201712;border:1px solid rgba(255,139,51,0.3);border-radius:8px;padding:12px;margin:10px 0;color:#F8F3EF">
+          <div id="word_inspector" style="display:none;background:#171A18;border:1px solid rgba(132, 184, 18,0.3);border-radius:8px;padding:12px;margin:10px 0;color:var(--strong-text)">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-              <span style="font-size:12px;font-weight:700">Selected Word: <b id="inspect_word_label" style="color:var(--brand)"></b></span>
+              <span style="font-size:12px;font-weight:700">Selected Word: <b id="inspect_word_label" style="color:var(--brand-text)"></b></span>
               <button type="button" class="btn sm ghost" onclick="document.getElementById('word_inspector').style.display='none'">✕</button>
             </div>
             <div style="display:flex;gap:6px;margin-bottom:8px">
@@ -2589,15 +2589,15 @@ function openClip(jid, cid) {
               <button type="button" class="btn sm primary" data-act="applywordedit">Save Word Text</button>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-              <span style="font-size:11px;color:#C8BCB4">Color Tag:</span>
+              <span style="font-size:11px;color:var(--soft-text)">Color Tag:</span>
               <button type="button" class="btn sm ghost" data-act="tagwordcolor" data-color="gold" style="color:#FFB800">● Gold</button>
               <button type="button" class="btn sm ghost" data-act="tagwordcolor" data-color="green" style="color:#00FF55">● Green</button>
               <button type="button" class="btn sm ghost" data-act="tagwordcolor" data-color="coral" style="color:#FF3333">● Red</button>
               <button type="button" class="btn sm ghost" data-act="tagwordcolor" data-color="cyan" style="color:#00E5FF">● Cyan</button>
-              <button type="button" class="btn sm ghost" data-act="tagwordcolor" data-color="none" style="color:#C8BCB4">✕ None</button>
-              <span style="font-size:11px;color:#C8BCB4;margin-left:6px">Timeline:</span>
-              <button type="button" class="btn sm ghost" data-act="setwordstart" style="color:#EDE4DE">Set Start Cut</button>
-              <button type="button" class="btn sm ghost" data-act="setwordend" style="color:#EDE4DE">Set End Cut</button>
+              <button type="button" class="btn sm ghost" data-act="tagwordcolor" data-color="none" style="color:var(--soft-text)">✕ None</button>
+              <span style="font-size:11px;color:var(--soft-text);margin-left:6px">Timeline:</span>
+              <button type="button" class="btn sm ghost" data-act="setwordstart" style="color:var(--strong-text)">Set Start Cut</button>
+              <button type="button" class="btn sm ghost" data-act="setwordend" style="color:var(--strong-text)">Set End Cut</button>
             </div>
           </div>
         </div>
@@ -2606,16 +2606,16 @@ function openClip(jid, cid) {
         <div class="modal-tab-pane" id="pane_modaltab_cover">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
             <div>
-              <h4 style="margin:0;font-size:13px;font-weight:700;color:#F8F3EF">Universal Editorial Cover Studio</h4>
-              <p class="sub" style="font-size:11.5px;color:#C8BCB4">Short, transcript-aware copy with clear spacing and TikTok-safe placement</p>
+              <h4 style="margin:0;font-size:13px;font-weight:700;color:var(--strong-text)">Universal Editorial Cover Studio</h4>
+              <p class="sub" style="font-size:11.5px;color:var(--soft-text)">Short, transcript-aware copy with clear spacing and TikTok-safe placement</p>
             </div>
-            <button type="button" class="btn sm" data-act="aithumbhooks" data-c="${c.id}" style="background:linear-gradient(135deg,#FF8B33,#FFB800);color:#1E1612;font-weight:700;font-size:11px">
+            <button type="button" class="btn sm" data-act="aithumbhooks" data-c="${c.id}" style="background:linear-gradient(135deg,#C5F23A,#FFB800);color:#101311;font-weight:700;font-size:11px">
               ${ic("bolt")}AI Hook Ideas
             </button>
           </div>
 
           <!-- Dropdown/Panel for AI Suggested Thumbnail Hooks -->
-          <div id="ai_thumb_hooks_panel" style="display:none;background:#1E1510;border:1px solid rgba(255,139,51,0.3);border-radius:8px;padding:10px;margin-bottom:12px"></div>
+          <div id="ai_thumb_hooks_panel" style="display:none;background:#151816;border:1px solid rgba(132, 184, 18,0.3);border-radius:8px;padding:10px;margin-bottom:12px"></div>
 
           <!-- 3 Pre-Generated Viral Variations Gallery -->
           ${(() => {
@@ -2668,7 +2668,7 @@ function openClip(jid, cid) {
           <!-- Designer Layout Style Row -->
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
             <span style="font-size:11.5px;font-weight:700">Designer Layout System</span>
-            <span style="font-size:10.5px;color:var(--brand)">TikTok 9:16 Safe Zone Verified</span>
+            <span style="font-size:10.5px;color:var(--brand-text)">TikTok 9:16 Safe Zone Verified</span>
           </div>
           <div class="hook-archetypes-row" style="margin-bottom:10px">
             <button type="button" class="thumb-style-pill ${D.thumbStyle === 'top_hook_infographic' || !D.thumbStyle ? 'on' : ''}" data-act="setthumbstyle" data-style="top_hook_infographic">👑 Top Hook + Infographic</button>
@@ -2680,7 +2680,7 @@ function openClip(jid, cid) {
           <!-- Content-Aware Infographic Visual Selector -->
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
             <span style="font-size:11.5px;font-weight:700">Content-Aware Infographic Visual</span>
-            <span style="font-size:10.5px;color:var(--brand)">Auto-Detected from Clip Transcript</span>
+            <span style="font-size:10.5px;color:var(--brand-text)">Auto-Detected from Clip Transcript</span>
           </div>
           <div class="hook-archetypes-row" style="margin-bottom:12px;flex-wrap:wrap;gap:6px">
             <button type="button" class="thumb-concept-pill ${!D.thumbConcept || D.thumbConcept === 'auto' ? 'on' : ''}" data-act="setthumbconcept" data-concept="auto">✨ Auto-Detect</button>
@@ -2744,8 +2744,8 @@ function openClip(jid, cid) {
         <div class="modal-tab-pane" id="pane_modaltab_social">
           <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:12px">
             <div>
-              <span style="font-size:12.5px;font-weight:800;color:#F8F3EF">Multi-Platform Publishing Kit</span>
-              <div style="font-size:11px;color:#A89C94">TikTok · Instagram Reels · YouTube Shorts</div>
+              <span style="font-size:12.5px;font-weight:800;color:var(--strong-text)">Multi-Platform Publishing Kit</span>
+              <div style="font-size:11px;color:var(--soft-text)">TikTok · Instagram Reels · YouTube Shorts</div>
             </div>
             <button class="btn sm primary" data-act="gensocialkit">${ic("bolt")} Auto-Generate Social Kit</button>
           </div>
@@ -2873,8 +2873,8 @@ function aiSettingsHtml() {
     activeSub = routingMode === "offline_only"
       ? "Running 100% locally on your PC (Offline Only mode)."
       : (decision.reason || "Online Free API is not active — automatically using your local Ollama models.");
-    activeColor = "#FF8B33";
-    activeBg = "rgba(255, 139, 51, 0.10)";
+    activeColor = "#C5F23A";
+    activeBg = "rgba(132, 184, 18, 0.10)";
     activeIcon = "🖥️";
   }
 
@@ -2897,24 +2897,24 @@ function aiSettingsHtml() {
       <div class="cloud-provider-card ${isOk ? "is-ok" : ""}" data-provider="${esc(pid)}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <b style="font-size:15px;color:#F8F3EF">${esc(p.display_name || pid)}</b>
+            <b style="font-size:15px;color:var(--strong-text)">${esc(p.display_name || pid)}</b>
             <span class="pill${isOk ? " pill-ok" : ""}" style="font-size:11.5px;padding:3px 9px;border-radius:999px;${pillStyle}">${esc(pillText)}</span>
           </div>
-          <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#EDE4DE;cursor:pointer">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--strong-text);cursor:pointer">
             <input type="checkbox" id="cp_en_${esc(pid)}" ${p.enabled ? "checked" : ""}>
             <span>Enabled</span>
           </label>
         </div>
 
         <div style="display:grid;grid-template-columns:minmax(240px,1.2fr) minmax(240px,1.2fr);gap:12px;align-items:end">
-          <label class="f" style="color:#EDE4DE;margin:0">${p.has_api_key ? "API Key (already saved — paste only to replace)" : "Paste API Key"}
+          <label class="f" style="color:var(--strong-text);margin:0">${p.has_api_key ? "API Key (already saved — paste only to replace)" : "Paste API Key"}
             <div style="display:flex;gap:6px;margin-top:4px">
               <input id="cp_key_${esc(pid)}" type="password" autocomplete="off" value="" placeholder="${p.has_api_key ? `Saved: ${esc(p.api_key_masked)} (leave blank to keep)` : esc(p.key_placeholder || "Paste API key...")}" style="flex:1">
               <button type="button" class="btn sm" data-act="togglekey" data-target="cp_key_${esc(pid)}">Show</button>
               ${p.has_api_key ? `<button type="button" class="btn sm danger" data-act="clearproviderkey" data-provider="${esc(pid)}" title="Remove saved key">Remove</button>` : ""}
             </div>
           </label>
-          <label class="f" style="color:#EDE4DE;margin:0">Online Model
+          <label class="f" style="color:var(--strong-text);margin:0">Online Model
             <select id="cp_model_${esc(pid)}" style="margin-top:4px">
               ${modelChoices.map(m => `<option value="${esc(m)}" ${m === p.model ? "selected" : ""}>${esc(GEMINI_MODEL_LABELS[m] || m)}</option>`).join("")}
             </select>
@@ -3037,17 +3037,17 @@ function gdriveSettingsHtml() {
         <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px">
           <div style="width:48px;height:48px;border-radius:50%;background:rgba(0,229,255,0.15);display:flex;align-items:center;justify-content:center;font-size:24px;color:#00E5FF;font-weight:900">▲</div>
           <div>
-            <div style="font-size:15px;font-weight:700;color:#F8F3EF">${esc(g.name || "Google Drive Account")}</div>
-            <div style="font-size:12.5px;color:#C8BCB4">${esc(g.email || "")}</div>
+            <div style="font-size:15px;font-weight:700;color:var(--strong-text)">${esc(g.name || "Google Drive Account")}</div>
+            <div style="font-size:12.5px;color:var(--soft-text)">${esc(g.email || "")}</div>
           </div>
         </div>
 
-        <div style="background:#110E0C;border-radius:8px;padding:12px 16px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center">
+        <div style="background:#0D100E;border-radius:8px;padding:12px 16px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center">
           <div>
-            <span style="font-size:11px;text-transform:uppercase;color:#C8BCB4;font-weight:700;letter-spacing:0.04em">Destination Folder:</span>
+            <span style="font-size:11px;text-transform:uppercase;color:var(--soft-text);font-weight:700;letter-spacing:0.04em">Destination Folder:</span>
             <div style="font-size:14px;font-weight:600;color:#00E5FF;margin-top:2px">📁 ${esc(g.folder_name || "ClipForge Clips")}</div>
           </div>
-          <a href="https://drive.google.com" target="_blank" rel="noopener" class="btn sm" style="background:rgba(255,139,51,0.15);color:var(--brand);border:1px solid rgba(255,139,51,0.3)">Open Google Drive ↗</a>
+          <a href="https://drive.google.com" target="_blank" rel="noopener" class="btn sm" style="background:rgba(132, 184, 18,0.15);color:var(--brand-text);border:1px solid rgba(132, 184, 18,0.3)">Open Google Drive ↗</a>
         </div>
 
         <div class="row" style="gap:10px">
@@ -3060,7 +3060,7 @@ function gdriveSettingsHtml() {
           <span>📱</span> Mobile TikTok Upload Workflow:
         </div>
         <div style="font-size:11.5px;color:var(--dim);line-height:1.55;margin-top:4px">
-          1. In ClipForge, click <b>▲ Upload to Google Drive</b> on any clip (or select multiple clips).<br>
+          1. In Hookline, click <b>▲ Upload to Google Drive</b> on any clip (or select multiple clips).<br>
           2. Open the <b>Google Drive</b> app on your phone.<br>
           3. Tap the video in your <b>ClipForge Clips</b> folder & select <b>"Save Video"</b> or <b>"Share to TikTok"</b>!
         </div>
@@ -3077,26 +3077,26 @@ function gdriveSettingsHtml() {
         <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
           <span style="font-size:28px;color:#00E5FF">▲</span>
           <div>
-            <div style="font-size:15px;font-weight:700;color:#F8F3EF">Google Cloud OAuth Setup</div>
-            <div style="font-size:12px;color:#C8BCB4">Free personal Google Drive API access (takes ~2 minutes)</div>
+            <div style="font-size:15px;font-weight:700;color:var(--strong-text)">Google Cloud OAuth Setup</div>
+            <div style="font-size:12px;color:var(--soft-text)">Free personal Google Drive API access (takes ~2 minutes)</div>
           </div>
         </div>
 
         <div style="display:flex;flex-direction:column;gap:12px">
-          <label class="f" style="color:#EDE4DE">Destination Drive Folder Name
+          <label class="f" style="color:var(--strong-text)">Destination Drive Folder Name
             <input id="gd_folder" value="${esc(g.folder_name || "ClipForge Clips")}" placeholder="ClipForge Clips" class="set-field">
           </label>
 
-          <label class="f" style="color:#EDE4DE">Google OAuth Client ID
+          <label class="f" style="color:var(--strong-text)">Google OAuth Client ID
             <input id="gd_client_id" placeholder="${g.has_credentials ? `Saved (${esc(g.client_id || "")}) — paste new ID to replace` : "e.g. 123456789-xxxx.apps.googleusercontent.com"}" value="" class="set-field">
           </label>
 
-          <label class="f" style="color:#EDE4DE">Google OAuth Client Secret
+          <label class="f" style="color:var(--strong-text)">Google OAuth Client Secret
             <input id="gd_client_secret" type="password" placeholder="${g.has_credentials ? "Saved — leave blank to keep existing secret" : "e.g. GOCSPX-xxxx"}" class="set-field">
           </label>
 
           <div class="row" style="margin-top:8px;gap:10px">
-            <button type="button" class="btn primary" data-act="connectgdrive" style="background:linear-gradient(135deg,#00E5FF,#00B0FF);color:#0E0C0A;font-weight:700">
+            <button type="button" class="btn primary" data-act="connectgdrive" style="background:linear-gradient(135deg,#00E5FF,#00B0FF);color:#0B0D0C;font-weight:700">
               <span style="font-weight:900">▲</span> Connect with Google Drive
             </button>
           </div>
@@ -3111,7 +3111,7 @@ function gdriveSettingsHtml() {
           1. Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" style="color:#00E5FF;text-decoration:underline">Google Cloud Console</a> & enable the <b>Google Drive API</b>.<br>
           2. Under <b>Google Auth Platform → Audience</b> (OAuth consent screen), scroll to <b>Test users</b> → click <b>+ Add users</b> → add your Gmail (e.g. <code>meetway.tech@gmail.com</code>) & Save. <i>(Required while app is in Testing mode, otherwise Google blocks login with 403 access_denied!)</i><br>
           3. Click <b>Clients / Credentials → Create OAuth client ID → Web application</b> and under <b>Authorized redirect URIs</b>, enter:<br>
-             <code style="background:#110E0C;padding:3px 8px;border-radius:4px;color:#FFB800;display:inline-block;margin:4px 0">http://localhost:8000/api/gdrive/callback</code><br>
+             <code style="background:#0D100E;padding:3px 8px;border-radius:4px;color:#FFB800;display:inline-block;margin:4px 0">http://localhost:8000/api/gdrive/callback</code><br>
           4. Copy your <b>Client ID</b> and <b>Client Secret</b> into the boxes above and click Connect!
         </div>
       </div>
@@ -3327,7 +3327,7 @@ function drawCreator(creatorId) {
   if (!jobs.length) {
     jobsBox.innerHTML = `
       <div class="empty">
-        <img src="/brand/favicon.svg" alt="">
+        <img src="/brand/favicon.svg?v=5" alt="">
         <b>No videos yet</b>
         Nothing has been clipped for ${esc(creator.name)}. Paste a link on Home to get started.
       </div>`;
@@ -4096,7 +4096,7 @@ function ccUpdatePreviewOverlays() {
     ? "contain"
     : "cover";
   video.style.objectPosition = "center";
-  if (frame) frame.style.background = clip.canvas_bg === "heavy_blur" ? "#0e0c0a" : "#07080a";
+  if (frame) frame.style.background = clip.canvas_bg === "heavy_blur" ? "#0B0D0C" : "#07080a";
 
   const showHeadline = geometry.showHeadline && geometry.headlineLines.length > 0;
   const tcStyle = clip.top_caption_style || TL_STATE.defaultClipSettings.top_caption_style || "editorial_glass";
@@ -4642,7 +4642,7 @@ function renderCapCutStudio() {
     <div class="cc-topbar">
       <div class="cc-topbar-left">
         <button class="cc-back-btn" data-act="closetimeline" title="Back to projects">‹</button>
-        <span class="cc-logo-badge">ClipForge <i>STUDIO</i></span>
+        <span class="cc-logo-badge">Hookline <i>STUDIO</i></span>
         <input class="cc-project-title-input" id="ccProjectTitle" value="${esc(proj.title || 'Untitled Project')}" placeholder="Project title…">
         <span class="cc-save-status" id="ccSaveStatus">${TL_STATE.saveStatus}</span>
       </div>
@@ -4727,7 +4727,7 @@ function renderCapCutStudio() {
       <div class="cc-tl-toolbar">
         <span class="cc-timeline-title">Timeline</span>
         <button class="cc-tl-tool-btn" data-act="cc_zoom" data-delta="-0.25" title="Zoom out">−</button>
-        <input type="range" id="ccZoomSlider" min="0" max="1000" step="1" value="${ccZoomToSlider(TL_STATE.zoom)}" aria-label="Timeline zoom" title="Timeline zoom" style="width:104px;accent-color:var(--brand)">
+        <input type="range" id="ccZoomSlider" min="0" max="1000" step="1" value="${ccZoomToSlider(TL_STATE.zoom)}" aria-label="Timeline zoom" title="Timeline zoom" style="width:104px;accent-color:var(--brand-text)">
         <button class="cc-tl-tool-btn" data-act="cc_zoom" data-delta="0.25" title="Zoom in">＋</button>
         <span class="cc-zoom-readout" id="ccZoomReadout">${TL_STATE.zoom.toFixed(2)}×</span>
         <button class="cc-tl-tool-btn" data-act="cc_zoom_fit" title="Fit entire timeline">Fit</button>
@@ -4777,7 +4777,7 @@ function renderCapCutStudio() {
         </div>
         <strong id="ccRenderProgressValue">0%</strong>
       </div>
-      <div class="cc-render-footnote" id="ccRenderFootnote">Rendering runs locally through ClipForge’s existing FFmpeg pipeline.</div>
+      <div class="cc-render-footnote" id="ccRenderFootnote">Rendering runs locally through Hookline’s local FFmpeg pipeline.</div>
     </div>
   </div>`;
 
@@ -5604,7 +5604,7 @@ document.addEventListener("click", async e => {
   if (a === "go") { go(d.v, d.tab); return; }
   if (a.startsWith("qz-")) { quizAction(a, d, b, e); return; }
   if (a === "newcreator") { openCreateCreatorDialog(); return; }
-  if (a === "bell") { toast("ClipForge Studio active. GPU NVENC engine and offline Ollama AI operational.", "ok", "System Status"); return; }
+  if (a === "bell") { toast("Hookline active. GPU NVENC engine and offline Ollama AI operational.", "ok", "System Status"); return; }
   if (a === "collapse") { $("#app").classList.toggle("mini"); return; }
   if (a === "menu") {
     const isOpen = $("#app").classList.toggle("open");
@@ -6343,8 +6343,8 @@ document.addEventListener("click", async e => {
           ? "Topic-based suggestions; AI generation is currently unavailable."
           : `Analyzed full clip & video transcript via ${srcBadge}.`;
         const detailsHtml = Array.isArray(res.key_details) && res.key_details.length
-          ? `<div style="margin:6px 0 8px;padding:7px 10px;border-radius:8px;background:rgba(255,255,255,0.04);font-size:11px;color:#CFC6BF"><b>AI Transcript Analysis:</b> ${esc(res.analysis_summary || res.key_details.slice(0, 2).join(" • "))}</div>`
-          : (res.analysis_summary ? `<div style="margin:6px 0 8px;padding:7px 10px;border-radius:8px;background:rgba(255,255,255,0.04);font-size:11px;color:#CFC6BF"><b>AI Summary:</b> ${esc(res.analysis_summary)}</div>` : "");
+          ? `<div style="margin:6px 0 8px;padding:7px 10px;border-radius:8px;background:rgba(255,255,255,0.04);font-size:11px;color:var(--strong-text)"><b>AI Transcript Analysis:</b> ${esc(res.analysis_summary || res.key_details.slice(0, 2).join(" • "))}</div>`
+          : (res.analysis_summary ? `<div style="margin:6px 0 8px;padding:7px 10px;border-radius:8px;background:rgba(255,255,255,0.04);font-size:11px;color:var(--strong-text)"><b>AI Summary:</b> ${esc(res.analysis_summary)}</div>` : "");
         panel.style.display = "block";
         panel.innerHTML = `
           <div class="clip-hook-suggestions-head">
@@ -6447,7 +6447,7 @@ document.addEventListener("click", async e => {
           <div style="display:flex;flex-direction:column;gap:6px">
             ${res.suggestions.map(s => `
               <div style="font-size:11.5px;background:#fff;padding:6px 8px;border-radius:6px;border:1px solid var(--line-2)">
-                <b>${esc(s.b_roll_suggestion)}</b> · <span style="color:var(--brand)">${esc(s.sfx_cue)}</span>
+                <b>${esc(s.b_roll_suggestion)}</b> · <span style="color:var(--brand-text)">${esc(s.sfx_cue)}</span>
               </div>
             `).join("")}
           </div>
@@ -6515,7 +6515,7 @@ document.addEventListener("click", async e => {
     document.querySelectorAll(".dur-preset-btn").forEach(btn => {
       const isThis = Number(btn.getAttribute("data-min")) === minVal && Number(btn.getAttribute("data-max")) === maxVal;
       btn.classList.toggle("on", isThis);
-      btn.style.background = isThis ? "rgba(255,139,51,0.14)" : "";
+      btn.style.background = isThis ? "rgba(132, 184, 18,0.14)" : "";
       btn.style.borderColor = isThis ? "var(--brand)" : "";
       btn.style.color = isThis ? "var(--brand)" : "";
       btn.style.fontWeight = isThis ? "800" : "500";
@@ -6621,7 +6621,7 @@ document.addEventListener("click", async e => {
         panel.style.display = "block";
         panel.innerHTML = `
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-            <span style="font-size:12px;font-weight:700;color:var(--brand)">⚡ Transcript-Aware Psychological Hooks</span>
+            <span style="font-size:12px;font-weight:700;color:var(--brand-text)">⚡ Transcript-Aware Psychological Hooks</span>
             <button type="button" class="btn sm ghost" onclick="document.getElementById('ai_thumb_hooks_panel').style.display='none'">✕</button>
           </div>
           <div style="display:flex;flex-direction:column;gap:6px">
@@ -6640,12 +6640,12 @@ document.addEventListener("click", async e => {
                   data-source="${esc(h.generation_source || res.source || '')}"
                   data-model="${esc(h.model || res.model || '')}"
                   data-warning="${esc(h.generation_warning || '')}"
-                  style="justify-content:flex-start;text-align:left;font-size:11.5px;padding:8px 10px;background:#241A14;border:1px solid rgba(255,255,255,0.12);border-radius:6px;flex-direction:column;align-items:flex-start;gap:3px">
+                  style="justify-content:flex-start;text-align:left;font-size:11.5px;padding:8px 10px;background:#1A1D1B;border:1px solid rgba(255,255,255,0.12);border-radius:6px;flex-direction:column;align-items:flex-start;gap:3px">
                   <div style="display:flex;justify-content:space-between;width:100%">
-                    <span style="font-size:10px;font-weight:800;color:var(--brand)">${esc(h.label || h.archetype)}</span>
-                    <span style="font-size:9.5px;color:var(--frame-dim)">[Click to apply · ${esc(srcLabel)}]</span>
+                    <span style="font-size:10px;font-weight:800;color:var(--brand-text)">${esc(h.label || h.archetype)}</span>
+                    <span style="font-size:9.5px;color:var(--soft-text)">[Click to apply · ${esc(srcLabel)}]</span>
                   </div>
-                  <div style="font-size:13px;font-weight:900;color:#F8F3EF">${esc(h.headline_1)} <span style="color:${esc(h.accent_color || '#FFE600')}">${esc(h.headline_2)}</span></div>
+                  <div style="font-size:13px;font-weight:900;color:var(--strong-text)">${esc(h.headline_1)} <span style="color:${esc(h.accent_color || '#FFE600')}">${esc(h.headline_2)}</span></div>
                   <div style="display:flex;gap:8px;font-size:10.5px;flex-wrap:wrap">
                     <span style="color:#FFE600;background:rgba(255,230,0,0.12);padding:1px 6px;border-radius:4px">⚡ ${esc(h.contradiction_banner || 'NORMAL ≠ HEALTHY')}</span>
                     ${h.urgency_badge ? `<span style="color:#FF6B6B;background:rgba(255,59,48,0.12);padding:1px 6px;border-radius:4px">⏱️ ${esc(h.urgency_badge)}</span>` : ''}
@@ -6918,7 +6918,7 @@ document.addEventListener("click", async e => {
               <button type="button" class="btn sm" data-act="copysocialtext" data-text="${esc(sk.tiktok?.caption + '\n\n' + (sk.tiktok?.hashtags || []).join(' '))}">${ic("copy")} Copy</button>
             </div>
             <div class="social-text-block">${esc(sk.tiktok?.caption || "")}\n\n${esc((sk.tiktok?.hashtags || []).join(" "))}</div>
-            <div style="font-size:11px;color:#A89C94"><b>SEO Keywords:</b> ${esc((sk.tiktok?.seo_keywords || []).join(", "))}</div>
+            <div style="font-size:11px;color:var(--soft-text)"><b>SEO Keywords:</b> ${esc((sk.tiktok?.seo_keywords || []).join(", "))}</div>
           </div>
 
           <div class="social-platform-card">
@@ -7128,20 +7128,20 @@ document.addEventListener("click", async e => {
         out.innerHTML = `<div class="hint" style="margin-top:8px">${esc(res.warning || "No viral clip candidates returned yet. Click Make clips to transcribe the full audio.")}</div>`;
       } else {
         out.innerHTML = `
-          <div style="margin-top:10px;padding:12px;background:#191410;border:1px solid rgba(255,139,51,0.3);border-radius:10px">
+          <div style="margin-top:10px;padding:12px;background:#141715;border:1px solid rgba(132, 184, 18,0.3);border-radius:10px">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-              <b style="font-size:13px;color:#F8F3EF">🔍 AI Viral Research (${clips.length} ideas · via ${esc(srcBadge)})</b>
-              <span style="font-size:11.5px;color:#C8BCB4">${esc(dec.reason || "")}</span>
+              <b style="font-size:13px;color:var(--strong-text)">🔍 AI Viral Research (${clips.length} ideas · via ${esc(srcBadge)})</b>
+              <span style="font-size:11.5px;color:var(--soft-text)">${esc(dec.reason || "")}</span>
             </div>
             <div style="display:grid;gap:8px">
               ${clips.map(c => `
-                <div style="padding:8px 10px;background:#110E0C;border-radius:8px;border:1px solid rgba(255,255,255,0.08)">
+                <div style="padding:8px 10px;background:#0D100E;border-radius:8px;border:1px solid rgba(255,255,255,0.08)">
                   <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
-                    <b style="font-size:12.5px;color:var(--brand)">${esc(c.title || "CLIP IDEA")}</b>
+                    <b style="font-size:12.5px;color:var(--brand-text)">${esc(c.title || "CLIP IDEA")}</b>
                     <span class="pill ok" style="font-size:11px">${c.virality_score || 80}/100 · ${fmtLen(c.start || 0)}–${fmtLen(c.end || 0)}</span>
                   </div>
-                  ${c.hook ? `<div style="font-size:12px;color:#F8F3EF;margin-top:3px">"${esc(c.hook)}"</div>` : ""}
-                  ${c.reason ? `<div style="font-size:11.5px;color:#C8BCB4;margin-top:2px">${esc(c.reason)}</div>` : ""}
+                  ${c.hook ? `<div style="font-size:12px;color:var(--strong-text);margin-top:3px">"${esc(c.hook)}"</div>` : ""}
+                  ${c.reason ? `<div style="font-size:11.5px;color:var(--soft-text);margin-top:2px">${esc(c.reason)}</div>` : ""}
                 </div>`).join("")}
             </div>
           </div>`;
@@ -7469,7 +7469,7 @@ document.addEventListener("submit", async e => {
       fd.append("pitch_preset", $("#o_pitch")?.value || "none");
       fd.append("enable_hook_zoom", $("#o_hookzoom")?.checked ? "true" : "false");
 
-      toast("Starting ClipForge pipeline...", "ok");
+      toast("Starting Hookline pipeline...", "ok");
       const resp = await fetch("/api/clips/create", { method: "POST", body: fd });
       if (!resp.ok) {
         let errMsg = resp.statusText;

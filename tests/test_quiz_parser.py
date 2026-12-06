@@ -158,3 +158,62 @@ def test_resolve_answer_variants():
     assert resolve_answer("B. Mars", opts) == "B"
     assert resolve_answer("mars", opts) == "B"
     assert resolve_answer("Pluto", opts) is None
+
+
+MARKDOWN_QUIZ = """# 🧠 **Ultimate Science Quiz**
+
+---
+
+### **Question 1:** Which planet is known as the *Red Planet*?
+- **A)** Earth
+- **B)** Mars ✅
+- **C)** Venus
+- **D)** Jupiter
+
+> **Answer:** B
+> 💡 _Explanation:_ Mars looks red because of **iron oxide**.
+
+***
+
+### Question 2
+**What is H<sub>2</sub>O?**
+**Options:**
+* A. Salt
+* B. Water
+* C. Sugar
+**Correct answer:** `B`
+
+| | |
+|---|---|
+"""
+
+
+def test_cleaner_strips_markdown_and_ai_clutter():
+    from core.quiz.cleaner import clean_quiz_text
+    text, changes = clean_quiz_text(MARKDOWN_QUIZ)
+    for junk in ("#", "**", "---", "***", "> ", "`", "<sub>", "|", "💡", "🧠"):
+        assert junk not in text, junk
+    assert "Question 1: Which planet is known as the Red Planet?" in text
+    assert "B) Mars ✅" in text
+    assert changes.get("Bold marks (** __)") and changes.get("Heading marks (#)")
+
+
+def test_markdown_quiz_parses_cleanly():
+    quiz = parse_quiz_text(MARKDOWN_QUIZ, llm=no_llm)
+    qs = quiz["questions"]
+    assert quiz["title"] == "Ultimate Science Quiz"
+    assert len(qs) == 2
+    assert qs[0]["question"] == "Which planet is known as the Red Planet?"
+    assert [o["text"] for o in qs[0]["options"]] == ["Earth", "Mars", "Venus", "Jupiter"]
+    assert qs[0]["correctAnswer"] == "B"
+    assert qs[0]["explanation"] == "Mars looks red because of iron oxide."
+    assert qs[1]["question"] == "What is H2O?"
+    assert qs[1]["correctAnswer"] == "B"
+    assert quiz["cleanup"]
+
+
+def test_cleaner_keeps_plain_quiz_and_math_untouched():
+    from core.quiz.cleaner import clean_quiz_text
+    text, changes = clean_quiz_text("Q1. What is 5 * 3?\nA. 15\nB. 8 *\nAnswer: A\n")
+    assert "5 * 3" in text and "B. 8 *" in text
+    assert changes == {}

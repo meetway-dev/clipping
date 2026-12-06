@@ -12,7 +12,7 @@ QUIZ = {"title": "Render test", "questions": [
 ]}
 FAST = {"format": "1:1", "resolution": 720, "fps": 24, "template": "neon",
         "timing": {"intro": 0.5, "entrance": 0.4, "read": 0.2, "countdown": 3, "reveal": 1, "explanation": 2, "transition": 0.3, "outro": 0.5},
-        "audio": {"music": "none", "sfx": True, "tick": True}}
+        "audio": {"music": "none", "sfx": True, "tick": True}, "voice": {"enabled": False}}
 
 
 def _job(tmp_path, settings, quiz=QUIZ):

@@ -1,3 +1,4 @@
+from pathlib import Path
 import io
 import time
 
@@ -73,6 +74,33 @@ def test_asset_upload_validated(client):
 
 def test_options_and_thumbnails(client):
     opts = client.get("/api/quiz/options").json()
-    assert len(opts["templates"]) == 6 and opts["defaults"]["timing"]["countdown"] == 10
+    assert len(opts["templates"]) == 10 and opts["defaults"]["timing"]["countdown"] == 10
     r = client.get("/api/quiz/templates/cartoon/thumb")
     assert r.status_code == 200 and Image.open(io.BytesIO(r.content)).size == (270, 480)
+
+
+def test_clean_route_strips_markdown(client):
+    r = client.post("/api/quiz/clean", json={"text": "### **Q1.** Red planet?\n- A) Earth\n- B) Mars ✅\n***\n"}).json()
+    assert r["changed"] and "###" not in r["text"] and "**" not in r["text"] and "B) Mars ✅" in r["text"]
+    assert client.post("/api/quiz/clean", json={"text": "Q1. Hi?\nA. x\nB. y\n"}).json()["changed"] is False
+
+
+def test_voice_preview_route(client, monkeypatch):
+    import wave
+    calls = []
+
+    def fake(voice, rate, path, text):
+        calls.append((voice, rate, text))
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(p), "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(b"\0\0" * 2400)
+
+    monkeypatch.setattr(app_module, "preview_quiz_voice", fake)
+    body = {"voice": "kokoro:am_michael", "rate": 9}
+    r = client.post("/api/quiz/voices/preview", json=body)
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
+    assert calls == [("kokoro:am_michael", 2.0, app_module.QUIZ_VOICE_SAMPLE)]
+    client.post("/api/quiz/voices/preview", json=body)
+    assert len(calls) == 1
+    assert client.post("/api/quiz/voices/preview", json={"rate": "fast"}).status_code == 400

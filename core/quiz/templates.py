@@ -16,6 +16,10 @@ FONT_FILES = {
     "segoe_b": SYSTEM_FONTS + "segoeuib.ttf",
     "segoe_sb": SYSTEM_FONTS + "seguisb.ttf",
     "georgia_b": SYSTEM_FONTS + "georgiab.ttf",
+    "segoe_print": SYSTEM_FONTS + "segoeprb.ttf",
+    "inkfree": SYSTEM_FONTS + "Inkfree.ttf",
+    "comic_b": SYSTEM_FONTS + "comicbd.ttf",
+    "consolas_b": SYSTEM_FONTS + "consolab.ttf",
 }
 SCRIPT_FONTS = [
     ((0x0900, 0x0DFF), SYSTEM_FONTS + "Nirmala.ttc"),
@@ -189,6 +193,46 @@ def particles(seed: int, n: int) -> List[Tuple[float, float, float, float, float
     return [(rnd.random(), rnd.random(), rnd.uniform(0.3, 1.0), rnd.uniform(-1, 1), rnd.random()) for _ in range(n)]
 
 
+def sketch_line(d, pts, color, width, rnd: random.Random, jitter: float):
+    out = []
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        n = max(2, int(math.hypot(x1 - x0, y1 - y0) / (jitter * 12 + 1)))
+        for i in range(n):
+            p = i / n
+            out.append((x0 + (x1 - x0) * p + rnd.uniform(-jitter, jitter), y0 + (y1 - y0) * p + rnd.uniform(-jitter, jitter)))
+    out.append(pts[-1])
+    d.line(out, fill=color, width=max(1, int(width)), joint="curve")
+
+
+def sketch_rect(d, box, color, width, seed: int, jitter: float, passes: int = 2):
+    x0, y0, x1, y1 = box
+    rnd = random.Random(seed)
+    for _ in range(passes):
+        o = jitter * 0.6
+        sketch_line(d, [(x0 + rnd.uniform(-o, o), y0 + rnd.uniform(-o, o)), (x1 + rnd.uniform(-o, o), y0 + rnd.uniform(-o, o)),
+                        (x1 + rnd.uniform(-o, o), y1 + rnd.uniform(-o, o)), (x0 + rnd.uniform(-o, o), y1 + rnd.uniform(-o, o)),
+                        (x0 + rnd.uniform(-o, o), y0 + rnd.uniform(-o, o))], color, width, rnd, jitter)
+
+
+def sketch_ellipse(d, cx, cy, rx, ry, color, width, seed: int, jitter: float, sweep: float = 1.0, start: float = -90):
+    rnd = random.Random(seed)
+    n = max(8, int(48 * sweep))
+    pts = []
+    for i in range(n + 1):
+        a = math.radians(start + 360 * sweep * i / n)
+        pts.append((cx + math.cos(a) * rx + rnd.uniform(-jitter, jitter), cy + math.sin(a) * ry + rnd.uniform(-jitter, jitter)))
+    if len(pts) > 1:
+        d.line(pts, fill=color, width=max(1, int(width)), joint="curve")
+
+
+def noise_texture(w: int, h: int, base, amount: int, seed: int) -> Image.Image:
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    small = rng.integers(-amount, amount + 1, size=(max(1, h // 2), max(1, w // 2), 1), dtype=np.int16)
+    arr = np.clip(np.array(base, dtype=np.int16)[None, None, :] + small, 0, 255).astype("uint8")
+    return Image.fromarray(arr, "RGB").resize((w, h), Image.BILINEAR)
+
+
 class Ctx:
     def __init__(self, w: int, h: int):
         self.w, self.h = w, h
@@ -293,6 +337,9 @@ class Template:
         if style == "bar":
             draw_bar_timer(frame, ctx, box, value, frac, color, self, alpha)
             return
+        if style == "terminal":
+            draw_terminal_timer(frame, ctx, box, value, frac, RED if urgent else self.accent, self, alpha)
+            return
         size = int(min(x1 - x0, y1 - y0))
         pulse = 1 + (0.12 * ease_out(sub) if urgent else 0.0)
         k = 2
@@ -325,6 +372,11 @@ class Template:
             d.rounded_rectangle((0, S * 0.22, S, S * 0.78), radius=S * 0.08, fill=(5, 10, 35, 235), outline=self.accent + (255,), width=int(S * 0.025))
             d.text((S / 2, S / 2), f"00:{value:02d}", font=load_font(fpath, int(S * 0.3)), fill=color + (255,), anchor="mm")
             d.rectangle((S * 0.08, S * 0.7, S * 0.08 + (S * 0.84) * frac, S * 0.73), fill=color + (255,))
+        elif style == "sketch":
+            ink = (RED if urgent else self.text_color) + (255,)
+            sketch_ellipse(d, S / 2, S / 2, S * 0.4, S * 0.38, self.timer_track[:3] + (110,), S * 0.02, 7, S * 0.01)
+            sketch_ellipse(d, S / 2, S / 2, S * 0.43, S * 0.41, (RED if urgent else self.accent) + (255,), S * 0.035, value, S * 0.012, max(0.02, frac))
+            d.text((S / 2, S / 2), str(value), font=load_font(fpath, int(S * 0.42)), fill=ink, anchor="mm")
         else:
             d.ellipse((S * 0.1, S * 0.1, S * 0.9, S * 0.9), outline=color + (int(120 + 135 * sub),), width=int(S * 0.02 + S * 0.03 * sub))
             d.text((S / 2, S / 2), str(value), font=load_font(fpath, int(S * 0.5)), fill=color + (255,), anchor="mm")
@@ -341,6 +393,22 @@ def draw_bar_timer(frame, ctx, box, value, frac, color, tpl, alpha):
         d.rounded_rectangle((0, H * 0.35, max(H * 0.3, W * frac), H * 0.65), radius=H * 0.15, fill=color + (255,))
         f = load_font(FONT_FILES[tpl.display], int(H * 0.3))
         d.text((W, H * 0.12), f"{value}s", font=f, fill=color + (255,), anchor="rm")
+    img = supersample(w, h, paint)
+    paste(frame, img, x0, (y0 + y1) / 2 - h / 2, alpha)
+
+
+def draw_terminal_timer(frame, ctx, box, value, frac, color, tpl, alpha):
+    x0, y0, x1, y1 = box
+    w = int(x1 - x0)
+    h = int(min(y1 - y0, 110 * ctx.s))
+    cells = 20
+    lit = math.ceil(frac * cells - 1e-9)
+    text = f"[{'#' * lit}{'.' * (cells - lit)}] {value:02d}s"
+    def paint(img, d, W, H, k):
+        f = load_font(FONT_FILES["consolas_b"], int(H * 0.5))
+        while f.getlength(text) > W * 0.98 and f.size > 8:
+            f = load_font(FONT_FILES["consolas_b"], f.size - 2)
+        d.text((W / 2, H / 2), text, font=f, fill=color + (255,), anchor="mm")
     img = supersample(w, h, paint)
     paste(frame, img, x0, (y0 + y1) / 2 - h / 2, alpha)
 
@@ -758,9 +826,295 @@ class Television(Template):
         return supersample(w, h, paint)
 
 
-TEMPLATES = {cls.id: cls() for cls in (GameShow, Knowledge, Neon, Minimal, Cartoon, Television)}
-COUNTDOWN_STYLES = ("template", "ring", "number", "bar")
-REVEAL_STYLES = ("glow", "pulse", "stamp")
+class Chalkboard(Template):
+    id = "chalkboard"
+    label = "Chalkboard Class"
+    description = "Green chalkboard, hand-drawn chalk cards, sketchy timer."
+    display = "segoe_print"
+    text_font = "segoe_print"
+    countdown = "sketch"
+    header_style = "text"
+    card_entrance = "fade"
+    text_color = (245, 245, 238)
+    muted = (196, 214, 200)
+    accent = (255, 224, 102)
+    accent2 = (147, 220, 255)
+    timer_track = (255, 255, 255, 60)
+
+    def background(self, ctx):
+        img = noise_texture(ctx.w, ctx.h, (36, 66, 50), 9, 3)
+        d = ImageDraw.Draw(img, "RGBA")
+        for i, (x, y, z, vx, ph) in enumerate(particles(41, 9)):
+            r = (140 + 220 * z) * ctx.s
+            d.ellipse((x * ctx.w - r, y * ctx.h - r * 0.4, x * ctx.w + r, y * ctx.h + r * 0.4), fill=(255, 255, 255, 7))
+        b = int(18 * ctx.s)
+        d.rectangle((0, 0, ctx.w, b), fill=(120, 78, 44))
+        d.rectangle((0, ctx.h - b, ctx.w, ctx.h), fill=(120, 78, 44))
+        d.rectangle((0, 0, b, ctx.h), fill=(108, 70, 40))
+        d.rectangle((ctx.w - b, 0, ctx.w, ctx.h), fill=(108, 70, 40))
+        return img
+
+    def animate(self, frame, ctx, t):
+        d = ImageDraw.Draw(frame, "RGBA")
+        for x, y, z, vx, ph in particles(43, 30):
+            px = x * ctx.w + math.sin(t * 0.7 + ph * 9) * 14 * ctx.s
+            py = (y * ctx.h + t * 18 * z * ctx.s) % ctx.h
+            r = 1.6 * ctx.s * (1 + z)
+            d.ellipse((px - r, py - r, px + r, py + r), fill=(255, 255, 255, int(40 + 60 * z)))
+
+    def card(self, ctx, w, h, label, text, state, index, image=None):
+        good = state == "correct"
+        ink = (134, 239, 172) if good else (245, 245, 238)
+        def paint(img, d, W, H, k):
+            if good:
+                d.rectangle((6 * k, 6 * k, W - 6 * k, H - 6 * k), fill=(134, 239, 172, 40))
+            sketch_rect(d, (6 * k, 6 * k, W - 6 * k, H - 6 * k), ink + (230,), 3 * ctx.s * k, index * 13 + 1, 2.2 * ctx.s * k)
+            sketch_ellipse(d, H * 0.5, H / 2, H * 0.27, H * 0.25, (self.accent if not good else ink) + (255,), 3 * ctx.s * k, index * 7 + 2, 1.6 * ctx.s * k)
+            d.text((H * 0.5, H / 2), label, font=load_font(FONT_FILES[self.display], int(H * 0.3)), fill=(self.accent if not good else ink), anchor="mm")
+            right = W - H * 0.3
+            if good:
+                draw_check(d, W - H * 0.5, H / 2, H * 0.4, ink, 6 * ctx.s * k)
+                right = W - H * 0.85
+            self._card_text(d, k, H * 0.9, H * 0.1, right, H * 0.9, text, ctx, ink, image, img, size=44)
+        return supersample(w, h, paint)
+
+    def question_panel(self, ctx, w, h, text):
+        def paint(img, d, W, H, k):
+            used, _ = draw_text(d, (30 * ctx.s * k, 10 * ctx.s * k, W - 30 * ctx.s * k, H - 50 * ctx.s * k), text, self.display, 70 * ctx.s * k, 24 * ctx.s * k, self.text_color)
+            y = min(H - 24 * ctx.s * k, (H - 40 * ctx.s * k) / 2 + used / 2 + 24 * ctx.s * k)
+            sketch_line(d, [(W * 0.3, y), (W * 0.7, y)], self.accent + (220,), 4 * ctx.s * k, random.Random(5), 2.5 * ctx.s * k)
+        return supersample(w, h, paint)
+
+
+class Terminal(Template):
+    id = "terminal"
+    label = "Retro Terminal"
+    description = "Hacker console, falling code, typed answers, text progress timer."
+    display = "consolas_b"
+    text_font = "consolas_b"
+    countdown = "terminal"
+    header_style = "text"
+    card_entrance = "wipe"
+    text_color = (190, 255, 200)
+    muted = (110, 190, 130)
+    accent = (57, 255, 20)
+    accent2 = (0, 255, 170)
+    timer_track = (57, 255, 20, 40)
+
+    def background(self, ctx):
+        img = radial_gradient(ctx.w, ctx.h, (6, 30, 12), (0, 4, 1), 0.5, 0.45)
+        d = ImageDraw.Draw(img, "RGBA")
+        step = max(2, int(4 * ctx.s))
+        for y in range(0, ctx.h, step):
+            d.line((0, y, ctx.w, y), fill=(0, 0, 0, 70), width=1)
+        return img
+
+    def _strips(self, ctx):
+        key = (ctx.w, ctx.h)
+        cache = getattr(self, "_strip_cache", {})
+        if key not in cache:
+            rnd = random.Random(9)
+            size = max(8, int(26 * ctx.s))
+            f = load_font(FONT_FILES["consolas_b"], size)
+            strips = []
+            for _ in range(8):
+                n = rnd.randint(10, 22)
+                im = Image.new("RGBA", (size, n * size), (0, 0, 0, 0))
+                d = ImageDraw.Draw(im)
+                for j in range(n):
+                    a = int(25 + 150 * (j / n) ** 2)
+                    d.text((size / 2, j * size + size / 2), rnd.choice("01ABCDEF<>{}#$%&*+=?"), font=f, fill=(57, 255, 20, a), anchor="mm")
+                strips.append(im)
+            cache[key] = strips
+            self._strip_cache = cache
+        return cache[key]
+
+    def animate(self, frame, ctx, t):
+        strips = self._strips(ctx)
+        cols = 22
+        for i, (x, y, z, vx, ph) in enumerate(particles(57, cols)):
+            st = strips[i % len(strips)]
+            span = ctx.h + st.height
+            py = (y * span + t * (90 + 160 * z) * ctx.s) % span - st.height
+            paste(frame, st, x * ctx.w, py, 0.45 + 0.35 * z)
+        d = ImageDraw.Draw(frame, "RGBA")
+        yy = (t * 0.3 % 1) * ctx.h
+        d.rectangle((0, yy, ctx.w, yy + 3 * ctx.s), fill=(57, 255, 20, 18))
+
+    def card(self, ctx, w, h, label, text, state, index, image=None):
+        good = state == "correct"
+        def paint(img, d, W, H, k):
+            d.rectangle((0, 0, W - 1, H - 1), fill=(57, 255, 20, 235) if good else (0, 16, 4, 225), outline=self.accent + (255,), width=int(3 * ctx.s * k))
+            ink = (0, 20, 4) if good else self.text_color
+            d.text((H * 0.22, H / 2), f"[{label}]", font=load_font(FONT_FILES[self.display], int(H * 0.32)), fill=ink, anchor="lm")
+            right = W - H * 0.25
+            if good:
+                d.text((W - H * 0.25, H / 2), "OK", font=load_font(FONT_FILES[self.display], int(H * 0.3)), fill=ink, anchor="rm")
+                right = W - H * 0.85
+            self._card_text(d, k, H * 1.05, H * 0.12, right, H * 0.88, text, ctx, ink, image, img, size=42)
+        return supersample(w, h, paint)
+
+    def question_panel(self, ctx, w, h, text):
+        def paint(img, d, W, H, k):
+            d.rectangle((0, 0, W - 1, H - 1), fill=(0, 10, 2, 200), outline=self.accent + (180,), width=int(2 * ctx.s * k))
+            d.rectangle((0, 0, W - 1, 44 * ctx.s * k), fill=self.accent + (220,))
+            d.text((16 * ctx.s * k, 22 * ctx.s * k), "C:\\QUIZ> run question.exe", font=load_font(FONT_FILES[self.display], int(24 * ctx.s * k)), fill=(0, 20, 4), anchor="lm")
+            draw_text(d, (34 * ctx.s * k, 64 * ctx.s * k, W - 34 * ctx.s * k, H - 24 * ctx.s * k), "> " + text, self.text_font, 60 * ctx.s * k, 22 * ctx.s * k, self.text_color)
+        return supersample(w, h, paint)
+
+    def badge(self, ctx, w, h, answer):
+        def paint(img, d, W, H, k):
+            d.rectangle((0, 0, W - 1, H - 1), fill=self.accent + (255,))
+            f = load_font(FONT_FILES[self.display], int(H * 0.22))
+            d.text((H * 0.3, H * 0.3), "ACCESS GRANTED", font=f, fill=(0, 40, 8), anchor="lm")
+            draw_text(d, (H * 0.3, H * 0.45, W - H * 0.3, H * 0.95), answer, self.text_font, H * 0.36, H * 0.2, (0, 20, 4), align="left")
+        return supersample(w, h, paint)
+
+
+class Notebook(Template):
+    id = "notebook"
+    label = "Notebook Doodle"
+    description = "Lined paper, sticky-note answers, red-pen reveal."
+    display = "inkfree"
+    text_font = "comic_b"
+    countdown = "sketch"
+    header_style = "text"
+    card_entrance = "pop"
+    text_color = (30, 41, 59)
+    muted = (71, 85, 105)
+    accent = (220, 38, 38)
+    accent2 = (37, 99, 235)
+    timer_track = (30, 41, 59, 50)
+    option_colors = [(254, 240, 138), (251, 207, 232), (191, 219, 254), (187, 247, 208), (233, 213, 255), (254, 215, 170)]
+
+    def background(self, ctx):
+        img = noise_texture(ctx.w, ctx.h, (252, 249, 238), 5, 8)
+        d = ImageDraw.Draw(img, "RGBA")
+        gap = int(58 * ctx.s)
+        for y in range(int(130 * ctx.s), ctx.h, gap):
+            d.line((0, y, ctx.w, y), fill=(96, 165, 250, 90), width=max(1, int(2 * ctx.s)))
+        mx = int(70 * ctx.s)
+        d.line((mx, 0, mx, ctx.h), fill=(239, 68, 68, 140), width=max(1, int(3 * ctx.s)))
+        for fy in (0.2, 0.5, 0.8):
+            r = 14 * ctx.s
+            d.ellipse((mx * 0.45 - r, ctx.h * fy - r, mx * 0.45 + r, ctx.h * fy + r), fill=(226, 222, 210))
+        return img
+
+    def animate(self, frame, ctx, t):
+        d = ImageDraw.Draw(frame, "RGBA")
+        cx, cy, r = ctx.w - 80 * ctx.s, ctx.h - 90 * ctx.s, 34 * ctx.s
+        a = t * 0.8
+        pts = [(cx + math.cos(a + j * math.pi / 5) * (r if j % 2 == 0 else r * 0.45), cy + math.sin(a + j * math.pi / 5) * (r if j % 2 == 0 else r * 0.45)) for j in range(11)]
+        d.line(pts, fill=(37, 99, 235, 160), width=max(1, int(3 * ctx.s)), joint="curve")
+        sx, sy = 110 * ctx.s, ctx.h - 90 * ctx.s
+        spiral = [(sx + math.cos(i * 0.35 + t) * i * 1.6 * ctx.s, sy + math.sin(i * 0.35 + t) * i * 1.6 * ctx.s) for i in range(40)]
+        d.line(spiral, fill=(220, 38, 38, 120), width=max(1, int(3 * ctx.s)), joint="curve")
+
+    def card(self, ctx, w, h, label, text, state, index, image=None):
+        good = state == "correct"
+        col = (187, 247, 208) if good else self.option_colors[index % len(self.option_colors)]
+        def paint(img, d, W, H, k):
+            sh = 8 * ctx.s * k
+            m = 10 * ctx.s * k
+            d.rectangle((m + sh, m + sh, W - m + sh * 0.3, H - m + sh * 0.3), fill=(0, 0, 0, 40))
+            d.rectangle((m, m, W - m - sh, H - m - sh), fill=col + (255,))
+            d.rectangle((W / 2 - 60 * ctx.s * k, m - 6 * ctx.s * k, W / 2 + 60 * ctx.s * k, m + 16 * ctx.s * k), fill=(255, 255, 255, 140))
+            hh = H - m - sh
+            d.text((m + hh * 0.42, (m + hh) / 2 + m / 2), label, font=load_font(FONT_FILES["comic_b"], int(hh * 0.34)), fill=self.text_color, anchor="mm")
+            right = W - m - sh - hh * 0.3
+            if good:
+                sketch_ellipse(d, m + hh * 0.42, (m + hh) / 2 + m / 2, hh * 0.3, hh * 0.28, self.accent + (255,), 4 * ctx.s * k, index + 3, 1.6 * ctx.s * k, 1.1)
+                draw_check(d, W - m - sh - hh * 0.5, (m + hh) / 2 + m / 2, hh * 0.42, self.accent, 7 * ctx.s * k)
+                right = W - m - sh - hh * 0.9
+            self._card_text(d, k, m + hh * 0.85, m + hh * 0.12, right, hh * 0.92, text, ctx, self.text_color, image, img, size=44)
+        base = supersample(w, h, paint)
+        return base.rotate((-1 if index % 2 else 1) * 0.8, resample=Image.BICUBIC, expand=False)
+
+    def question_panel(self, ctx, w, h, text):
+        def paint(img, d, W, H, k):
+            used, _ = draw_text(d, (40 * ctx.s * k, 10 * ctx.s * k, W - 40 * ctx.s * k, H - 40 * ctx.s * k), text, self.text_font, 66 * ctx.s * k, 24 * ctx.s * k, self.text_color)
+            y = min(H - 16 * ctx.s * k, (H - 30 * ctx.s * k) / 2 + used / 2 + 18 * ctx.s * k)
+            sketch_line(d, [(W * 0.2, y), (W * 0.8, y)], self.accent + (200,), 4 * ctx.s * k, random.Random(3), 3 * ctx.s * k)
+        return supersample(w, h, paint)
+
+    def explanation_panel(self, ctx, w, h, text):
+        def paint(img, d, W, H, k):
+            d.rectangle((0, 0, W, H), fill=(255, 255, 255, 235))
+            sketch_rect(d, (4 * k, 4 * k, W - 4 * k, H - 4 * k), self.accent2 + (200,), 3 * ctx.s * k, 11, 1.8 * ctx.s * k)
+            d.text((30 * ctx.s * k, 26 * ctx.s * k), "Why?", font=load_font(FONT_FILES[self.display], int(36 * ctx.s * k)), fill=self.accent2, anchor="lt")
+            draw_text(d, (30 * ctx.s * k, 80 * ctx.s * k, W - 30 * ctx.s * k, H - 24 * ctx.s * k), text, self.text_font, 40 * ctx.s * k, 18 * ctx.s * k, self.text_color, align="left", valign="top")
+        return supersample(w, h, paint)
+
+
+class Aurora(Template):
+    id = "aurora"
+    label = "Aurora Glass"
+    description = "Flowing aurora light, frosted glass cards, soft ring timer."
+    display = "poppins_xb"
+    text_font = "poppins_xb"
+    countdown = "ring"
+    header_style = "pill"
+    card_entrance = "fade"
+    accent = (139, 92, 246)
+    accent2 = (45, 212, 191)
+    muted = (203, 213, 225)
+
+    def _blobs(self, sw, sh):
+        key = (sw, sh)
+        cache = getattr(self, "_blob_cache", {})
+        if key not in cache:
+            blobs = []
+            for col in ((45, 212, 191), (139, 92, 246), (236, 72, 153), (59, 130, 246)):
+                size = int(max(sw, sh) * 0.9)
+                m = Image.new("L", (size, size), 0)
+                ImageDraw.Draw(m).ellipse((size * 0.2, size * 0.2, size * 0.8, size * 0.8), fill=210)
+                m = m.filter(ImageFilter.GaussianBlur(size * 0.12))
+                b = Image.new("RGBA", (size, size), col + (0,))
+                b.putalpha(m)
+                blobs.append(b)
+            cache[key] = blobs
+            self._blob_cache = cache
+        return cache[key]
+
+    def background(self, ctx):
+        return Image.new("RGB", (ctx.w, ctx.h), (8, 10, 32))
+
+    def animate(self, frame, ctx, t):
+        sw, sh = max(2, ctx.w // 6), max(2, ctx.h // 6)
+        small = Image.new("RGBA", (sw, sh), (8, 10, 32, 255))
+        for i, b in enumerate(self._blobs(sw, sh)):
+            x = sw * (0.5 + 0.42 * math.sin(t * (0.13 + i * 0.04) + i * 1.7)) - b.width / 2
+            y = sh * (0.5 + 0.42 * math.cos(t * (0.11 + i * 0.05) + i * 2.3)) - b.height / 2
+            small.alpha_composite(b, (int(x), int(y))) if x >= 0 and y >= 0 else paste(small, b, x, y)
+        frame.paste(small.convert("RGB").resize((ctx.w, ctx.h), Image.BILINEAR))
+
+    def card(self, ctx, w, h, label, text, state, index, image=None):
+        good = state == "correct"
+        def paint(img, d, W, H, k):
+            d.rounded_rectangle((0, 0, W - 1, H - 1), radius=H * 0.3, fill=(34, 197, 94, 150) if good else (255, 255, 255, 34), outline=(187, 247, 208, 255) if good else (255, 255, 255, 110), width=int(2.5 * ctx.s * k))
+            d.line((H * 0.4, 3 * k, W - H * 0.4, 3 * k), fill=(255, 255, 255, 90), width=int(2 * k))
+            r = H * 0.3
+            d.ellipse((H * 0.5 - r, H / 2 - r, H * 0.5 + r, H / 2 + r), fill=(255, 255, 255, 230 if good else 60))
+            d.text((H * 0.5, H / 2), label, font=load_font(FONT_FILES[self.display], int(r * 1.05)), fill=GREEN_DEEP if good else (255, 255, 255), anchor="mm")
+            right = W - H * 0.35
+            if good:
+                draw_check(d, W - H * 0.5, H / 2, H * 0.38, (255, 255, 255), 6 * ctx.s * k)
+                right = W - H * 0.85
+            self._card_text(d, k, H * 0.95, H * 0.12, right, H * 0.88, text, ctx, (255, 255, 255), image, img, size=44)
+        return supersample(w, h, paint)
+
+    def question_panel(self, ctx, w, h, text):
+        def paint(img, d, W, H, k):
+            d.rounded_rectangle((0, 0, W - 1, H - 1), radius=44 * ctx.s * k, fill=(255, 255, 255, 30), outline=(255, 255, 255, 100), width=int(2.5 * ctx.s * k))
+            draw_text(d, (44 * ctx.s * k, 30 * ctx.s * k, W - 44 * ctx.s * k, H - 30 * ctx.s * k), text, self.text_font, 72 * ctx.s * k, 26 * ctx.s * k, (255, 255, 255))
+        return supersample(w, h, paint)
+
+
+TEMPLATES = {cls.id: cls() for cls in (GameShow, Knowledge, Neon, Minimal, Cartoon, Television, Chalkboard, Terminal, Notebook, Aurora)}
+TEMPLATE_GROUPS = {"game_show": "bold", "neon": "bold", "tv": "bold", "terminal": "bold", "knowledge": "clean", "minimal": "clean",
+                   "aurora": "clean", "cartoon": "playful", "chalkboard": "playful", "notebook": "playful"}
+COUNTDOWN_STYLES = ("template", "ring", "number", "bar", "digital", "segments", "bubble", "sketch", "terminal")
+REVEAL_STYLES = ("glow", "pulse", "stamp", "confetti")
 TRANSITION_STYLES = ("slide", "fade", "zoom")
 
 
@@ -769,4 +1123,4 @@ def get_template(template_id: str) -> Template:
 
 
 def list_templates() -> List[Dict[str, Any]]:
-    return [{"id": t.id, "label": t.label, "description": t.description, "countdown": t.countdown} for t in TEMPLATES.values()]
+    return [{"id": t.id, "label": t.label, "description": t.description, "countdown": t.countdown, "group": TEMPLATE_GROUPS.get(t.id, "bold")} for t in TEMPLATES.values()]

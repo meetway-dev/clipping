@@ -103,3 +103,16 @@ def test_composer_frames_and_reveal_state():
     assert before.tobytes() != after.tobytes()
     assert c.render_frame(c.duration + 5).size == (240, 240)
     assert c.question_at(seg["start"] + 0.1) == 0
+
+
+def test_every_template_and_style_renders_deterministically(tmp_path):
+    from core.quiz.templates import COUNTDOWN_STYLES, REVEAL_STYLES, TEMPLATES
+    styles = list(COUNTDOWN_STYLES)
+    for n, tid in enumerate(TEMPLATES):
+        st = normalize_settings({"template": tid, "format": "1:1", "resolution": 720, "countdown_style": styles[n % len(styles)],
+                                 "reveal_style": REVEAL_STYLES[n % len(REVEAL_STYLES)]})
+        c = QuizComposer(QUIZ, st, tmp_path, {}, (240, 240))
+        seg = [s for s in c.timeline["segments"] if s["kind"] == "question"][0]
+        for t in (seg["phases"]["countdown"][0] + 1, seg["phases"]["reveal"][0] + 0.4):
+            a, b = c.render_frame(t), c.render_frame(t)
+            assert a.size == (240, 240) and a.tobytes() == b.tobytes()
