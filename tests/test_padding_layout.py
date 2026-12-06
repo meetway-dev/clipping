@@ -157,6 +157,8 @@ class TestPaddingAndCameraLayouts(unittest.TestCase):
         # Captions retain the safe-area gap and the added upward baseline lift.
         found_default_margin = False
         found_header_margin = False
+        top_pad_px = int(round(1920 * 0.20))
+        banner_height = 0
         for line in content.splitlines():
             if line.startswith("Style: Default,"):
                 parts = line.split(",")
@@ -166,7 +168,13 @@ class TestPaddingAndCameraLayouts(unittest.TestCase):
             elif line.startswith("Style: TopicHeader,"):
                 parts = line.split(",")
                 margin_v = int(parts[21])
-                self.assertEqual(margin_v, 175)
+                font_size = int(parts[2])
+                # Single-line title: measured card height is one line plus vertical padding.
+                banner_height = int(round(font_size * 1.24)) + 2 * 30
+                # The banner must sit inside the top safe zone, never bleed past it.
+                self.assertGreaterEqual(margin_v, 14)
+                self.assertLessEqual(margin_v + banner_height, top_pad_px,
+                                     "Headline banner must stay inside the top safe zone")
                 found_header_margin = True
 
         self.assertTrue(found_default_margin, "Style: Default with custom MarginV not found")

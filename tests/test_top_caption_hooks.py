@@ -14,13 +14,13 @@ def test_generated_top_caption_hooks_are_specific_and_validated(monkeypatch):
     manager = build_manager()
     captured = {}
     response_hooks = [
-        {"type": "Curiosity", "hook": "Why every millisecond between heartbeats reveals how your nervous system handles stress"},
-        {"type": "Question", "hook": "What happens in the tiny gaps between each heartbeat, and why can that timing matter?"},
-        {"type": "Explainer", "hook": "Heart rate variability measures millisecond timing changes between beats, adding context beyond your average BPM"},
-        {"type": "Detail", "hook": "Your heartbeats are never perfectly evenly spaced, and those small timing differences reveal another part of the story"},
-        {"type": "Mechanism", "hook": "How HRV tracks beat-to-beat timing shifts in milliseconds that a single heart-rate number cannot show"},
-        {"type": "Duplicate", "hook": "Why every millisecond between heartbeats reveals how your nervous system handles stress"},
-        {"type": "Too long", "hook": "This caption is intentionally written to be far longer than two hundred and twenty characters so that the validator rejects rambling multi sentence paragraphs that would cover half of the entire vertical video frame during playback and distract viewers"},
+        {"type": "Curiosity", "hook": "HRV: the gaps between heartbeats"},
+        {"type": "Question", "hook": "What do heartbeat gaps reveal?"},
+        {"type": "Explainer", "hook": "Heart rate variability explained"},
+        {"type": "Detail", "hook": "Your heartbeats are never even"},
+        {"type": "Mechanism", "hook": "How HRV tracks beat timing"},
+        {"type": "Duplicate", "hook": "HRV: the gaps between heartbeats"},
+        {"type": "Too long", "hook": "This caption is intentionally written to be far longer than sixty four characters so that the validator rejects rambling multi sentence paragraphs that would cover half of the entire vertical video frame during playback and distract viewers"},
     ]
 
     def fake_generate(**kwargs):
@@ -36,8 +36,8 @@ def test_generated_top_caption_hooks_are_specific_and_validated(monkeypatch):
 
     assert len(hooks) == 5
     assert len({item["hook"].casefold() for item in hooks}) == 5
-    assert all(12 <= len(item["hook"].split()) <= 26 for item in hooks)
-    assert all(len(item["hook"]) <= 220 for item in hooks)
+    assert all(3 <= len(item["hook"].split()) <= 10 for item in hooks)
+    assert all(len(item["hook"]) <= 64 for item in hooks)
     assert "Do not invent statistics" in captured["prompt"]
     assert "HRV Explained" in captured["prompt"]
 
@@ -52,10 +52,10 @@ def test_offline_top_caption_hook_uses_the_clip_transcript_without_fake_claims(m
     )
 
     assert len(hooks) == 1
-    assert "HRV Explained" in hooks[0]["hook"]
-    assert "variation exists between heartbeats" in hooks[0]["hook"]
+    assert hooks[0]["hook"] == "HRV Explained"
     assert all("99%" not in item["hook"] for item in hooks)
-    assert all(len(item["hook"]) <= 210 for item in hooks)
+    assert all(2 <= len(item["hook"].split()) <= 10 for item in hooks)
+    assert all(len(item["hook"]) <= 64 for item in hooks)
 
 
 def test_select_best_humanized_top_title_uses_full_video_context_and_95_plus(monkeypatch):
@@ -71,14 +71,14 @@ def test_select_best_humanized_top_title_uses_full_video_context_and_95_plus(mon
             "candidates": [
                 {
                     "type": "Explainer",
-                    "hook": "Why deep sleep clears brain waste: slow-wave activity moves cerebrospinal fluid through the brain overnight",
+                    "hook": "Deep sleep clears brain waste",
                     "style": "explainer",
                     "score": 98,
                     "reason": "Immediately clarifies the sleep mechanism and hooks curiosity."
                 },
                 {
                     "type": "Curiosity",
-                    "hook": "What happens during deep sleep: cerebrospinal fluid helps move metabolic waste out of the brain",
+                    "hook": "What deep sleep does to your brain",
                     "style": "curiosity",
                     "score": 96,
                     "reason": "Clear, natural human phrasing."
@@ -103,7 +103,7 @@ def test_select_best_humanized_top_title_uses_full_video_context_and_95_plus(mon
         min_score=95,
     )
 
-    assert res["selected_title"] == "Why deep sleep clears brain waste: slow-wave activity moves cerebrospinal fluid through the brain overnight"
+    assert res["selected_title"] == "Deep sleep clears brain waste"
     assert res["score"] == 98
     assert res["topic_label"] == "Sleep and Memory"
     assert res["source"] == "gemini"
@@ -129,7 +129,7 @@ def test_select_best_humanized_top_title_refines_when_scores_below_95(monkeypatc
         return json.dumps({
             "topic_label": "Insulin Resistance",
             "candidates": [
-                {"type": "Curiosity", "hook": "Why morning glucose can rise before breakfast: cortisol signals the liver to release stored glucose", "style": "curiosity", "score": 97, "reason": "Explains the timing and mechanism."}
+                {"type": "Curiosity", "hook": "Why morning glucose spikes", "style": "curiosity", "score": 97, "reason": "Explains the timing and mechanism."}
             ],
         })
 
@@ -144,7 +144,7 @@ def test_select_best_humanized_top_title_refines_when_scores_below_95(monkeypatc
 
     assert len(calls) == 2
     assert res["score"] == 97
-    assert res["selected_title"] == "Why morning glucose can rise before breakfast: cortisol signals the liver to release stored glucose"
+    assert res["selected_title"] == "Why morning glucose spikes"
 
 
 def test_summarize_podcast_preserves_gemini_source_and_samples_full_transcript(monkeypatch):
@@ -218,7 +218,7 @@ def test_generate_hooks_endpoint_uses_project_video_context(monkeypatch):
             "candidates": [
                 {
                     "type": "Explainer",
-                    "hook": "How Zone 2 cardio can rebuild mitochondria: conversational pacing helps muscles rely more on fat for energy",
+                    "hook": "Zone 2 cardio rebuilds mitochondria",
                     "style": "explainer",
                     "score": 97,
                     "reason": "Clear topic and high engagement."
@@ -236,7 +236,7 @@ def test_generate_hooks_endpoint_uses_project_video_context(monkeypatch):
     })
     assert resp.status_code == 200
     body = resp.json()
-    assert body["best_hook"] == "How Zone 2 cardio can rebuild mitochondria: conversational pacing helps muscles rely more on fat for energy"
+    assert body["best_hook"] == "Zone 2 cardio rebuilds mitochondria"
     assert body["best_score"] == 97
     assert body["source"] == "gemini"
     assert "How Insulin Sensitivity Shapes Longevity" in captured["prompt"]
@@ -419,7 +419,7 @@ def test_select_best_humanized_top_title_reads_full_detailed_transcript_and_retu
             "candidates": [
                 {
                     "type": "Explainer",
-                    "hook": "How Zone 2 Cardio Rebuilds Mitochondria: Holding a conversational pace under 2 mmol lactate trains cells to burn fat efficiently",
+                    "hook": "Zone 2 rebuilds mitochondria",
                     "style": "explainer",
                     "score": 98,
                     "reason": "Captures the exact mechanism and minor lactate detail from the transcript.",
@@ -441,7 +441,8 @@ def test_select_best_humanized_top_title_reads_full_detailed_transcript_and_retu
     )
 
     assert "2.0 mmol per liter" in captured["prompt"]
-    assert len(res["selected_title"].split()) > 12
+    assert 3 <= len(res["selected_title"].split()) <= 10
+    assert len(res["selected_title"]) <= 64
     assert len(res["key_details"]) == 3
     assert "mitochondrial biogenesis" in res["key_details"][1]
     assert "Zone 2" in res["analysis_summary"]
@@ -459,14 +460,14 @@ def test_select_best_caption_reads_clip_end_and_refines_short_ai_draft(monkeypat
         if len(prompts) == 1:
             return json.dumps({
                 "candidates": [
-                    {"type": "Short", "hook": "Zone 2 changes how you burn fat", "score": 98}
+                    {"type": "Rambling", "hook": "Zone 2 changes how you burn fat in ways that many endurance athletes completely misunderstand over long training blocks", "score": 98}
                 ]
             })
         return json.dumps({
             "candidates": [
                 {
                     "type": "Explainer",
-                    "hook": "Why Zone 2 feels conversational: this pace keeps lactate low while training muscles to use fat efficiently",
+                    "hook": "Why Zone 2 feels easy",
                     "score": 98,
                 }
             ]
@@ -480,9 +481,9 @@ def test_select_best_caption_reads_clip_end_and_refines_short_ai_draft(monkeypat
     )
 
     assert ending_detail in prompts[0]
-    assert "complete transcript" in prompts[1]
-    assert result["selected_title"].startswith("Why Zone 2 feels conversational")
-    assert len(result["selected_title"].split()) >= 12
+    assert "top-of-video TITLES" in prompts[1]
+    assert result["selected_title"].startswith("Why Zone 2 feels easy")
+    assert 3 <= len(result["selected_title"].split()) <= 10
 
 
 def test_offline_caption_uses_explanation_from_clip_transcript(monkeypatch):
@@ -498,12 +499,12 @@ def test_offline_caption_uses_explanation_from_clip_transcript(monkeypatch):
         topic_title="Deep sleep",
     )
 
-    assert "cerebrospinal fluid" in result["selected_title"]
-    assert "clear metabolic waste" in result["selected_title"]
-    assert len(result["selected_title"].split()) >= 12
+    assert result["selected_title"] == "Deep sleep"
+    assert 2 <= len(result["selected_title"].split()) <= 10
+    assert len(result["selected_title"]) <= 64
 
 
-def test_lengthy_top_caption_never_truncates_and_overlaps_video_with_card_styles(tmp_path):
+def test_lengthy_top_caption_is_condensed_to_a_readable_title_on_video(tmp_path):
     from core.subtitles import SubtitleGenerator
 
     long_caption = (
@@ -511,11 +512,29 @@ def test_lengthy_top_caption_never_truncates_and_overlaps_video_with_card_styles
         "moves through the brain, helping clear metabolic waste and beta-amyloid proteins "
         "that build up while you are awake and may affect how the brain functions."
     )
-    formatted = SubtitleGenerator.format_multiline_headline(long_caption, max_chars_per_line=34)
+
+    # The on-screen title is the lead clause, not the whole paragraph.
+    condensed = SubtitleGenerator._condense_headline(long_caption)
+    assert condensed == "Why Deep Sleep Clears Brain Waste"
+    assert len(condensed.split()) <= 11 and len(condensed) <= 64
+
+    # A caption with no natural clause break is trimmed at a word boundary.
+    no_break = "a b c d e f g h i j k l m n o p q r s t u v w x y z"
+    trimmed = SubtitleGenerator._condense_headline(no_break, max_words=8)
+    assert len(trimmed.split()) == 8
+    assert not trimmed.endswith(" ")
+
+    # At 64 chars/line the 30-char title fits on one line without wrapping.
+    formatted = SubtitleGenerator.format_multiline_headline("Why Deep Sleep Clears Brain Waste", max_chars_per_line=64)
     lines = formatted.split("\\N")
-    assert 4 <= len(lines) <= 8
-    assert all(len(line) <= 34 for line in lines)
-    assert "functions." in lines[-1]
+    assert len(lines) == 1
+    assert lines[0] == "Why Deep Sleep Clears Brain Waste"
+
+    # Longer text wraps into balanced lines within the width budget.
+    wrapped = SubtitleGenerator.format_multiline_headline("Why Ultra-processed Food Ruins Sleep Quality", max_chars_per_line=22)
+    wlines = wrapped.split("\\N")
+    assert len(wlines) <= 3
+    assert all(len(line) <= 22 for line in wlines)
 
     for style_name in ("editorial_glass", "neon_cinema", "clean_light", "bold_impact"):
         ass_path = tmp_path / f"overlap_{style_name}.ass"
@@ -530,11 +549,16 @@ def test_lengthy_top_caption_never_truncates_and_overlaps_video_with_card_styles
         )
         content = ass_path.read_text(encoding="utf-8")
         header_style = next(ln for ln in content.splitlines() if ln.startswith("Style: TopicHeader,"))
-        margin_v = int(header_style.split(",")[21])
-        # With only 10% (192px) padding and a 4+ line card, it anchors cleanly at 104px and overlaps onto the video
-        assert margin_v == 104
-        assert "functions." in content
-        assert r"\fad(250,0)" not in next(ln for ln in content.splitlines() if "TopicHeader,," in ln)
+        fields = header_style.split(",")
+        # Placement lives in the style so callers can read it back; text is left-anchored.
+        assert int(fields[19]) > 0, "TopicHeader must have a left margin for the card rail"
+        assert int(fields[21]) > 0, "TopicHeader must carry a vertical margin"
+        text_event = next(ln for ln in content.splitlines() if "TopicHeader,," in ln)
+        assert "\\fs" in text_event and "\\b1" in text_event
+        # The paragraph is condensed, so the trailing sentence is never burned in.
+        assert "beta-amyloid" not in content
+        assert "Why Deep Sleep" in content
+        assert "Brain Waste" in content
         if style_name != "bold_impact":
             assert "TopicHeaderBg,," in content
             assert "TopicHeaderAccent,," in content

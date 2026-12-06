@@ -15,66 +15,68 @@ class SubtitleGenerator:
 
     CAPTION_BASELINE_LIFT_PX = 120  # Lifts bottom captions further above the bottom edge
 
+    # ASS alpha is inverted: &H00 = fully opaque, &HFF = fully transparent.
     TOP_CAPTION_STYLES = {
         "editorial_glass": {
             "name": "Editorial Glass Card",
             "fontname": "Segoe UI",
             "has_card": True,
-            "card_bg": "&H220A0C10",        # ~87% opaque deep obsidian glass
-            "card_border": "&H5500E5FF",    # Subtle gold border
-            "accent_bar": "&H0000E5FF",     # Vivid gold top accent bar
-            "hook_color": "&H0000E5FF",     # Vivid gold hook line
-            "body_color": "&H00F8F9FA",     # Crisp white explanatory lines
-            "outline_color": "&H00080808",
-            "back_color": "&H88000000",
-            "outline": 2.0,
-            "shadow": 1.2,
+            "card_alpha": "90",              # ~44% black scrim, video still reads through
+            "card_border_alpha": "C8",       # whisper-thin 22% hairline
+            "accent_bar": "&H0000E5FF",      # Warm gold accent rail
+            "hook_color": "&H00FFFFFF",      # Title reads as clean white
+            "body_color": "&H00C8C2BC",      # Muted follow-up line
+            "outline_color": "&H00000000",
+            "outline": 0.0,
+            "shadow": 0.6,
             "uppercase": False,
+            "accent_align": "left",
         },
         "neon_cinema": {
             "name": "Neon Cinema Card",
             "fontname": "Segoe UI",
             "has_card": True,
-            "card_bg": "&H22080E18",
-            "card_border": "&H55FFFF00",    # Electric cyan border
-            "accent_bar": "&H00FFFF00",     # Electric cyan top bar
-            "hook_color": "&H00FFFF00",     # Electric cyan hook
-            "body_color": "&H00FFFFFF",
-            "outline_color": "&H00080A12",
-            "back_color": "&H88000000",
-            "outline": 2.0,
-            "shadow": 1.2,
+            "card_alpha": "CC",
+            "card_border_alpha": "AE",
+            "accent_bar": "&H00FFFF00",      # Electric cyan rail
+            "hook_color": "&H00FFFFFF",
+            "body_color": "&H00BFD4D6",
+            "outline_color": "&H00000000",
+            "outline": 0.0,
+            "shadow": 0.6,
             "uppercase": False,
+            "accent_align": "left",
         },
         "clean_light": {
             "name": "Clean Editorial Light",
             "fontname": "Segoe UI",
             "has_card": True,
-            "card_bg": "&H14F4F2ED",        # Frosted warm ivory
-            "card_border": "&H35181818",
-            "accent_bar": "&H002635D9",     # Deep editorial crimson
-            "hook_color": "&H001C27B8",     # Rich crimson hook
-            "body_color": "&H00181818",     # Crisp dark charcoal
-            "outline_color": "&H40FFFFFF",
-            "back_color": "&H20000000",
-            "outline": 0.6,
+            "card_alpha": "E4",              # faint ivory wash, lets the video through
+            "card_border_alpha": "C8",
+            "accent_bar": "&H002635D9",      # Deep editorial crimson rail
+            "hook_color": "&H00141414",
+            "body_color": "&H004A4A4A",
+            "outline_color": "&H00FFFFFF",
+            "outline": 0.0,
             "shadow": 0.0,
             "uppercase": False,
+            "accent_align": "left",
         },
         "bold_impact": {
             "name": "Bold Floating Text",
-            "fontname": "Arial",
+            "fontname": "Segoe UI",
             "has_card": False,
-            "card_bg": "&H00000000",
-            "card_border": "&H00000000",
+            "card_alpha": "FF",
+            "card_border_alpha": "FF",
             "accent_bar": "&H0000E5FF",
-            "hook_color": "&H0000E5FF",
-            "body_color": "&H00FFFFFF",
+            "hook_color": "&H00FFFFFF",
+            "body_color": "&H00D8D2CC",
             "outline_color": "&H00000000",
             "back_color": "&H90000000",
-            "outline": 4.2,
-            "shadow": 2.2,
+            "outline": 5.0,
+            "shadow": 2.0,
             "uppercase": False,
+            "accent_align": "none",
         },
     }
 
@@ -344,6 +346,40 @@ class SubtitleGenerator:
         return {"is_power": False, "color": None, "emoji": None}
 
     @classmethod
+    def _condense_headline(cls, text: str, max_words: int = 11, max_chars: int = 64) -> str:
+        """
+        Reduces an over-long caption to a readable on-screen title.
+        Prefers the natural lead clause, then a word-budget trim. Never ends mid-word.
+        """
+        clean = " ".join(str(text or "").split()).strip(" .:-")
+        if not clean:
+            return ""
+        if len(clean.split()) <= max_words and len(clean) <= max_chars:
+            return clean
+
+        # 1. Lead clause before a colon / dash / question mark is already a title.
+        for sep in [": ", " \u2014 ", " - ", "? "]:
+            if sep in clean:
+                lead = clean.split(sep)[0].strip(" .,:;-")
+                if 3 <= len(lead.split()) <= max_words and len(lead) <= max_chars:
+                    return lead
+
+        # 2. Drop a trailing explanatory clause after a comma when the lead still reads.
+        if ", " in clean:
+            lead = clean.split(", ")[0].strip(" .,:;-")
+            if 4 <= len(lead.split()) <= max_words and len(lead) <= max_chars:
+                return lead
+
+        # 3. Word-budget trim, cutting at a word boundary.
+        words: List[str] = []
+        for w in clean.split():
+            candidate = " ".join(words + [w])
+            if len(candidate) > max_chars or len(words) >= max_words:
+                break
+            words.append(w)
+        return " ".join(words).rstrip(" .,:;-") or clean[:max_chars].rstrip()
+
+    @classmethod
     def format_multiline_headline(
         cls,
         text: str,
@@ -540,51 +576,29 @@ class SubtitleGenerator:
             if part_info and part_info.lower() not in raw_headline.lower():
                 part_badge = part_info.upper() if tc_style.get("uppercase") else part_info
                 raw_headline = f"{raw_headline} ({part_badge})"
-            max_chars = 30 if tc_style["fontname"] == "Impact" else 36
-            formatted_headline = cls.format_multiline_headline(raw_headline, max_chars_per_line=max_chars, max_lines=8)
+            raw_headline = cls._condense_headline(raw_headline, max_words=11, max_chars=64)
+            max_chars = 22
+            formatted_headline = cls.format_multiline_headline(raw_headline, max_chars_per_line=max_chars, max_lines=3)
             line_elements = [ln for ln in formatted_headline.split("\\N") if ln.strip()]
             line_count = max(1, len(line_elements))
-            hook_lines, body_lines = cls._split_hook_and_body_lines(line_elements)
+            hook_lines = line_elements
 
-        # Adaptive header font size based on line count so lengthy explanations stay clear & balanced
-        is_compact_single = (line_count == 1 and len(raw_headline) <= 28)
-        if is_compact_single:
+        # One uniform, confident title size. No per-line-size jitter.
+        if line_count <= 1:
+            header_font_size = 66
+        elif line_count == 2:
             header_font_size = 60
-            body_font_size = 52
-            est_text_h = 74
-            est_banner_h = 74
         else:
-            if line_count >= 6:
-                header_font_size, body_font_size = 36, 32
-            elif line_count == 5:
-                header_font_size, body_font_size = 40, 35
-            elif line_count == 4:
-                header_font_size, body_font_size = 43, 37
-            elif line_count == 3:
-                header_font_size, body_font_size = 46, 40
-            elif line_count == 2:
-                header_font_size, body_font_size = 50, 43
-            else:
-                header_font_size, body_font_size = 54, 46
-            est_text_h = int(
-                round(
-                    len(hook_lines) * (header_font_size * 0.94)
-                    + len(body_lines) * (body_font_size * 0.98)
-                )
-            )
-            card_pad_v = 44 if tc_style["has_card"] else 0
-            est_banner_h = est_text_h + card_pad_v
+            header_font_size = 54
+        line_h = int(round(header_font_size * 1.24))
+        est_text_h = line_h * line_count
+        card_pad_v = 30 if tc_style["has_card"] else 0
+        est_banner_h = est_text_h + card_pad_v * 2
 
         banner_dialogue_line = ""
         if show_headline_banner and formatted_headline:
-            hook_tag = f"\\fs{header_font_size}\\b1\\c{tc_style['hook_color']}&\\3c{tc_style['outline_color']}&"
-            body_tag = f"\\fs{body_font_size}\\b0\\c{tc_style['body_color']}&\\3c{tc_style['outline_color']}&"
-            parts = []
-            if hook_lines:
-                parts.append(f"{{{hook_tag}}}" + "\\N".join(hook_lines))
-            if body_lines:
-                parts.append(f"{{{body_tag}}}" + "\\N".join(body_lines))
-            banner_dialogue_line = "\\N".join(parts)
+            hook_tag = f"\\fs{header_font_size}\\b1\\c{tc_style['hook_color']}&"
+            banner_dialogue_line = f"{{{hook_tag}}}" + "\\N".join(hook_lines)
 
         if is_fit_canvas:
             actual_top_space = top_pad_px if has_padding else max(80, min(950, top_space))
@@ -644,6 +658,14 @@ class SubtitleGenerator:
                 min(800, int(headline_top_margin))
             )
 
+        card_alpha = tc_style.get("card_alpha", "00")
+        card_border_alpha = tc_style.get("card_border_alpha", "00")
+        # Card geometry, shared by the drawn panel and the text style margins.
+        card_side_margin = 54
+        card_rail_w = 8
+        card_pad_l = 34
+        card_pad_r = 26
+        text_left_px = card_side_margin + card_pad_l + card_rail_w + 10
         header = f"""[Script Info]
 Title: ClipForge Viral Subtitles
 ScriptType: v4.00+
@@ -656,9 +678,9 @@ PlayResY: 1920
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Default,{style['fontname']},{caption_font_size},{style['primary_color']},{style['secondary_color']},{style['outline_color']},{style['back_color']},{style['bold']},{style.get('italic', 0)},0,0,100,100,{style.get('spacing', 2)},0,{style.get('border_style', 1)},{style['outline']},{style['shadow']},2,50,50,{active_margin_v},1
-Style: TopicHeaderBg,Arial,20,{tc_style['card_bg']},{tc_style['card_bg']},{tc_style['card_border']},&H00000000,0,0,0,0,100,100,0,0,1,2.0,0,7,0,0,0,1
+Style: TopicHeaderBg,Arial,20,&H{card_alpha}000000,&H{card_alpha}000000,&H{card_border_alpha}000000,&H00000000,0,0,0,0,100,100,0,0,1,1.2,0,7,0,0,0,1
 Style: TopicHeaderAccent,Arial,20,{tc_style['accent_bar']},{tc_style['accent_bar']},{tc_style['accent_bar']},&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
-Style: TopicHeader,{tc_style['fontname']},{header_font_size},{tc_style['hook_color']},{tc_style['body_color']},{tc_style['outline_color']},{tc_style['back_color']},1,0,0,0,100,100,0.4,0,1,{tc_style['outline']},{tc_style['shadow']},8,68,68,{header_margin_v},1
+Style: TopicHeader,{tc_style['fontname']},{header_font_size},{tc_style['hook_color']},{tc_style['body_color']},{tc_style['outline_color']},{tc_style.get('back_color', '&H00000000')},1,0,0,0,100,100,0.2,0,1,{tc_style['outline']},{tc_style['shadow']},7,{text_left_px},0,{header_margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -672,25 +694,40 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             h_start = cls.format_timestamp(0.0)
             h_end = cls.format_timestamp(total_duration)
             if tc_style["has_card"] and line_elements:
+                side_margin = card_side_margin
+                rail_w = card_rail_w
+                pad_l = card_pad_l
+                pad_r = card_pad_r
+                pad_v = 26
+                # Segoe UI Semibold averages ~0.44em per character at these sizes.
+                char_w = header_font_size * 0.44
                 longest_chars = max(len(ln) for ln in line_elements)
-                est_text_w = int(longest_chars * (header_font_size * 0.56))
-                card_w = max(620, min(996, est_text_w + 116))
-                card_left = (1080 - card_w) // 2
+                text_w = int(longest_chars * char_w)
+                card_w = max(420, min(1080 - side_margin * 2, text_w + pad_l + pad_r + rail_w))
+                card_left = side_margin
                 card_right = card_left + card_w
-                card_top = max(14, header_margin_v - 22)
-                card_bottom = min(1900, header_margin_v + est_text_h + 18)
-                rect_path = cls._rounded_rect_ass_path(card_left, card_top, card_right, card_bottom, radius=24)
+                card_top = max(14, header_margin_v - pad_v)
+                card_bottom = min(1900, header_margin_v + est_text_h + pad_v)
+                rect_path = cls._rounded_rect_ass_path(card_left, card_top, card_right, card_bottom, radius=16)
                 events.append(
                     f"Dialogue: 0,{h_start},{h_end},TopicHeaderBg,,0,0,0,,{{\\pos(0,0)\\p1}}{rect_path}{{\\p0}}"
                 )
-                bar_left = card_left + 72
-                bar_right = card_right - 72
-                if bar_right > bar_left + 40:
-                    bar_path = f"m {bar_left} {card_top} l {bar_right} {card_top} l {bar_right} {card_top + 6} l {bar_left} {card_top + 6}"
-                    events.append(
-                        f"Dialogue: 1,{h_start},{h_end},TopicHeaderAccent,,0,0,0,,{{\\pos(0,0)\\p1}}{bar_path}{{\\p0}}"
+                if tc_style.get("accent_align") == "left":
+                    rail_top = card_top + 16
+                    rail_bottom = card_bottom - 16
+                    rail_path = (
+                        f"m {card_left + 14} {rail_top} "
+                        f"l {card_left + 14 + rail_w} {rail_top} "
+                        f"l {card_left + 14 + rail_w} {rail_bottom} "
+                        f"l {card_left + 14} {rail_bottom}"
                     )
-            events.append(f"Dialogue: 2,{h_start},{h_end},TopicHeader,,0,0,0,,{banner_dialogue_line}")
+                    events.append(
+                        f"Dialogue: 1,{h_start},{h_end},TopicHeaderAccent,,0,0,0,,{{\\pos(0,0)\\p1}}{rail_path}{{\\p0}}"
+                    )
+            # Text is anchored to the same left rail via the style's MarginL/MarginV.
+            events.append(
+                f"Dialogue: 2,{h_start},{h_end},TopicHeader,,0,0,0,,{banner_dialogue_line}"
+            )
 
         # 2. Filter and normalize spoken words relative to clip start
         normalized_words = []

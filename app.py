@@ -759,13 +759,19 @@ async def preview_layout_frame(
         headline_title = (
             banner_text
             if (banner_text and banner_text.strip())
-            else "Why Deep Sleep Clears Brain Waste: Slow-wave sleep flushes out metabolic toxins while you rest."
+            else "Deep sleep clears brain waste"
         )
         cap_words = []
         if show_caption:
             sample_phrase = caption_text if (caption_text and caption_text.strip()) else "STOP SCROLLING AND LISTEN"
-            for w in sample_phrase.split():
-                cap_words.append({"word": w, "start": time_sec, "end": time_sec + 2.0})
+            tokens = sample_phrase.split()
+            # Spread the sample words across the 2s preview window so the frame
+            # at time_sec actually lands on a caption batch instead of an empty gap.
+            span = 1.6
+            step = span / max(1, len(tokens))
+            for i, w in enumerate(tokens):
+                w_start = time_sec + 0.05 + i * step
+                cap_words.append({"word": w, "start": w_start, "end": w_start + step * 0.95})
 
         SubtitleGenerator.create_ass_file(
             words=cap_words,

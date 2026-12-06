@@ -283,19 +283,33 @@ class OllamaManager:
     def _is_explanatory_top_caption(candidate: Dict[str, Any]) -> bool:
         caption = str(candidate.get("hook") or "").strip()
         word_count = len(caption.split())
-        return 12 <= word_count <= 26 and len(caption) <= 220
+        return 3 <= word_count <= 10 and len(caption) <= 64
 
     @classmethod
     def _build_explanatory_top_caption(cls, transcript: str, topic: str = "") -> str:
-        sentences = cls._extract_transcript_sentences(transcript, max_items=3)
-        evidence = " ".join(sentences[:2]).strip()
+        """Offline fallback: condense the topic into a short, readable on-screen title."""
         topic_label = " ".join(str(topic or "").split()).strip(" .:-")
-        caption = f"{topic_label}: {evidence}" if topic_label and evidence else evidence or topic_label
-        if not caption:
-            caption = " ".join(str(transcript or "").split())
-        if len(caption) > 220:
-            caption = caption[:220].rsplit(" ", 1)[0].rstrip(" ,;:-")
-        return caption
+        if topic_label:
+            # Prefer the clause before a colon: it is already the headline.
+            head = re.split(r"\s*[:\u2014]\s*|\s+-\s+", topic_label, maxsplit=1)[0].strip(" .:,-")
+            if 2 <= len(head.split()) <= 10 and len(head) <= 64:
+                return head
+            # Too long: drop a trailing explanatory clause, then trim to a title.
+            head = re.split(r"(?<=[a-z])[,;]\s", head, maxsplit=1)[0].strip(" .:,-")
+            if 2 <= len(head.split()) <= 10 and len(head) <= 64:
+                return head
+            words = head.split()[:8]
+            condensed = " ".join(words).rstrip(" ,;:-")
+            if len(condensed.split()) >= 2:
+                return condensed
+
+        sentences = cls._extract_transcript_sentences(transcript, max_items=1)
+        if sentences:
+            first = sentences[0].split()[:8]
+            condensed = " ".join(first).rstrip(" ,;:-")
+            if len(condensed.split()) >= 2:
+                return condensed
+        return topic_label or "Key insight"
 
     def generate_viral_hooks(
         self,
@@ -317,15 +331,15 @@ class OllamaManager:
             "You are an expert human short-form video editor and editorial title strategist.\n"
             "This is a video clip extracted from a longer video. First, carefully read and analyze the ENTIRE "
             "clip transcript below, catching every minor detail, mechanism, example, number, and contrast.\n"
-            "Then write humanized, natural, engaging, and CLEARLY EXPLANATORY top-of-video captions so that "
-            "ANY viewer immediately understands both the hook AND what the clip actually explains.\n"
-            "Use the full clip transcript as the source of truth and the full video context to keep the topic crystal clear. "
-            "Make every option specific to the clip's actual idea, mechanism, contrast, or story details. Correct an obvious "
-            "speech-to-text spelling error only when the intended term is unambiguous from context.\n"
-            f"Create 10 genuinely different humanized explanatory options that each score {min_score}-99 out of 100 on clarity, "
-            "explanatory depth, human tone, and viewer retention. Aim for 12-26 words (80-200 characters, never over 220) — "
-            "each option must identify the topic and explain a concrete detail, not just tease it. Include a punchy lead plus "
-            "a clear explanation (for example using ':' or '—'). Write naturally in mixed case, not like a template.\n"
+            "Then write humanized, natural, engaging top-of-video captions. Each caption is a TITLE that sits above "
+            "a 9:16 short. A viewer must be able to read it in about one second, so it must be short and unmistakable.\n"
+            "Hard limits: 3-8 words, at most 50 characters. Name the concrete subject and imply a payoff. "
+            "Prefer a specific claim over a vague topic label. No colon-and-explanation paragraphs, no commas, "
+            "no ending period. Use the full clip transcript as the source of truth and the full video context to keep "
+            "the subject crystal clear. Make every option specific to the clip's actual idea, mechanism, contrast, or "
+            "story detail. Correct an obvious speech-to-text spelling error only when the intended term is unambiguous.\n"
+            f"Create 10 genuinely different options that each score {min_score}-99 out of 100 on clarity, specificity, "
+            "human tone, and viewer retention. Write naturally in mixed case, not like a template.\n"
             "Do not invent statistics, outcomes, risks, diagnoses, or advice. Avoid generic clickbait "
             "such as '99%', 'nobody talks about this', 'changes everything', and unsupported urgency. "
             "Use a warning only when the clip itself supports one. No emojis, quotation marks, or hashtags.\n\n"
@@ -334,16 +348,16 @@ class OllamaManager:
             f"Full clip transcript:\n{clean_transcript}\n\n"
             "Return exactly 10 objects with distinct angles. Respond with ONLY a valid JSON array matching this schema:\n"
             "[\n"
-            '  {"type": "Explainer", "hook": "Punchy hook: clear 1-sentence explanation grounded in the clip details", "style": "explainer", "score": 98, "reason": "Why a viewer immediately grasps the topic and details"},\n'
-            '  {"type": "Curiosity", "hook": "Engaging curiosity angle with specific detail from the transcript", "style": "curiosity", "score": 97, "reason": "Open loop + topic clarity"},\n'
-            '  {"type": "Contrast", "hook": "A supported contrast from the clip explained clearly", "style": "contrast", "score": 96, "reason": "Clear contrast hook"},\n'
-            '  {"type": "Question", "hook": "A clear question plus what the speaker reveals in this clip", "style": "question", "score": 96, "reason": "Direct topic question"},\n'
-            '  {"type": "Key Detail", "hook": "A concrete minor detail from the transcript and why it matters", "style": "detail", "score": 96, "reason": "Concrete specificity"},\n'
-            '  {"type": "Mechanism", "hook": "How it works: the specific mechanism described in the clip", "style": "mechanism", "score": 97, "reason": "Mechanism clarity"},\n'
-            '  {"type": "Misconception", "hook": "A misconception addressed in the clip and what actually happens instead", "style": "misconception", "score": 98, "reason": "Challenges assumption"},\n'
-            '  {"type": "Specific Example", "hook": "A concrete example mentioned by the speaker and the lesson behind it", "style": "example", "score": 95, "reason": "Relatable example"},\n'
-            '  {"type": "Perspective", "hook": "A useful way to reframe the topic based on the speaker\'s point", "style": "perspective", "score": 96, "reason": "Fresh framing"},\n'
-            '  {"type": "Takeaway", "hook": "The clearest takeaway supported by the clip and how it plays out", "style": "takeaway", "score": 95, "reason": "Clear payoff"}\n'
+            '  {"type": "Explainer", "hook": "3-8 word title naming the subject and payoff", "style": "explainer", "score": 98, "reason": "Why a viewer instantly grasps the subject"},\n'
+            '  {"type": "Curiosity", "hook": "3-8 word title that opens a specific loop", "style": "curiosity", "score": 97, "reason": "Open loop + subject clarity"},\n'
+            '  {"type": "Contrast", "hook": "3-8 word supported contrast", "style": "contrast", "score": 96, "reason": "Clear contrast hook"},\n'
+            '  {"type": "Question", "hook": "3-8 word question the clip answers", "style": "question", "score": 96, "reason": "Direct subject question"},\n'
+            '  {"type": "Key Detail", "hook": "3-8 word concrete detail", "style": "detail", "score": 96, "reason": "Concrete specificity"},\n'
+            '  {"type": "Mechanism", "hook": "3-8 word how-it-works title", "style": "mechanism", "score": 97, "reason": "Mechanism clarity"},\n'
+            '  {"type": "Misconception", "hook": "3-8 word misconception title", "style": "misconception", "score": 98, "reason": "Challenges assumption"},\n'
+            '  {"type": "Specific Example", "hook": "3-8 word concrete example", "style": "example", "score": 95, "reason": "Relatable example"},\n'
+            '  {"type": "Perspective", "hook": "3-8 word reframe of the topic", "style": "perspective", "score": 96, "reason": "Fresh framing"},\n'
+            '  {"type": "Takeaway", "hook": "3-8 word clear payoff", "style": "takeaway", "score": 95, "reason": "Clear payoff"}\n'
             "]"
         )
 
@@ -356,7 +370,7 @@ class OllamaManager:
         if resp:
             try:
                 normalized = self._parse_hook_candidates(
-                    resp, min_words=12, max_words=26, max_chars=220, min_score=None
+                    resp, min_words=3, max_words=10, max_chars=64, min_score=None
                 )
                 normalized = [item for item in normalized if self._is_explanatory_top_caption(item)]
                 if normalized:
@@ -396,15 +410,14 @@ class OllamaManager:
         clean_context = " ".join(str(video_context or "").split())[:4000]
 
         prompt = (
-            "You are an elite short-form video editor and documentary storyteller selecting the single best top-of-video caption.\n"
+            "You are an elite short-form video editor writing the single top-of-video caption that sits above a 9:16 short.\n"
             "Read the COMPLETE clip transcript below before writing. Track the speaker's actual point, "
-            "specific examples, mechanisms, numbers, cause-and-effect, and contrasts; do not skip details "
-            "or rely only on the opening line. Use the full-video context only to disambiguate the subject.\n"
-            "Write 6 distinct, natural, engaging top-of-video captions. Each must tell viewers what this clip "
-            "is about and explain one concrete insight from it, not just tease the topic. Use a short hook plus "
-            "a useful explanation, preferably separated with a colon or em dash. Aim for 12-26 words and "
-            "roughly 80-200 characters (never over 220). Keep the wording conversational and mixed-case. "
-            "Avoid vague one-line hooks, generic AI phrasing, all-caps shouting, emojis, quotes, and hashtags. "
+            "specific examples, mechanisms, numbers, cause-and-effect, and contrasts.\n"
+            "Write 6 distinct top-of-video captions. Each caption is a TITLE, not a summary: it must be short enough "
+            "to read in about one second while scrolling. Hard limits: 3-8 words, at most 50 characters. "
+            "It must name the concrete subject and imply a payoff, so a viewer instantly knows what the clip is about. "
+            "Prefer a specific claim over a vague topic label. No colon-and-explanation paragraphs, no full sentences "
+            "with commas, no periods at the end. Natural mixed-case, no all-caps shouting, no emojis, quotes, or hashtags. "
             "Do not invent facts, numbers, outcomes, advice, or claims absent from the transcript.\n\n"
             f"Full video context: {clean_context or clean_topic or 'Podcast episode'}\n"
             f"Clip draft topic: {clean_topic or 'Highlight'}\n"
@@ -417,8 +430,8 @@ class OllamaManager:
             '  "analysis_summary": "1-2 clear sentences summarizing what the speaker explains in this clip.",\n'
             '  "best_index": 0,\n'
             '  "candidates": [\n'
-            '    {"type": "Explainer", "hook": "12-26 word engaging hook plus a concrete transcript-grounded explanation", "style": "explainer", "score": 98, "reason": "Specific detail and clear topic"},\n'
-            '    {"type": "Curiosity", "hook": "12-26 word curiosity caption that still explains the clip", "style": "curiosity", "score": 97, "reason": "Specific open loop and clear topic"}\n'
+            '    {"type": "Explainer", "hook": "3-8 word title naming the subject and the payoff", "style": "explainer", "score": 98, "reason": "Specific detail and clear topic"},\n'
+            '    {"type": "Curiosity", "hook": "3-8 word title that opens a specific loop", "style": "curiosity", "score": 97, "reason": "Specific open loop and clear topic"}\n'
             "  ]\n"
             "}"
         )
@@ -453,7 +466,7 @@ class OllamaManager:
                             if isinstance(d, str) and d.strip()
                         ][:6]
                 draft_candidates = self._parse_hook_candidates(
-                    resp, min_words=5, max_words=28, max_chars=220, min_score=None
+                    resp, min_words=3, max_words=10, max_chars=64, min_score=None
                 )
                 candidates = [item for item in draft_candidates if self._is_explanatory_top_caption(item)]
             except Exception:
@@ -465,14 +478,14 @@ class OllamaManager:
                 f'"{c["hook"]}" ({c["score"]})' for c in draft_candidates[:4]
             ) or "The response did not contain a usable explanatory caption."
             refine_prompt = (
-                f"These draft captions are too short, unclear, or scored below {min_score}/100: {weak_examples}\n"
-                "Rewrite them using the complete transcript so each caption tells viewers the subject AND explains "
-                "a concrete point the speaker makes. Do not return a short teaser or a vague topic label.\n"
-                f"Each caption must be natural mixed-case, 12-26 words, at most 220 characters, grounded in transcript details, "
-                f"and worthy of {min_score}-99/100.\n"
+                f"These draft captions are too long, unclear, or scored below {min_score}/100: {weak_examples}\n"
+                "Rewrite them as top-of-video TITLES a viewer can read in about one second. "
+                "Hard limits: 3-8 words, at most 50 characters. Name the concrete subject and imply a payoff. "
+                "No colon-and-explanation paragraphs, no commas, no ending period. "
+                f"Natural mixed-case, grounded in transcript details, and worthy of {min_score}-99/100.\n"
                 f"Full video context: {clean_context or clean_topic}\n"
                 f"Full clip transcript:\n{clean_transcript}\n"
-                'Return JSON only: {"topic_label":"2-5 word topic","analysis_summary":"...","transcript_details_found":["..."],"candidates":[{"type":"Explainer","hook":"12-26 word explanatory caption","style":"explainer","score":97,"reason":"..."}]}'
+                'Return JSON only: {"topic_label":"2-5 word topic","analysis_summary":"...","transcript_details_found":["..."],"candidates":[{"type":"Explainer","hook":"3-8 word title","style":"explainer","score":97,"reason":"..."}]}'
             )
             refined_resp = self.generate(
                 prompt=refine_prompt,
@@ -495,7 +508,7 @@ class OllamaManager:
                                 if isinstance(d, str) and d.strip()
                             ][:6]
                     refined_candidates = self._parse_hook_candidates(
-                        refined_resp, min_words=5, max_words=28, max_chars=220, min_score=None
+                        refined_resp, min_words=3, max_words=10, max_chars=64, min_score=None
                     )
                     if refined_candidates:
                         valid_refined = [
