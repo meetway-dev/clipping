@@ -1190,6 +1190,7 @@ class ViralDetector:
                 prompt,
                 system_prompt="You research podcast transcripts and return only grounded JSON.",
                 role="primary",
+                task="analysis",
                 timeout=150.0,
             )
             models_used.append(result["model"])

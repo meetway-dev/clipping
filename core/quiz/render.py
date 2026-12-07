@@ -15,9 +15,14 @@ PREVIEW_SHORT_SIDE = 480
 CHUNK = 6
 
 _W: Dict[str, Any] = {}
+_SPLIT: Dict[str, Any] = {}
 
 
 def emit(event: str, **data: Any) -> None:
+    if _SPLIT and event == "progress":
+        i, n = _SPLIT["i"], _SPLIT["n"]
+        data.update(progress=(i + data.get("progress", 0) / 100) * 100 / n, question=i + 1, total=n,
+                    stage=f"Video {i + 1} of {n}: {data.get('stage', '')}")
     print(json.dumps({"event": event, **data}), flush=True)
 
 
@@ -159,6 +164,23 @@ def run(job: Dict[str, Any]) -> Dict[str, Any]:
             "frames": frames, "warnings": warnings, "render_seconds": round(time.time() - started, 1)}
 
 
+def run_split(job: Dict[str, Any]) -> Dict[str, Any]:
+    questions = job["quiz"].get("questions") or []
+    folder = Path(job["out_path"])
+    results = []
+    try:
+        for i, q in enumerate(questions):
+            _SPLIT.update(i=i, n=len(questions))
+            results.append(run({**job, "quiz": {**job["quiz"], "questions": [q]},
+                                "out_path": str(folder / f"Q{i + 1:02d}.mp4"), "temp_dir": str(Path(job["temp_dir"]) / f"q{i + 1}")}))
+    finally:
+        _SPLIT.clear()
+    first = results[0]
+    return {"output": str(folder), "files": [r["output"] for r in results], "duration": sum(r["duration"] for r in results),
+            "fps": first["fps"], "width": first["width"], "height": first["height"],
+            "warnings": sorted({w for r in results for w in r["warnings"]})}
+
+
 def start_process(job_path: Path) -> subprocess.Popen:
     return subprocess.Popen(
         [sys.executable, "-m", "core.quiz.render", str(job_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -169,7 +191,8 @@ def start_process(job_path: Path) -> subprocess.Popen:
 def cleanup(job: Dict[str, Any]) -> None:
     shutil.rmtree(job["temp_dir"], ignore_errors=True)
     out = Path(job["out_path"])
-    out.with_name(out.stem + ".part.mp4").unlink(missing_ok=True)
+    for part in (out.glob("*.part.mp4") if job.get("split") else [out.with_name(out.stem + ".part.mp4")]):
+        part.unlink(missing_ok=True)
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
@@ -185,7 +208,7 @@ def main(job_path: str) -> int:
     job = json.loads(Path(job_path).read_text(encoding="utf-8"))
     temp = Path(job["temp_dir"])
     try:
-        result = run(job)
+        result = run_split(job) if job.get("split") else run(job)
         emit("done", **result)
         return 0
     except Exception as exc:

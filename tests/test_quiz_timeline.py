@@ -34,7 +34,7 @@ def test_scene_order_and_explanation_skip():
         spans = [v for v in seg["phases"].values() if v]
         assert all(a[1] == b[0] for a, b in zip(spans, spans[1:]))
         assert spans[0][0] == seg["start"] and spans[-1][1] == seg["end"]
-    expected = s["timing"]["intro"] + 2 * (1 + 2 + 10 + 3 + 0.7) + 4 + s["timing"]["outro"]
+    expected = s["timing"]["intro"] + 2 * (1 + 2 + 8 + 3 + 0.7) + 4 + s["timing"]["outro"]
     assert math.isclose(tl["duration"], expected, abs_tol=1e-3)
 
 
@@ -86,11 +86,22 @@ def test_audio_events_sync_with_timeline():
 
 def test_layout_fits_frame_for_all_formats():
     for w, h in ((1080, 1920), (1920, 1080), (1080, 1080)):
-        for n in (2, 3, 4, 6):
-            L = compute_layout(w, h, n, n == 3)
+        for n, pos, safe in ((2, "middle", True), (3, "top", True), (4, "bottom", False), (6, "middle", False)):
+            L = compute_layout(w, h, n, n == 3, pos, safe)
             assert len(L["cards"]) == n
+            sx0, sy0, sx1, sy1 = L["safe"]
+            q, tm = L["question"], L["timer"]
+            o_top = min(cy - ch / 2 for _, cy, _, ch in L["cards"])
+            o_bot = max(cy + ch / 2 for _, cy, _, ch in L["cards"])
+            if pos == "middle":
+                assert q[3] <= tm[1] < tm[3] <= o_top + 1
+            elif pos == "top":
+                assert L["header"][3] <= tm[1] < tm[3] <= q[1]
+            else:
+                assert q[3] <= o_top and o_bot <= tm[1] + 1
+            assert sy0 <= L["header"][1] and L["explanation"][0] <= sx1 - sx0 and L["explanation"][1] <= sy1 - sy0
             for cx, cy, cw, ch in L["cards"]:
-                assert 0 <= cx - cw / 2 and cx + cw / 2 <= w and 0 <= cy - ch / 2 and cy + ch / 2 <= L["footer"][1]
+                assert sx0 - 1 <= cx - cw / 2 and cx + cw / 2 <= sx1 + 1 and sy0 <= cy - ch / 2 and cy + ch / 2 <= sy1 + 1
 
 
 def test_composer_frames_and_reveal_state():
@@ -116,3 +127,11 @@ def test_every_template_and_style_renders_deterministically(tmp_path):
         for t in (seg["phases"]["countdown"][0] + 1, seg["phases"]["reveal"][0] + 0.4):
             a, b = c.render_frame(t), c.render_frame(t)
             assert a.size == (240, 240) and a.tobytes() == b.tobytes()
+
+
+def test_split_swaps_default_copy_but_keeps_custom_text():
+    one = normalize_settings({"split": "multiple"})
+    assert one["outro_title"] == "DID YOU GET IT RIGHT?" and one["intro_subtitle"] == "Can you get this one right?"
+    assert normalize_settings({**one, "split": "single"})["outro_title"] == "HOW MANY DID YOU GET RIGHT?"
+    assert normalize_settings({**one, "format": "16:9"})["outro_subtitle"] == "Comment your score below!"
+    assert normalize_settings({"split": "multiple", "outro_title": "My own"})["outro_title"] == "My own"

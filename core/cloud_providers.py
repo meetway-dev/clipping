@@ -409,10 +409,41 @@ class OpenAICompatibleFreeProvider(BaseCloudProvider):
     (Groq, OpenRouter, Mistral, Together, etc.).
     """
 
-    def __init__(self, spec: ProviderSpec, base_url: str, session: Optional[requests.Session] = None):
+    def __init__(
+        self,
+        spec: ProviderSpec,
+        base_url: str,
+        session: Optional[requests.Session] = None,
+        model_suffix: str = "",
+    ):
         super().__init__(session=session)
         self.spec = spec
         self.base_url = base_url.rstrip("/")
+        self.model_suffix = model_suffix
+
+    def list_models(self, api_key: str, timeout: float = 10.0) -> List[str]:
+        """List chat models from the provider's OpenAI-compatible /models endpoint."""
+        key = (api_key or "").strip()
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        try:
+            resp = self.session.get(f"{self.base_url}/models", headers=headers, timeout=timeout)
+            if resp.status_code != 200:
+                return []
+            data = resp.json()
+        except (requests.RequestException, ValueError):
+            return []
+        entries = data.get("data", []) if isinstance(data, dict) else []
+        names: List[str] = []
+        for entry in entries:
+            mid = str(entry.get("id", "")).strip() if isinstance(entry, dict) else ""
+            if not mid or mid in names:
+                continue
+            if self.model_suffix and not mid.endswith(self.model_suffix):
+                continue
+            if any(tag in mid.lower() for tag in ("whisper", "tts", "embed", "guard", "moderation")):
+                continue
+            names.append(mid)
+        return sorted(names)
 
     def health_check(
         self,
@@ -432,19 +463,38 @@ class OpenAICompatibleFreeProvider(BaseCloudProvider):
                 "auth_error": True,
             }
         started = time.monotonic()
-        try:
-            resp = self.session.post(
+
+        def ping(model_id: str) -> requests.Response:
+            return self.session.post(
                 f"{self.base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
                 json={
-                    "model": target_model,
+                    "model": model_id,
                     "messages": [{"role": "user", "content": "Reply with OK"}],
                     "max_tokens": 8,
                     "temperature": 0.0,
                 },
                 timeout=timeout,
             )
+
+        try:
+            resp = ping(target_model)
             latency_ms = round((time.monotonic() - started) * 1000, 1)
+            if resp.status_code in {400, 404}:
+                available = self.list_models(key, timeout=timeout)
+                for alt_model in [m for m in available if m != target_model][:3]:
+                    if ping(alt_model).status_code == 200:
+                        return {
+                            "ok": True,
+                            "provider": self.spec.provider_id,
+                            "model": alt_model,
+                            "latency_ms": round((time.monotonic() - started) * 1000, 1),
+                            "error": None,
+                            "quota_exhausted": False,
+                            "auth_error": False,
+                            "available_models": available,
+                            "auto_selected_model": alt_model,
+                        }
             if resp.status_code != 200:
                 return {
                     "ok": False,
@@ -572,9 +622,43 @@ class CloudProviderRegistry:
                     key_placeholder="gsk_...",
                     docs_url="https://console.groq.com/keys",
                     implemented=True,
-                    free_tier_notes="Future-ready slot: paste a Groq API key anytime to enable.",
+                    free_tier_notes="Free key, very fast. Generous daily limits.",
                 ),
                 base_url="https://api.groq.com/openai/v1",
+                session=self.session,
+            )
+        )
+        self.register_provider(
+            OpenAICompatibleFreeProvider(
+                spec=ProviderSpec(
+                    provider_id="cerebras",
+                    display_name="Cerebras (Free Tier)",
+                    description="Very fast Llama and Qwen inference on a free daily quota.",
+                    default_model="llama-3.3-70b",
+                    recommended_models=["llama-3.3-70b", "qwen-3-32b", "llama3.1-8b"],
+                    key_placeholder="csk-...",
+                    docs_url="https://cloud.cerebras.ai/",
+                    implemented=True,
+                    free_tier_notes="Free key, very fast. Daily token limit.",
+                ),
+                base_url="https://api.cerebras.ai/v1",
+                session=self.session,
+            )
+        )
+        self.register_provider(
+            OpenAICompatibleFreeProvider(
+                spec=ProviderSpec(
+                    provider_id="mistral",
+                    display_name="Mistral (Free Tier)",
+                    description="Mistral models on the free experiment plan.",
+                    default_model="mistral-small-latest",
+                    recommended_models=["mistral-small-latest", "open-mistral-nemo", "mistral-large-latest"],
+                    key_placeholder="Paste Mistral API key...",
+                    docs_url="https://console.mistral.ai/api-keys",
+                    implemented=True,
+                    free_tier_notes="Free experiment plan. Lower rate limits.",
+                ),
+                base_url="https://api.mistral.ai/v1",
                 session=self.session,
             )
         )
@@ -584,18 +668,19 @@ class CloudProviderRegistry:
                     provider_id="openrouter",
                     display_name="OpenRouter (Free Models)",
                     description="Access `:free` community models through one unified API key.",
-                    default_model="meta-llama/llama-3.3-70b-instruct:free",
+                    default_model="google/gemma-4-31b-it:free",
                     recommended_models=[
-                        "meta-llama/llama-3.3-70b-instruct:free",
-                        "google/gemma-3-27b-it:free",
+                        "google/gemma-4-31b-it:free",
+                        "google/gemma-4-26b-a4b-it:free",
                     ],
                     key_placeholder="sk-or-v1-...",
                     docs_url="https://openrouter.ai/keys",
                     implemented=True,
-                    free_tier_notes="Future-ready slot: paste an OpenRouter API key anytime to enable.",
+                    free_tier_notes="One key, dozens of free models. Only `:free` models are listed.",
                 ),
                 base_url="https://openrouter.ai/api/v1",
                 session=self.session,
+                model_suffix=":free",
             )
         )
 

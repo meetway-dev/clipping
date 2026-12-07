@@ -7,6 +7,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from .composer import QuizComposer
 from .templates import draw_text, fit_text, make_glow
+from core.visual_style import DARK, MUTED, RED, WHITE, YELLOW, legible_fill, readable_ink
 from .timeline import frame_size, normalize_settings
 
 logger = logging.getLogger(__name__)
@@ -15,6 +16,19 @@ SYSTEM_PROMPT = (
     "You write viral YouTube and TikTok quiz thumbnail text. Short, punchy, curiosity and challenge driven, "
     "in the same language as the quiz. Reply with JSON only."
 )
+
+STYLES: Dict[str, Dict[str, Any]] = {
+    "viral_yellow": {"font": "anton", "headline": YELLOW, "subline": WHITE, "stroke": 12, "badge": (WHITE, DARK), "frame": YELLOW,
+                     "dim": 0.45, "scrim": 190, "tilt": -4, "mono": False, "band": None, "rule": None, "letterbox": False, "border": None},
+    "dark_cinematic": {"font": "anton", "headline": WHITE, "subline": YELLOW, "stroke": 8, "badge": (None, YELLOW), "frame": (40, 40, 40),
+                       "dim": 0.62, "scrim": 210, "tilt": 0, "mono": True, "band": None, "rule": YELLOW, "letterbox": True, "border": None},
+    "yellow_black": {"font": "anton", "headline": DARK, "subline": YELLOW, "stroke": 0, "badge": (WHITE, DARK), "frame": YELLOW,
+                     "dim": 0.55, "scrim": 200, "tilt": 3, "mono": False, "band": YELLOW, "rule": None, "letterbox": False, "border": None},
+    "red_alert": {"font": "anton", "headline": YELLOW, "subline": WHITE, "stroke": 12, "badge": (RED, DARK), "frame": RED,
+                  "dim": 0.5, "scrim": 200, "tilt": -3, "mono": False, "band": None, "rule": None, "letterbox": False, "border": RED},
+    "premium": {"font": "poppins_black", "headline": WHITE, "subline": MUTED, "stroke": 6, "badge": (None, YELLOW), "frame": YELLOW,
+                "dim": 0.6, "scrim": 215, "tilt": 0, "mono": True, "band": None, "rule": YELLOW, "letterbox": False, "border": None},
+}
 
 
 def _clean(value: Any, words: int, chars: int) -> str:
@@ -30,7 +44,7 @@ def fallback_copy(quiz: Dict[str, Any]) -> Dict[str, str]:
 
 def _default_llm(prompt: str) -> Any:
     from core.ai_engine import MultiModelAIEngine
-    data, _ = MultiModelAIEngine.get_instance().generate_json(prompt, system_prompt=SYSTEM_PROMPT, role="primary", timeout=60.0)
+    data, _ = MultiModelAIEngine.get_instance().generate_json(prompt, system_prompt=SYSTEM_PROMPT, role="primary", task="copywriting", timeout=60.0)
     return data
 
 
@@ -69,49 +83,79 @@ def render_thumbnail(quiz: Dict[str, Any], settings: Dict[str, Any], assets_dir:
     span = (seg or {}).get("phases", {}).get("countdown") or (seg or {}).get("phases", {}).get("read")
     teaser = comp.render_frame(span[0] + 0.3 if span else 0).convert("RGBA")
 
+    st = STYLES.get(norm["thumbnail"].get("style")) or STYLES["viral_yellow"]
     canvas = comp._background(0).convert("RGBA")
-    canvas = Image.blend(canvas, Image.new("RGBA", canvas.size, (0, 0, 0, 255)), 0.35)
-    tw = int(w * (0.62 if portrait else 0.44))
-    small = ImageOps.contain(teaser, (tw, int(h * (0.56 if portrait else 0.78))), Image.LANCZOS)
+    if st["mono"]:
+        canvas = ImageOps.grayscale(canvas.convert("RGB")).convert("RGBA")
+    canvas = Image.blend(canvas, Image.new("RGBA", canvas.size, (0, 0, 0, 255)), st["dim"])
+    frame = st["frame"]
+    tw = int(w * (0.6 if portrait else 0.42))
+    small = ImageOps.contain(teaser, (tw, int(h * (0.52 if portrait else 0.74))), Image.LANCZOS)
     b = max(2, int(8 * s))
     mask = Image.new("L", small.size, 0)
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, small.width - 1, small.height - 1), int(28 * s), fill=255)
     small.putalpha(mask)
     card = Image.new("RGBA", (small.width + 2 * b, small.height + 2 * b), (0, 0, 0, 0))
-    ImageDraw.Draw(card).rounded_rectangle((0, 0, card.width - 1, card.height - 1), int(28 * s) + b, fill=tpl.accent + (255,))
+    ImageDraw.Draw(card).rounded_rectangle((0, 0, card.width - 1, card.height - 1), int(28 * s) + b, fill=frame + (255,))
     card.alpha_composite(small, (b, b))
-    card = card.rotate(-4, expand=True, resample=Image.BICUBIC)
-    glow = make_glow(card, tpl.accent, int(30 * s))
-    cx, cy = (w * 0.5, h * 0.66) if portrait else (w * 0.73, h * 0.5)
+    if st["tilt"]:
+        card = card.rotate(st["tilt"], expand=True, resample=Image.BICUBIC)
+    glow = make_glow(card, frame, int(30 * s), 0.8)
+    cx, cy = (w * 0.5, h * 0.69) if portrait else (w * 0.74, h * 0.5)
     for layer in (glow, card):
         canvas.alpha_composite(layer, (int(cx - layer.width / 2), int(cy - layer.height / 2)))
 
     shade = Image.new("L", (w, h), 0)
     sd = ImageDraw.Draw(shade)
-    if portrait:
-        sd.rectangle((0, 0, w, int(h * 0.42)), fill=150)
-    else:
-        sd.rectangle((0, 0, int(w * 0.54), h), fill=150)
-    canvas = Image.composite(Image.new("RGBA", (w, h), (0, 0, 0, 255)), canvas, shade.filter(ImageFilter.GaussianBlur(60 * s)))
+    sd.rectangle((0, 0, w, int(h * 0.44)) if portrait else (0, 0, int(w * 0.56), h), fill=st["scrim"])
+    canvas = Image.composite(Image.new("RGBA", (w, h), (0, 0, 0, 255)), canvas, shade.filter(ImageFilter.GaussianBlur(50 * s)))
 
     d = ImageDraw.Draw(canvas, "RGBA")
-    x0, x1 = (w * 0.06, w * 0.94) if portrait else (w * 0.05, w * 0.52)
-    y = h * (0.05 if portrait else 0.1)
-    if copy["badge"]:
-        bh = 74 * s
-        font, _, _ = fit_text(copy["badge"], tpl.display, x1 - x0 - 60 * s, bh, 52 * s, 24 * s)
-        bw = min(x1 - x0, font.getlength(copy["badge"]) + 60 * s)
-        bx = (w - bw) / 2 if portrait else x0
-        d.rounded_rectangle((bx, y, bx + bw, y + bh), bh / 2, fill=tpl.accent + (255,))
-        draw_text(d, (bx + 20 * s, y, bx + bw - 20 * s, y + bh), copy["badge"], tpl.display, 52 * s, 24 * s, (10, 10, 10))
-        y += bh + 24 * s
-    head_h = h * (0.22 if portrait else 0.5)
+    x0, x1 = (w * 0.07, w * 0.93) if portrait else (w * 0.055, w * 0.53)
+    top = h * (0.05 if portrait else 0.1)
+    if st["letterbox"]:
+        bar = int(h * 0.055)
+        d.rectangle((0, 0, w, bar), fill=(0, 0, 0, 255))
+        d.rectangle((0, h - bar, w, h), fill=(0, 0, 0, 255))
+        top += bar * (0.6 if portrait else 0.2)
+    if st["border"]:
+        d.rectangle((0, 0, w - 1, h - 1), outline=st["border"] + (255,), width=max(4, int(14 * s)))
     align = "center" if portrait else "left"
-    used, _ = draw_text(d, (x0, y, x1, y + head_h), copy["headline"], tpl.display, 170 * s, 56 * s, (255, 255, 255),
-                        align=align, valign="top", stroke=int(10 * s), stroke_fill=(0, 0, 0), spacing=1.16)
-    y += used + 24 * s
+    head_h = h * (0.21 if portrait else 0.44)
+    head_bg = st["band"]
+    y = top
+    badge_h = 72 * s if copy["badge"] else 0
+    if copy["badge"]:
+        font, _, _ = fit_text(copy["badge"], st["font"], x1 - x0 - 60 * s, badge_h, 50 * s, 22 * s)
+        bw = min(x1 - x0, font.getlength(copy["badge"]) + 64 * s)
+        bx = (w - bw) / 2 if portrait else x0
+        fill, ink = st["badge"]
+        if fill is None:
+            d.rounded_rectangle((bx, y, bx + bw, y + badge_h), badge_h / 2, outline=ink + (255,), width=max(2, int(4 * s)))
+        else:
+            d.rounded_rectangle((bx, y, bx + bw, y + badge_h), badge_h / 2, fill=fill + (255,))
+            ink = readable_ink(fill)
+        draw_text(d, (bx + 22 * s, y, bx + bw - 22 * s, y + badge_h), copy["badge"], st["font"], 50 * s, 22 * s, ink)
+        y += badge_h + (40 if head_bg else 22) * s
+    if head_bg:
+        used, _ = draw_text(ImageDraw.Draw(Image.new("RGBA", (1, 1))), (x0, 0, x1, head_h), copy["headline"], st["font"],
+                            170 * s, 56 * s, (0, 0, 0), align=align, valign="top", spacing=1.08)
+        d.rectangle((0, y - 16 * s, w if portrait else x1 + 30 * s, y + used + 14 * s), fill=head_bg + (255,))
+    head_fill = legible_fill(norm["thumbnail"].get("headline_color"), head_bg or DARK, st["headline"]) if norm["thumbnail"].get("headline_color") else st["headline"]
+    stroke = 0 if head_bg else int(st["stroke"] * s)
+    if not head_bg:
+        draw_text(d, (x0 + 6 * s, y + 9 * s, x1 + 6 * s, y + 9 * s + head_h), copy["headline"], st["font"], 170 * s, 56 * s,
+                  (0, 0, 0, 170), align=align, valign="top", stroke=stroke, stroke_fill=(0, 0, 0, 170), spacing=1.08)
+    used, _ = draw_text(d, (x0, y, x1, y + head_h), copy["headline"], st["font"], 170 * s, 56 * s, head_fill + (255,),
+                        align=align, valign="top", stroke=stroke, stroke_fill=(0, 0, 0), spacing=1.08)
+    y += used + (34 if head_bg else 20) * s
+    if st["rule"]:
+        rw = 120 * s
+        rx = (w - rw) / 2 if portrait else x0
+        d.rectangle((rx, y, rx + rw, y + max(3, 7 * s)), fill=st["rule"] + (255,))
+        y += 26 * s
     if copy["subline"]:
-        draw_text(d, (x0, y, x1, y + 110 * s), copy["subline"], tpl.display, 64 * s, 28 * s, tpl.accent2 + (255,),
-                  align=align, valign="top", stroke=int(6 * s), stroke_fill=(0, 0, 0))
+        draw_text(d, (x0, y, x1, y + 110 * s), copy["subline"], st["font"], 62 * s, 26 * s, st["subline"] + (255,),
+                  align=align, valign="top", stroke=int(5 * s), stroke_fill=(0, 0, 0))
     return canvas.convert("RGB")
 

@@ -39,8 +39,11 @@ const QZ_TIMING = [
 const QZ_LABELS = {
   template: "Template default", ring: "Circular ring", number: "Big number", bar: "Progress bar",
   digital: "Digital clock", segments: "Segment ring", bubble: "Bubble", sketch: "Hand-drawn", terminal: "Terminal bar",
-  glow: "Glow", pulse: "Pulse", stamp: "Check stamp", confetti: "Confetti burst", slide: "Slide", fade: "Fade", zoom: "Zoom"
+  glow: "Glow", pulse: "Pulse", stamp: "Check stamp", confetti: "Confetti burst", slide: "Slide", fade: "Fade", zoom: "Zoom",
+  middle: "Between question & answers", top: "Above the question", bottom: "Below the answers",
+  viral_yellow: "Viral Yellow Challenge", dark_cinematic: "Dark Cinematic", yellow_black: "Yellow vs Black", red_alert: "Red Alert", premium: "Premium Knowledge"
 };
+const QZ_THUMB_INK = { viral_yellow: "#FFD400", dark_cinematic: "#FFFFFF", yellow_black: "#111111", red_alert: "#FFD400", premium: "#FFFFFF" };
 const QZ_GROUPS = [["all", "All"], ["bold", "Bold"], ["clean", "Clean"], ["playful", "Playful"]];
 const qzSleep = ms => new Promise(r => setTimeout(r, ms));
 const qzClone = v => JSON.parse(JSON.stringify(v));
@@ -454,6 +457,10 @@ function qzRange(path, label, min, max, step, unit) {
   const v = qzGet(QZ.project, path);
   return `<label class="qz-field"><span>${label}</span><span class="qz-range"><input type="range" data-qf="${path}" data-unit="${unit}" min="${min}" max="${max}" step="${step}" value="${v}"><output>${qzUnit(v, unit)}</output></span></label>`;
 }
+function qzSplitCopy(s) {
+  const one = s.format === "9:16" && s.split === "multiple" ? 1 : 0;
+  for (const [k, pair] of Object.entries(QZ.options.split_copy || {})) if (s[k] === pair[1 - one]) s[k] = pair[one];
+}
 function qzText(path, label, placeholder = "") {
   return `<label class="qz-field"><span>${label}</span><input data-qf="${path}" value="${esc(qzGet(QZ.project, path) || "")}" placeholder="${esc(placeholder)}" maxlength="300"></label>`;
 }
@@ -478,6 +485,9 @@ function qzDesignHtml() {
     </button>`).join("");
   const formats = [["9:16", "Vertical", "Shorts · TikTok · Reels"], ["16:9", "Landscape", "YouTube"], ["1:1", "Square", "Feeds"]].map(([v, a, b]) => `
     <button data-act="qz-set" data-k="settings.format" data-v="${v}" aria-pressed="${s.format === v}">${a} ${v}<small>${b}</small></button>`).join("");
+  const nq = QZ.project.quiz?.questions?.length || 0;
+  const splits = [["single", "Single video", `All ${nq} questions in one video`], ["multiple", "One per question", `${nq} separate videos, same style`]].map(([v, a, b]) => `
+    <button data-act="qz-set" data-k="settings.split" data-v="${v}" aria-pressed="${(s.split || "single") === v}">${a}<small>${b}</small></button>`).join("");
   const voices = QZ.voices.length
     ? `<div class="qz-voice" id="qzVoiceField">${qzVoiceInner()}</div>`
     : `<p class="qz-hint">No local voices found. Videos render without narration.</p>`;
@@ -488,6 +498,7 @@ function qzDesignHtml() {
         <section class="qz-card"><div class="qz-card-head"><h3>Template</h3><div class="seg qz-groups" role="group" aria-label="Template style">${chips}</div></div><div class="qz-tpls">${tpls}</div></section>
         <section class="qz-card"><h3>Format</h3>
           <div class="seg qz-seg">${formats}</div>
+          ${s.format === "9:16" ? `<div class="seg qz-seg" role="group" aria-label="Videos">${splits}</div>` : ""}
           <div class="qz-grid">
             <label class="qz-field"><span>Resolution</span>${qzSel("settings.resolution", O.resolutions, v => ({ 720: "720p", 1080: "1080p", 1440: "1440p", 2160: "4K (slow to render)" }[v] || v))}</label>
             <label class="qz-field"><span>Frame rate</span>${qzSel("settings.fps", O.fps, v => `${v} fps`)}</label>
@@ -504,8 +515,11 @@ function qzDesignHtml() {
             <label class="qz-field"><span>Countdown style</span>${qzSel("settings.countdown_style", O.countdown_styles)}</label>
             <label class="qz-field"><span>Correct answer</span>${qzSel("settings.reveal_style", O.reveal_styles)}</label>
             <label class="qz-field"><span>Transition</span>${qzSel("settings.transition_style", O.transition_styles)}</label>
+            <label class="qz-field"><span>Timer position</span>${qzSel("settings.timer_position", O.timer_positions || ["middle"])}</label>
           </div>
           ${qzCheck("settings.dim_incorrect", "Dim wrong answers on reveal")}
+          ${qzCheck("settings.blur_explanation", "Blur the background behind the explanation")}
+          ${qzCheck("settings.safe_area", "Keep content clear of app buttons and captions (safe area)")}
         </section>
         <section class="qz-card"><h3>Voice</h3>
           ${qzCheck("settings.voice.enabled", "Narrate with a local voice")}
@@ -534,8 +548,11 @@ function qzDesignHtml() {
         <section class="qz-card"><div class="qz-card-head"><h3>Thumbnail</h3>
           <button class="btn sm" data-act="qz-thumb-ai" ${QZ.design.ai || !t.enabled ? "disabled" : ""}>${ic("sparkles")}${QZ.design.ai ? "Writing…" : "Regenerate with AI"}</button></div>
           ${qzCheck("settings.thumbnail.enabled", "Export a thumbnail with the video")}
-          ${t.enabled ? `${qzText("settings.thumbnail.badge", "Badge")}${qzText("settings.thumbnail.headline", "Headline")}${qzText("settings.thumbnail.subline", "Subline")}
-          <p class="qz-hint">AI writes viral copy by default. Edit any line; if the headline is empty at export, AI fills it in.</p>` : ""}
+          ${t.enabled ? `<label class="qz-field"><span>Look</span>${qzSel("settings.thumbnail.style", O.thumbnail_styles || ["viral_yellow"])}</label>
+          <div class="qz-field"><span>Headline color</span><span class="qz-asset"><input type="color" data-qf="settings.thumbnail.headline_color" value="${esc(t.headline_color || QZ_THUMB_INK[t.style] || "#FFD400")}" aria-label="Headline color">
+          ${t.headline_color ? `<button class="btn sm ghost" data-act="qz-set" data-k="settings.thumbnail.headline_color" data-v="">Reset to look</button>` : ""}</span></div>
+          ${qzText("settings.thumbnail.badge", "Badge")}${qzText("settings.thumbnail.headline", "Headline")}${qzText("settings.thumbnail.subline", "Subline")}
+          <p class="qz-hint">AI writes viral copy by default. Edit any line; if the headline is empty at export, AI fills it in. Colors too dark to read are swapped for the look's own color.</p>` : ""}
         </section>
       </div>
       <aside class="qz-design-preview">
@@ -754,18 +771,20 @@ function qzExportHtml() {
   const dur = QZ.pv.timeline?.duration;
   const row = (k, v) => `<div><small>${k}</small><b>${esc(v)}</b></div>`;
   const music = (QZ.options.music.find(m => m.id === s.audio.music) || {}).name || "None";
+  const nq = P.quiz.questions.length;
+  const split = s.format === "9:16" && s.split === "multiple";
   return `
     <div class="qz-export">
       <section class="qz-card">
         <h3>Render settings</h3>
         <div class="qz-summary">
           ${row("Template", tpl?.label || s.template)}${row("Format", `${s.format} · ${w}×${h}`)}${row("Frame rate", `${s.fps} fps`)}
-          ${row("Questions", String(P.quiz.questions.length))}${row("Countdown", `${s.timing.countdown}s`)}
+          ${row("Questions", String(nq))}${row("Videos", split ? `${nq} · one per question` : "1")}${row("Countdown", `${s.timing.countdown}s`)}
           ${row("Length", dur ? `about ${fmt(dur)}${s.voice.enabled ? " + narration" : ""}` : "—")}
           ${row("Voice", s.voice.enabled ? "On" : "Off")}${row("Music", music)}${row("Output", "MP4 · H.264 · AAC")}${row("Thumbnail", s.thumbnail?.enabled ? "JPG" : "Off")}
         </div>
         <div class="qz-export-actions">
-          <button class="btn primary" data-act="qz-render" data-preview="0" ${qzJobRunning() ? "disabled" : ""}>${ic("film")}${latest ? "Export again" : "Render MP4"}</button>
+          <button class="btn primary" data-act="qz-render" data-preview="0" ${qzJobRunning() ? "disabled" : ""}>${ic("film")}${latest ? "Export again" : split ? `Render ${nq} MP4s` : "Render MP4"}</button>
           <button class="btn ghost" data-act="qz-step" data-step="design">Change design</button>
         </div>
         <div id="qzJob">${qzJob("export")}</div>
@@ -773,20 +792,29 @@ function qzExportHtml() {
       ${latest ? `
       <section class="qz-card qz-result">
         <h3>Latest export</h3>
-        <div class="qz-stage ar-${String(latest.settings?.format || s.format).replace(":", "x")}"><video controls src="/api/quiz/projects/${P.id}/video?kind=export&i=${latest.i}#t=1"></video></div>
+        ${latest.files ? "" : `<div class="qz-stage ar-${String(latest.settings?.format || s.format).replace(":", "x")}"><video controls src="/api/quiz/projects/${P.id}/video?kind=export&i=${latest.i}#t=1"></video></div>`}
         <code class="qz-path">${esc(latest.path)}</code>
         <div class="qz-export-actions">
           <button class="btn" data-act="qz-openfolder" data-i="${latest.i}">${ic("folder")}Open folder</button>
-          <a class="btn" href="/api/quiz/projects/${P.id}/video?kind=export&i=${latest.i}" download>${ic("down")}Download MP4</a>
+          ${latest.files
+            ? `<button class="btn primary" data-act="qz-dlall" data-i="${latest.i}" data-n="${latest.files.length}">${ic("down")}Download all ${latest.files.length} videos</button>
+               <a class="btn" href="/api/quiz/projects/${P.id}/zip?i=${latest.i}" download>${ic("down")}ZIP</a>`
+            : `<a class="btn" href="/api/quiz/projects/${P.id}/video?kind=export&i=${latest.i}" download>${ic("down")}Download MP4</a>`}
           ${latest.thumbnail ? `<a class="btn" href="/api/quiz/projects/${P.id}/thumbnail?i=${latest.i}" download>${ic("down")}Download thumbnail</a>` : ""}
         </div>
+        ${latest.files ? `<div class="qz-clips">${latest.files.map((f, k) => `
+          <figure>
+            <div class="qz-stage ar-9x16"><video controls preload="metadata" src="/api/quiz/projects/${P.id}/video?kind=export&i=${latest.i}&f=${k}#t=1"></video></div>
+            <figcaption><span>Question ${k + 1}</span>
+              <a class="btn sm ghost" href="/api/quiz/projects/${P.id}/video?kind=export&i=${latest.i}&f=${k}" download>${ic("down")}MP4</a></figcaption>
+          </figure>`).join("")}</div>` : ""}
         ${latest.thumbnail ? `<div class="qz-stage qz-tstage ar-${String(latest.settings?.format || s.format).replace(":", "x")}"><img src="/api/quiz/projects/${P.id}/thumbnail?i=${latest.i}" alt="Exported thumbnail"></div>` : ""}
       </section>` : ""}
       ${exports.length > 1 ? `
       <section class="qz-card"><h3>Export history</h3>
         <ul class="qz-history">${exports.slice(1).map(e => `
           <li><span>${new Date(e.created_at * 1000).toLocaleString()} · ${e.width}×${e.height} · ${fmt(e.duration)}</span>
-            <a class="btn sm ghost" href="/api/quiz/projects/${P.id}/video?kind=export&i=${e.i}" target="_blank">${ic("play")}Play</a>
+            <a class="btn sm ghost" href="/api/quiz/projects/${P.id}/video?kind=export&i=${e.i}${e.files ? "&f=0" : ""}" target="_blank">${ic("play")}Play</a>
             <button class="btn sm ghost" data-act="qz-openfolder" data-i="${e.i}">${ic("folder")}Folder</button></li>`).join("")}</ul>
       </section>` : ""}
     </div>`;
@@ -967,7 +995,9 @@ async function quizAction(a, d, b, e) {
     case "qz-unset": qzApplyAsset(d.target, ""); await qzSave(); if (d.target.includes(":")) qzRevalidate(); else drawQuiz(); return;
     case "qz-confirm": qzConfirm(); return;
     case "qz-set":
-      qzSetPath(P, d.k, d.v); qzDirty(true); drawQuiz(); return;
+      qzSetPath(P, d.k, d.v);
+      if (["settings.split", "settings.format"].includes(d.k)) qzSplitCopy(P.settings);
+      qzDirty(true); drawQuiz(); return;
     case "qz-pv-mode": QZ.pv.playing = false; QZ.pv.mode = d.v; drawQuiz(); return;
     case "qz-pv-play":
       if (!QZ.pv.timeline) return;
@@ -988,6 +1018,13 @@ async function quizAction(a, d, b, e) {
     case "qz-cancel":
       if (!QZ.job) return;
       try { await send(`/api/quiz/jobs/${QZ.job.job_id}/cancel`, {}); } catch (err) { toast(err.message, "bad"); }
+      return;
+    case "qz-dlall":
+      for (let k = 0; k < Number(d.n); k++) {
+        const a = Object.assign(document.createElement("a"), { href: `/api/quiz/projects/${P.id}/video?kind=export&i=${d.i}&f=${k}`, download: "" });
+        document.body.append(a); a.click(); a.remove();
+        await qzSleep(400);
+      }
       return;
     case "qz-openfolder":
       try { await send(`/api/quiz/projects/${P.id}/open-folder?i=${d.i}`, {}); } catch (err) { toast(err.message, "bad"); }
@@ -1017,7 +1054,7 @@ document.addEventListener("input", e => {
     if (path === "raw_input") { const c = $("#qzCount"); if (c) c.textContent = `${v.length.toLocaleString()} characters · ${v ? v.split("\n").length : 0} lines`; }
     qzDirty(path.startsWith("settings"));
     if (el.type === "checkbox" || el.tagName === "SELECT") {
-      if (["settings.voice.enabled", "settings.audio.music", "settings.audio.sfx", "settings.thumbnail.enabled"].includes(path)) drawQuiz();
+      if (["settings.voice.enabled", "settings.audio.music", "settings.audio.sfx", "settings.thumbnail.enabled", "settings.thumbnail.style"].includes(path)) drawQuiz();
     }
     return;
   }

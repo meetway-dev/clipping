@@ -27,6 +27,106 @@ DEFAULT_ASSIGNMENTS = {
 }
 PROCESSING_MODES = {"fast", "balanced", "maximum_quality"}
 ROUTING_MODES = {"auto", "cloud_only", "offline_only"}
+MODEL_ROUTING_MODES = {"per_task", "single"}
+LOCAL_MIN_TIMEOUT = 240.0
+CLOUD_MODEL_LIST_TTL = 900.0
+
+# Once-per-video heavy reasoning gets the strongest model; high-volume per-clip copy and chat get a fast, quota-friendly one.
+TASK_PROFILES = {
+    "analysis": "quality",
+    "review": "quality",
+    "quiz": "quality",
+    "copywriting": "fast",
+    "chat": "fast",
+}
+
+_SKIP_TOKENS = {
+    "vl", "vision", "coder", "embed", "embedding", "audio", "image", "tts", "guard", "ocr",
+    "math", "live", "omni", "realtime", "transcribe", "aqa", "moderation",
+}
+_REASONING_TOKENS = {"r1", "thinking", "reasoner", "reasoning", "qwq"}
+_FRONTIER_TOKENS = {"deepseek", "kimi", "glm", "grok", "gpt", "claude", "command"}
+
+
+def _model_tokens(name: str) -> set:
+    return {t for t in re.split(r"[/:_\-.\s]+", name.lower()) if t}
+
+
+def _model_size(name: str) -> Tuple[Optional[float], Optional[float]]:
+    low = name.lower()
+    moe = re.search(r"(\d+)x(\d+(?:\.\d+)?)b(?![a-z])", low)
+    total: Optional[float] = float(moe.group(1)) * float(moe.group(2)) if moe else None
+    active: Optional[float] = None
+    for prefix, value in re.findall(r"(?<![a-z0-9.])([ae])?(\d+(?:\.\d+)?)b(?![a-z0-9])", low):
+        if prefix:
+            active = float(value)
+        else:
+            total = max(total or 0.0, float(value))
+    return total, active or total
+
+
+def model_family(name: str) -> str:
+    tail = name.lower().split("/")[-1]
+    match = re.match(r"[a-z]+", tail)
+    return match.group(0) if match else tail
+
+
+def model_version(name: str) -> float:
+    match = re.match(r"[a-z]+-?(\d+(?:\.\d+)?)(?![\d.]*b)", name.lower().split("/")[-1])
+    return float(match.group(1)) if match else 0.0
+
+
+def score_model_for_task(name: str, profile: str) -> Optional[float]:
+    tokens = _model_tokens(name)
+    if tokens & _SKIP_TOKENS:
+        return None
+    has = lambda *words: any(word in tokens for word in words)
+    total, active = _model_size(name)
+    reasoning = bool(tokens & _REASONING_TOKENS)
+    if profile == "quality":
+        score = 10 * math.log2(total + 1) if total else 45.0
+        if not total and tokens & _FRONTIER_TOKENS:
+            score += 20
+        score += 20 * has("pro", "large", "max", "ultra") + 12 * has("flash", "medium", "maverick", "versatile")
+        score -= 12 * has("lite", "mini", "nano", "tiny", "small", "instant", "air")
+        score -= 15 if reasoning else 0
+    else:
+        score = 60 - 6 * abs(math.log2(active / 32)) if active else 45.0
+        score -= 15 if total and total < 12 else 0
+        score += 18 * has("flash", "turbo") + 10 * has("lite", "mini")
+        score -= 20 * has("pro", "large", "ultra", "max") + (40 if reasoning else 0)
+    score -= 6 * has("preview", "exp", "experimental", "beta")
+    return score
+
+
+def best_model_for_task(
+    models: Sequence[str],
+    task: str,
+    preferred: str = "",
+    avoid_family: Optional[str] = None,
+) -> Optional[str]:
+    profile = TASK_PROFILES.get(task)
+    if not profile:
+        return None
+    best: Optional[Tuple[float, float, str]] = None
+    for name in dict.fromkeys(m for m in models if m):
+        score = score_model_for_task(name, profile)
+        if score is None:
+            continue
+        score += 3 if name == preferred else 0
+        score -= 25 if avoid_family and model_family(name) == avoid_family else 0
+        key = (round(score, 1), model_version(name), name)
+        if best is None or key[:2] > best[:2]:
+            best = key
+    return best[2] if best else None
+
+
+def context_window_for(messages: Sequence[Dict[str, str]], reply_tokens: int = 1024) -> int:
+    needed = sum(len(str(m.get("content", ""))) for m in messages) // 3 + reply_tokens
+    for size in (4096, 8192, 16384):
+        if needed <= size:
+            return size
+    return 16384
 
 
 class AIEngineError(RuntimeError):
@@ -110,7 +210,7 @@ class OllamaClient:
             "messages": formatted,
             "stream": False,
             "keep_alive": keep_alive,
-            "options": {"num_ctx": 4096},
+            "options": {"num_ctx": context_window_for(formatted)},
         }
         if json_mode:
             payload["format"] = "json"
@@ -188,6 +288,8 @@ class MultiModelAIEngine:
         self.cloud_registry = cloud_registry or CloudProviderRegistry()
         self._cloud_health_cache: Dict[str, Dict[str, Any]] = {}
         self._cloud_cooldown_until: Dict[str, float] = {}
+        self._cloud_model_lists: Dict[str, Tuple[float, List[str]]] = {}
+        self._model_cooldown_until: Dict[Tuple[str, str], float] = {}
         self._settings = self._load_settings()
         self.client = client or OllamaClient(self._settings["base_url"])
         self.client.set_base_url(self._settings["base_url"])
@@ -217,6 +319,7 @@ class MultiModelAIEngine:
             "base_url": os.environ.get("CLIPFORGE_OLLAMA_URL", "http://127.0.0.1:11434"),
             "processing_mode": "maximum_quality",
             "routing_mode": "auto",
+            "model_routing": "per_task",
             "model_assignments": dict(DEFAULT_ASSIGNMENTS),
             "cloud_providers": self._default_cloud_providers(),
         }
@@ -268,6 +371,8 @@ class MultiModelAIEngine:
             raise AIEngineError("Processing mode must be fast, balanced, or maximum_quality.")
         if settings.get("routing_mode", "auto") not in ROUTING_MODES:
             raise AIEngineError("Routing mode must be auto, cloud_only, or offline_only.")
+        if settings.get("model_routing", "per_task") not in MODEL_ROUTING_MODES:
+            raise AIEngineError("Model routing must be per_task or single.")
         assignments = settings.get("model_assignments")
         if not isinstance(assignments, dict):
             raise AIEngineError("Model assignments must be a JSON object.")
@@ -302,6 +407,9 @@ class MultiModelAIEngine:
             routing_mode = payload.get("routing_mode")
             if routing_mode is not None:
                 updated["routing_mode"] = str(routing_mode).strip().lower()
+            model_routing = payload.get("model_routing")
+            if model_routing is not None:
+                updated["model_routing"] = str(model_routing).strip().lower()
             assignments = dict(updated["model_assignments"])
             supplied = payload.get("model_assignments")
             if isinstance(supplied, dict):
@@ -372,6 +480,8 @@ class MultiModelAIEngine:
             if supplied_cloud is not None or "gemini_api_key" in payload or routing_mode is not None:
                 self._cloud_health_cache.clear()
                 self._cloud_cooldown_until.clear()
+                self._cloud_model_lists.clear()
+                self._model_cooldown_until.clear()
             return self.get_settings()
 
     def discover_models(self, force: bool = False) -> List[Dict[str, Any]]:
@@ -561,6 +671,11 @@ class MultiModelAIEngine:
                 "model": cfg.get("model") or spec["default_model"],
                 "priority": int(cfg.get("priority", 10)),
                 "health": health,
+                "task_models": (
+                    self.task_model_plan(pid)
+                    if raw_key and cfg.get("enabled") and settings.get("model_routing", "per_task") == "per_task"
+                    else {}
+                ),
             }
 
         return {
@@ -568,6 +683,7 @@ class MultiModelAIEngine:
             "url": settings["base_url"],
             "processing_mode": settings["processing_mode"],
             "routing_mode": settings.get("routing_mode", "auto"),
+            "model_routing": settings.get("model_routing", "per_task"),
             "model_assignments": assignments,
             "configured_primary": assignments["primary"],
             "models": models,
@@ -715,6 +831,40 @@ class MultiModelAIEngine:
             "checked_at": time.monotonic(),
         }
 
+    def _cloud_models(self, provider_id: str, api_key: str) -> List[str]:
+        cached = self._cloud_model_lists.get(provider_id)
+        if cached and time.monotonic() - cached[0] < CLOUD_MODEL_LIST_TTL:
+            return cached[1]
+        provider = self.cloud_registry.get(provider_id)
+        lister = getattr(provider, "list_models", None)
+        try:
+            models = list(lister(api_key, timeout=8.0)) if lister and api_key else []
+        except Exception as exc:
+            logger.warning("Could not list %s models: %s", provider_id, exc)
+            models = []
+        self._cloud_model_lists[provider_id] = (time.monotonic(), models)
+        return models
+
+    def task_model(self, provider_id: str, task: Optional[str]) -> Optional[str]:
+        settings = self.get_settings()
+        if settings.get("model_routing", "per_task") != "per_task" or task not in TASK_PROFILES:
+            return None
+        provider = self.cloud_registry.get(provider_id)
+        if not provider:
+            return None
+        cfg = settings.get("cloud_providers", {}).get(provider_id, {})
+        base = str(cfg.get("model") or provider.spec.default_model).strip()
+        now = time.monotonic()
+        candidates = [
+            name for name in [base, *self._cloud_models(provider_id, str(cfg.get("api_key", "") or "").strip())]
+            if now >= self._model_cooldown_until.get((provider_id, name), 0.0)
+        ]
+        avoid = model_family(self.task_model(provider_id, "analysis") or base) if task == "review" else None
+        return best_model_for_task(candidates, task, preferred=base, avoid_family=avoid) or base
+
+    def task_model_plan(self, provider_id: str) -> Dict[str, Optional[str]]:
+        return {task: self.task_model(provider_id, task) for task in TASK_PROFILES}
+
     def _run_cloud_chat(
         self,
         provider_id: str,
@@ -723,6 +873,7 @@ class MultiModelAIEngine:
         model: Optional[str] = None,
         timeout: float = 90.0,
         json_mode: bool = False,
+        task: Optional[str] = None,
     ) -> Dict[str, Any]:
         provider = self.cloud_registry.get(provider_id)
         if not provider:
@@ -730,14 +881,25 @@ class MultiModelAIEngine:
         cfg = self.get_settings().get("cloud_providers", {}).get(provider_id, {})
         api_key = str(cfg.get("api_key", "") or "").strip()
         target_model = (model or cfg.get("model") or provider.spec.default_model).strip()
-        return provider.chat(
+        chat = lambda name: provider.chat(
             api_key=api_key,
             messages=messages,
             system_prompt=system_prompt,
-            model=target_model,
+            model=name,
             timeout=timeout,
             json_mode=json_mode,
         )
+        routed = self.task_model(provider_id, task) if task else None
+        if routed and routed != target_model:
+            try:
+                return chat(routed)
+            except CloudProviderError as exc:
+                if exc.auth_error:
+                    raise
+                cooldown = 1800.0 if exc.quota_exhausted else 300.0
+                self._model_cooldown_until[(provider_id, routed)] = time.monotonic() + cooldown
+                logger.warning("%s model %s failed for %s (%s); retrying with %s.", provider_id, routed, task, exc, target_model)
+        return chat(target_model)
 
     def _invoke_ollama_chat(
         self,
@@ -747,6 +909,7 @@ class MultiModelAIEngine:
         timeout: float = 120.0,
         json_mode: bool = False,
     ) -> Dict[str, Any]:
+        timeout = max(timeout, LOCAL_MIN_TIMEOUT)
         if hasattr(self.client, "chat_history") and len(messages) > 1:
             return self.client.chat_history(
                 model,
@@ -782,6 +945,7 @@ class MultiModelAIEngine:
         json_mode: bool = False,
         allow_fallback: bool = True,
         allow_cloud: bool = True,
+        task: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not messages or not any(isinstance(m, dict) and str(m.get("content", "")).strip() for m in messages):
             raise AIEngineError("Cannot run an empty AI chat.")
@@ -804,11 +968,13 @@ class MultiModelAIEngine:
                     model=model,
                     timeout=timeout,
                     json_mode=json_mode,
+                    task=None if model else task,
                 )
                 return {
                     "text": cloud_res["text"],
                     "model": cloud_res["model"],
                     "role": role,
+                    "task": task,
                     "source": provider,
                     "provider": provider,
                     "backend": "cloud",
@@ -826,9 +992,8 @@ class MultiModelAIEngine:
                 used_fallback = True
         elif allow_cloud and provider != "ollama" and not model:
             decision = self.decide_backend()
-            if decision["backend"] == "cloud":
-                if not decision.get("provider"):
-                    raise AIEngineError(decision.get("reason") or "No Free API provider is available.")
+            cloud_failures: List[str] = []
+            while decision["backend"] == "cloud" and decision.get("provider"):
                 pid = decision["provider"]
                 try:
                     cloud_res = self._run_cloud_chat(
@@ -838,11 +1003,13 @@ class MultiModelAIEngine:
                         model=decision.get("model"),
                         timeout=timeout,
                         json_mode=json_mode,
+                        task=task,
                     )
                     return {
                         "text": cloud_res["text"],
                         "model": cloud_res["model"],
                         "role": role,
+                        "task": task,
                         "source": pid,
                         "provider": pid,
                         "backend": "cloud",
@@ -854,10 +1021,17 @@ class MultiModelAIEngine:
                     }
                 except CloudProviderError as exc:
                     self._record_cloud_failure(pid, exc)
-                    if routing_mode == "cloud_only" or not allow_fallback:
+                    if not allow_fallback:
                         raise AIEngineError(str(exc)) from exc
-                    cloud_warning = f"Free API ({pid}) failed ({exc}); redirected to offline Ollama models."
-                    used_fallback = True
+                    cloud_failures.append(f"{pid}: {exc}")
+                    decision = self.decide_backend()
+            if cloud_failures:
+                if routing_mode == "cloud_only":
+                    raise AIEngineError("; ".join(cloud_failures))
+                cloud_warning = f"Free API failed ({'; '.join(cloud_failures)}); redirected to offline Ollama models."
+                used_fallback = True
+            elif decision["backend"] == "cloud":
+                raise AIEngineError(decision.get("reason") or "No Free API provider is available.")
             elif decision.get("cloud_checks"):
                 cloud_warning = decision.get("reason")
                 used_fallback = True
@@ -912,6 +1086,7 @@ class MultiModelAIEngine:
             "text": content,
             "model": selected,
             "role": role,
+            "task": task,
             "source": "ollama",
             "provider": "ollama",
             "backend": "offline",
@@ -936,6 +1111,7 @@ class MultiModelAIEngine:
         allow_fallback: bool = True,
         allow_cloud: bool = True,
         provider: Optional[str] = None,
+        task: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not isinstance(prompt, str) or not prompt.strip():
             raise AIEngineError("Cannot run an empty AI prompt.")
@@ -949,6 +1125,7 @@ class MultiModelAIEngine:
             json_mode=json_mode,
             allow_fallback=allow_fallback,
             allow_cloud=allow_cloud,
+            task=task,
         )
 
     @staticmethod
@@ -1005,35 +1182,45 @@ class MultiModelAIEngine:
         used_sources: List[str] = []
         warnings: List[str] = []
 
-        for index, chunk in enumerate(chunks):
-            if progress_cb:
-                progress_cb(
-                    f"Analyzing transcript chunk {index + 1}/{len(chunks)} with the AI routing engine...",
-                    33.0 + 5.0 * (index + 1) / max(1, len(chunks)),
-                )
-            prompt = self._candidate_prompt(chunk, min_seconds, max_seconds, min(3, max(1, top_k)))
-            parsed, result = self.generate_json(
-                prompt,
-                system_prompt="You identify self-contained podcast clips and return only valid JSON.",
-                role="primary",
-                timeout=180.0,
-            )
-            used_models.append(result["model"])
-            used_sources.append(result.get("source", "ollama"))
-            if result.get("warning"):
-                warnings.append(result["warning"])
-            if progress_cb:
-                status = result.get("warning") or f"Chunk {index + 1} completed with {result['model']} ({result.get('source', 'ollama')})."
-                progress_cb(status, 33.0 + 5.0 * (index + 1) / max(1, len(chunks)))
-            entries = parsed.get("clips", []) if isinstance(parsed, dict) else parsed
-            if not isinstance(entries, list):
-                warnings.append(f"Primary model returned no clip list for transcript chunk {index + 1}.")
-                continue
-            for entry in entries:
-                candidate = self._validate_candidate(entry, chunk, min_seconds, max_seconds)
-                if candidate:
-                    candidate["selection_model"] = result["model"]
-                    candidates.append(candidate)
+        pickers = [("primary", True)] + ([("reviewer", False)] if mode == "maximum_quality" else [])
+        for picker_role, picker_cloud in pickers:
+            for index, chunk in enumerate(chunks):
+                if progress_cb:
+                    progress_cb(
+                        f"Analyzing transcript chunk {index + 1}/{len(chunks)} with the {picker_role} model...",
+                        33.0 + 5.0 * (index + 1) / max(1, len(chunks)),
+                    )
+                prompt = self._candidate_prompt(chunk, min_seconds, max_seconds, min(3, max(1, top_k)))
+                try:
+                    parsed, result = self.generate_json(
+                        prompt,
+                        system_prompt="You identify self-contained podcast clips and return only valid JSON.",
+                        role=picker_role,
+                        allow_cloud=picker_cloud,
+                        task="analysis",
+                        timeout=180.0,
+                    )
+                except AIEngineError as exc:
+                    if picker_role == "primary":
+                        raise
+                    warnings.append(f"Second-opinion clip picker skipped: {exc}")
+                    break
+                used_models.append(result["model"])
+                used_sources.append(result.get("source", "ollama"))
+                if result.get("warning"):
+                    warnings.append(result["warning"])
+                if progress_cb:
+                    status = result.get("warning") or f"Chunk {index + 1} completed with {result['model']} ({result.get('source', 'ollama')})."
+                    progress_cb(status, 33.0 + 5.0 * (index + 1) / max(1, len(chunks)))
+                entries = parsed.get("clips", []) if isinstance(parsed, dict) else parsed
+                if not isinstance(entries, list):
+                    warnings.append(f"{picker_role.title()} model returned no clip list for transcript chunk {index + 1}.")
+                    continue
+                for entry in entries:
+                    candidate = self._validate_candidate(entry, chunk, min_seconds, max_seconds)
+                    if candidate:
+                        candidate["selection_model"] = result["model"]
+                        candidates.append(candidate)
 
         primary_source = used_sources[0] if used_sources else "ollama"
         candidates = self._dedupe_by_overlap(candidates)
@@ -1278,6 +1465,7 @@ class MultiModelAIEngine:
                     prompt,
                     system_prompt="You are a strict short-form video quality reviewer.",
                     role="reviewer",
+                    task="review",
                     timeout=120.0,
                 )
                 models_used.append(result["model"])
@@ -1295,8 +1483,10 @@ class MultiModelAIEngine:
                             continue
                         candidate = batch[index]
                         reviewed_candidate = dict(candidate)
-                        reviewed_candidate["virality_score"] = max(
-                            0, min(100, int(float(item.get("score", candidate["virality_score"]))))
+                        review_score = max(0, min(100, float(item.get("score", candidate["virality_score"]))))
+                        reviewed_candidate["primary_score"] = candidate["virality_score"]
+                        reviewed_candidate["virality_score"] = int(
+                            round(0.4 * candidate["virality_score"] + 0.6 * review_score)
                         )
                         reviewed_candidate["review_reason"] = str(item.get("reason", "")).strip()
                         reviewed_candidate["review_model"] = result["model"]

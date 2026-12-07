@@ -7,6 +7,13 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const CAPTION_STYLE_OPTIONS = [
+  { id: "classic_viral", label: "Classic Viral", lead: "STOP", accent: "SCROLLING", font: "Impact, 'Arial Black', sans-serif", fontSize: 80, color: "#FFFFFF", accentColor: "#FFD400", outline: 6, shadow: 3 },
+  { id: "yellow_impact", label: "Yellow Impact", lead: "BIG", accent: "IDEA", font: "Anton, Impact, sans-serif", fontSize: 84, color: "#FFD400", accentColor: "#FFFFFF", outline: 7, shadow: 3.5 },
+  { id: "word_highlight", label: "Word Highlight", lead: "EVERY", accent: "WORD", font: "Poppins, sans-serif", fontSize: 74, color: "#FFFFFF", accentColor: "#FFD400", outline: 5, shadow: 2.5, animated: true },
+  { id: "bold_creator", label: "Bold Creator", lead: "GO", accent: "BIG", font: "Anton, 'Arial Black', sans-serif", fontSize: 98, color: "#FFFFFF", accentColor: "#FFD400", outline: 7.5, shadow: 4, batch: 2, animated: true },
+  { id: "clean_modern", label: "Clean Modern", lead: "Clean", accent: "modern", font: "Poppins, sans-serif", fontSize: 66, color: "#FFFFFF", accentColor: "#FFD400", outline: 2.5, shadow: 3, batch: 4, animated: true },
+  { id: "cinematic", label: "Cinematic", lead: "Quiet", accent: "drama", font: "'Segoe UI', sans-serif", fontSize: 60, color: "#FFFFFF", accentColor: "#FFFFFF", outline: 0, shadow: 0, box: 75, batch: 5 },
+  { id: "minimal_pro", label: "Minimal Pro", lead: "Simply", accent: "clear", font: "'Segoe UI', sans-serif", fontSize: 56, color: "#FFFFFF", accentColor: "#FFFFFF", outline: 2.5, shadow: 1.5, batch: 6 },
   { id: "hormozi", label: "Hormozi Impact", lead: "ALEX", accent: "HORMOZI", font: "Impact, 'Arial Black', sans-serif", fontSize: 76, color: "#FFFFFF", accentColor: "#FFE500" },
   { id: "bounce", label: "Bounce Word", lead: "EVERY", accent: "WORD", font: "'Arial Black', Impact, sans-serif", fontSize: 74, color: "#FFFFFF", accentColor: "#FFE500", animated: true },
   { id: "one_word", label: "One Word Punch", lead: "ONE", accent: "WORD", font: "Anton, 'Arial Black', sans-serif", fontSize: 104, color: "#FFFFFF", accentColor: "#FFE500", batch: 1, animated: true },
@@ -21,6 +28,34 @@ const CAPTION_STYLE_OPTIONS = [
 ];
 const LEGACY_CAPTION_STYLES = { beast: "hype", mrbeast: "hype", cyber: "neon_glow", flicker: "neon_glow", shine: "neon_glow", real_estate: "clean", apple: "clean", gradient: "pop", highlighter: "bounce" };
 const normalizeCaptionStyleId = styleId => LEGACY_CAPTION_STYLES[styleId] || styleId;
+function captionOverrides() {
+  const o = {};
+  $$("[data-cap-ov]").forEach(el => { if (el.dataset.set === "1") o[el.dataset.capOv] = el.type === "range" ? Number(el.value) : el.value; });
+  return Object.keys(o).length ? o : null;
+}
+function captionLegible(hex, fallback) {
+  const m = String(hex || "").match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return fallback;
+  const [r, g, b] = [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16) / 255).map(c => c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) / 0.0556 >= 4.5 ? `#${m[1]}` : fallback;
+}
+function applyCaptionLook(chip, style, scale) {
+  const o = captionOverrides() || {};
+  chip.style.fontFamily = style.font;
+  chip.style.color = o.text_color ? captionLegible(o.text_color, "#FFFFFF") : style.color;
+  const accent = $("b", chip);
+  if (accent) accent.style.color = o.highlight_color ? captionLegible(o.highlight_color, "#FFD400") : style.accentColor;
+  if (style.outline === undefined && !Object.keys(o).length) {
+    chip.style.background = chip.style.webkitTextStroke = chip.style.textShadow = "";
+    return;
+  }
+  const box = o.box_opacity ?? style.box ?? 0;
+  const shadow = box > 0 ? 0 : (o.shadow ?? style.shadow ?? 2);
+  const outline = box > 0 ? 0 : Math.max(o.outline ?? style.outline ?? 4, shadow >= 3 ? 1.5 : 2.5);
+  chip.style.background = box > 0 ? `rgba(0, 0, 0, ${box / 100})` : "transparent";
+  chip.style.webkitTextStroke = outline ? `${Math.max(1, outline * 2 * scale).toFixed(1)}px #000` : "0";
+  chip.style.textShadow = shadow ? `0 ${(shadow * 1.4 * scale).toFixed(1)}px ${(shadow * 1.6 * scale).toFixed(1)}px rgba(0, 0, 0, .75)` : "none";
+}
 const CAPTION_PREVIEW_SCRIPT = "Start with one small change. Take a short walk after meals, drink water, and protect your sleep. Simple habits, repeated daily, can improve how you feel and help you build lasting health.";
 const CAPTION_PREVIEW_MAX_SECONDS = 15;
 const CAPTION_PREVIEW_WORDS = CAPTION_PREVIEW_SCRIPT.match(/\S+/g) || [];
@@ -451,7 +486,7 @@ function drawAdd(variant) {
   const isYt = DRAFT.activeTab === "youtube";
   const aiMode = (S.status && S.status.ai && S.status.ai.processing_mode) || "maximum_quality";
   const captionStyleTiles = CAPTION_STYLE_OPTIONS.map(style => `
-    <button type="button" class="tile-o" data-seg="o_style" data-v="${style.id}" aria-pressed="${style.id === "clean"}">
+    <button type="button" class="tile-o" data-seg="o_style" data-v="${style.id}" aria-pressed="${style.id === "classic_viral"}">
       <span class="cap-prev cap-look-${style.id}">${esc(style.lead)} <b>${esc(style.accent)}</b></span>
       ${esc(style.label)}
     </button>`).join("");
@@ -644,7 +679,7 @@ function drawAdd(variant) {
             <div class="ot cap-head">
               <label><input type="checkbox" id="o_captions" checked>Animated captions</label>
             </div>
-            <input type="hidden" id="o_style" value="clean">
+            <input type="hidden" id="o_style" value="classic_viral">
             <div class="tiles3 caption-style-tiles" role="group" aria-label="Caption styles">
               ${captionStyleTiles}
             </div>
@@ -669,6 +704,23 @@ function drawAdd(variant) {
             <label class="sw"><input type="checkbox" id="o_emojis" checked aria-describedby="o_emojis_help"><span>Emojis &amp; keyword colors</span></label>
             <small class="setting-help" id="o_emojis_help">Colors key words and adds matching emojis in captions.</small>
           </section>
+
+          <details class="ob wide opt-panel opt-more cap-custom" data-panel="style">
+            <summary>Custom caption style</summary>
+            <div class="opt-fields">
+              <div class="cap-custom-group" role="group" aria-label="Caption colors">
+                <label class="opt-field">Text color <input type="color" data-cap-ov="text_color" value="#FFFFFF"></label>
+                <label class="opt-field">Highlight color <input type="color" data-cap-ov="highlight_color" value="#FFD400"></label>
+              </div>
+              <div class="cap-custom-group" role="group" aria-label="Caption readability">
+                <label class="opt-field">Outline <input type="range" data-cap-ov="outline" min="0" max="12" step="0.5" value="5"></label>
+                <label class="opt-field">Shadow <input type="range" data-cap-ov="shadow" min="0" max="8" step="0.5" value="3"></label>
+                <label class="opt-field">Background box <input type="range" data-cap-ov="box_opacity" min="0" max="100" step="5" value="0"></label>
+              </div>
+              <button type="button" class="btn sm ghost" data-act="capreset">Reset to preset</button>
+            </div>
+            <small class="setting-help">Colors that would be hard to read are swapped for white or yellow, and every caption keeps an outline or box.</small>
+          </details>
 
           <details class="ob wide opt-panel opt-more" data-panel="style">
             <summary>Caption size &amp; position</summary>
@@ -907,6 +959,7 @@ function composerPreviewUrl() {
     show_caption: String($("#o_captions")?.checked !== false)
   });
   if ($("#o_caption_size_customized")?.value === "1") params.set("caption_font_size", $("#o_caption_size")?.value || "76");
+  if (captionOverrides()) params.set("caption_overrides", JSON.stringify(captionOverrides()));
   if ($("#o_caption_lift_customized")?.value === "1") params.set("caption_bottom_margin", $("#o_caption_lift")?.value || "460");
   if ($("#o_headline_top_customized")?.value === "1") params.set("headline_top_margin", $("#o_headline_top")?.value || "180");
   return `/api/preview/layout_frame?${params.toString()}`;
@@ -1604,10 +1657,7 @@ function updateComposerCaptionPreview() {
   if (capChip) {
     capChip.className = `preview-caption-chip caption-look-${selectedStyle.id}`;
     capChip.style.fontSize = Math.round(fontSize * scale) + "px";
-    capChip.style.fontFamily = selectedStyle.font;
-    capChip.style.color = selectedStyle.color;
-    const accent = $("b", capChip);
-    if (accent) accent.style.color = selectedStyle.accentColor;
+    applyCaptionLook(capChip, selectedStyle, scale);
   }
 
   // ── Caption wrap bottom offset ──────────────────────────────
@@ -1664,8 +1714,6 @@ function updateCaptionPreviewWords(wordIndex = 0, styleId = null) {
   const customizedSize = $("#o_caption_size_customized")?.value === "1";
   const fontSize = customizedSize ? Number($("#o_caption_size")?.value) || style.fontSize : style.fontSize;
   chip.style.fontSize = `${Math.max(9, Math.round(fontSize * scale))}px`;
-  chip.style.fontFamily = style.font;
-  chip.style.color = style.color;
   const bottomPad = Number($("#o_pad_bottom")?.value || 15);
   const captionLift = Number($("#o_caption_lift")?.value) || 460;
   const headlineTop = Number($("#o_headline_top")?.value) || 180;
@@ -1677,8 +1725,7 @@ function updateCaptionPreviewWords(wordIndex = 0, styleId = null) {
   }
   const bannerWrap = phone.querySelector(".preview-banner-wrap");
   if (bannerWrap) bannerWrap.style.top = `${Math.round(headlineTop * scale)}px`;
-  const accent = chip.querySelector("b");
-  if (accent) accent.style.color = style.accentColor;
+  applyCaptionLook(chip, style, scale);
   CAPTION_PREVIEW_PLAYBACK.wordIndex = safeIndex;
 }
 
@@ -2606,6 +2653,8 @@ function openClip(jid, cid) {
 function drawSettings() {
   const box = $("#sform");
   if (!box) return;
+  SETTINGS_DIRTY = false;
+  const openKeys = new Set([...box.querySelectorAll("details[data-keep][open]")].map(d => d.dataset.keep));
   const tab = S.stab || "ai";
   const tabs = [
     ["ai", "AI", "bolt", "Online key or local models"],
@@ -2628,6 +2677,7 @@ function drawSettings() {
         ${tab === "ai" ? aiSettingsHtml() : tab === "gdrive" ? gdriveSettingsHtml() : tab === "apps" ? appsSettingsHtml() : tab === "speech" ? speechSettingsHtml() : storageSettingsHtml()}
       </div>
     </div>`;
+  box.querySelectorAll("details[data-keep]").forEach(d => { if (openKeys.has(d.dataset.keep)) d.open = true; });
 }
 
 const GEMINI_MODEL_LABELS = {
@@ -2636,6 +2686,26 @@ const GEMINI_MODEL_LABELS = {
   "gemini-4-carbon": "Gemini 4 Carbon — Deep reasoning & heavy analysis",
   "gemini-3.8-live": "Gemini 3.8 Live — Real-time voice & low-latency"
 };
+
+function modelOptions(list, current) {
+  const names = [...new Set(list.filter(Boolean))];
+  return names.map(m => `<option value="${esc(m)}" ${m === current ? "selected" : ""}>${esc(GEMINI_MODEL_LABELS[m] || m)}</option>`).join("")
+    + `<option value="__custom__">Other model ID (type it)…</option>`;
+}
+
+function providerModel(pid) {
+  const sel = $(`#cp_model_${pid}`);
+  if (!sel) return "";
+  return sel.value === "__custom__" ? ($(`#cp_custom_${pid}`)?.value || "").trim() : sel.value;
+}
+
+const AI_TASK_LABELS = { analysis: "Clip finding & research", review: "Clip review", quiz: "Quiz parsing", copywriting: "Titles, hooks & thumbnails", chat: "Chat" };
+
+function taskPlanHtml(plan) {
+  const rows = Object.entries(plan || {}).filter(([, m]) => m);
+  if (!rows.length) return "";
+  return `<div class="cp-chips"><span>Auto per feature:</span>${rows.map(([t, m]) => `<span class="chip" title="${esc(m)}">${esc(AI_TASK_LABELS[t] || t)}: ${esc(m)}</span>`).join("")}</div>`;
+}
 
 function aiSettingsHtml() {
   const ai = S.status.ai || {};
@@ -2654,7 +2724,8 @@ function aiSettingsHtml() {
     docs_url: "https://aistudio.google.com/apikey",
     health: { ok: false, error: "No API key configured." }
   };
-  const extraProviders = Object.values(cloudProviders).filter(p => p.provider_id !== "gemini");
+  const onlineProviders = [{ ...gemini, recommended_models: Object.keys(GEMINI_MODEL_LABELS) }, ...Object.values(cloudProviders).filter(p => p.provider_id !== "gemini")]
+    .sort((a, b) => Number(Boolean(b.health?.ok)) - Number(Boolean(a.health?.ok)) || Number(b.has_api_key) - Number(a.has_api_key));
 
   const assignments = ai.model_assignments || {
     primary: "qwen3.5:4b",
@@ -2692,7 +2763,7 @@ function aiSettingsHtml() {
 
   if (isCloudActive) {
     activeTitle = `Using ${decision.model || gemini.model}`;
-    activeSub = "Online with your Gemini key. Used for research, clip picks, and chat.";
+    activeSub = `Online via ${cloudProviders[decision.provider]?.display_name || decision.provider || "Gemini"}. Used for research, clip picks, and chat.`;
     activeColor = "#00E5FF";
     activeBg = "rgba(0, 229, 255, 0.10)";
     activeIcon = "🌐";
@@ -2706,60 +2777,64 @@ function aiSettingsHtml() {
     activeIcon = "🖥️";
   }
 
-  const renderProviderCard = (p, isPrimary = false) => {
-    const pid = p.provider_id;
-    const recModels = isPrimary
-      ? ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-live"]
-      : (Array.isArray(p.recommended_models) && p.recommended_models.length ? p.recommended_models : [p.model || ""]);
-    const modelChoices = [...new Set([p.model, ...recModels].filter(Boolean))];
+  const providerState = p => {
+    const h = p.health || {};
+    if (!p.has_api_key) return ["idle", "Not set up"];
+    if (!p.enabled) return ["idle", "Turned off"];
+    if (h.ok) return ["ok", `Connected · ${Math.round(Number(h.latency_ms) || 0)} ms`];
+    if (h.quota_exhausted) return ["warn", "Free quota used up"];
+    if (h.auth_error) return ["bad", "Key rejected"];
+    if (!h.error || /not yet verified/i.test(h.error)) return ["warn", "Saved · not checked yet"];
+    return ["bad", "Not working"];
+  };
+
+  const renderProviderCard = p => {
+    const pid = esc(p.provider_id);
+    const recModels = Array.isArray(p.recommended_models) ? p.recommended_models : [];
     const health = p.health || {};
-    const isOk = Boolean(health.ok);
-    const pillText = isOk
-      ? `Working · ${Math.round(Number(health.latency_ms) || 0)} ms`
-      : (p.has_api_key ? "Key saved · verify it" : "No key");
-    const pillStyle = isOk
-      ? "background:var(--good-soft, #E7F5EE);color:var(--good);border:1px solid currentColor"
-      : "background:var(--muted);color:var(--dim);border:1px solid var(--line)";
+    const [state, stateText] = providerState(p);
+    const hint = state === "ok"
+      ? `Working with ${esc(p.model)}. Your key${p.api_key_masked ? ` (${esc(p.api_key_masked)})` : ""} is saved.`
+      : state === "idle" && !p.has_api_key
+        ? `1. Get a free key${p.docs_url ? ` <a href="${esc(p.docs_url)}" target="_blank" rel="noopener">here ↗</a>` : ""} · 2. Paste it below · 3. Click <b>Connect</b>.`
+        : esc(health.error || "Click Connect to check this key.");
 
     return `
-      <div class="cloud-provider-card ${isOk ? "is-ok" : ""}" data-provider="${esc(pid)}">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <b style="font-size:15px;color:var(--strong-text)">${esc(p.display_name || pid)}</b>
-            <span class="pill${isOk ? " pill-ok" : ""}" style="font-size:11.5px;padding:3px 9px;border-radius:999px;${pillStyle}">${esc(pillText)}</span>
+      <details class="cloud-provider-card cp-${state}" data-provider="${pid}" data-keep="cp_${pid}" ${p.has_api_key ? "open" : ""}>
+        <summary class="cp-head">
+          <span class="cp-dot" aria-hidden="true"></span>
+          <b>${esc(p.display_name || pid)}</b>
+          <span class="cp-state">${esc(stateText)}</span>
+          <span class="cp-note">${esc(p.free_tier_notes || p.description || "")}</span>
+        </summary>
+        <div class="cp-body">
+          <p class="cp-hint">${hint}</p>
+          <div class="cp-grid">
+            <label class="f">API key
+              <span class="row cp-keyrow">
+                <input id="cp_key_${pid}" type="password" autocomplete="off" value="" placeholder="${p.has_api_key ? `Saved ${esc(p.api_key_masked)} · paste to replace` : esc(p.key_placeholder || "Paste API key...")}">
+                <button type="button" class="btn sm" data-act="togglekey" data-target="cp_key_${pid}">Show</button>
+              </span>
+            </label>
+            <label class="f">Model
+              <span class="row cp-keyrow">
+                <select id="cp_model_${pid}" data-modelsel="${pid}">${modelOptions([p.model, ...recModels], p.model)}</select>
+                <button type="button" class="btn sm" data-act="fetchprovidermodels" data-provider="${pid}" title="Load every model this key can use">Load models</button>
+              </span>
+              <input id="cp_custom_${pid}" class="cp-custom" placeholder="Type a model ID, e.g. qwen/qwen3-32b:free" autocomplete="off" spellcheck="false" hidden>
+            </label>
           </div>
-          <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--strong-text);cursor:pointer">
-            <input type="checkbox" id="cp_en_${esc(pid)}" ${p.enabled ? "checked" : ""}>
-            <span>Enabled</span>
-          </label>
-        </div>
-
-        <div style="display:grid;grid-template-columns:minmax(240px,1.2fr) minmax(240px,1.2fr);gap:12px;align-items:end">
-          <label class="f" style="color:var(--strong-text);margin:0">${p.has_api_key ? "API Key (already saved — paste only to replace)" : "Paste API Key"}
-            <div style="display:flex;gap:6px;margin-top:4px">
-              <input id="cp_key_${esc(pid)}" type="password" autocomplete="off" value="" placeholder="${p.has_api_key ? `Saved: ${esc(p.api_key_masked)} (leave blank to keep)` : esc(p.key_placeholder || "Paste API key...")}" style="flex:1">
-              <button type="button" class="btn sm" data-act="togglekey" data-target="cp_key_${esc(pid)}">Show</button>
-              ${p.has_api_key ? `<button type="button" class="btn sm danger" data-act="clearproviderkey" data-provider="${esc(pid)}" title="Remove saved key">Remove</button>` : ""}
-            </div>
-          </label>
-          <label class="f" style="color:var(--strong-text);margin:0">Online Model
-            <select id="cp_model_${esc(pid)}" style="margin-top:4px">
-              ${modelChoices.map(m => `<option value="${esc(m)}" ${m === p.model ? "selected" : ""}>${esc(GEMINI_MODEL_LABELS[m] || m)}</option>`).join("")}
-            </select>
-          </label>
-        </div>
-
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px">
-          <span style="font-size:12px;color:${isOk ? "var(--good)" : "var(--dim)"}">
-            ${isOk ? `Verified and saved${p.api_key_masked ? ` (${esc(p.api_key_masked)})` : ""}` : (p.has_api_key && health.error ? esc(health.error) : "Paste your key once. It is saved for next time.")}
-            ${p.docs_url ? ` · <a href="${esc(p.docs_url)}" target="_blank" rel="noopener" style="color:var(--brand-deep)">Get a free key ↗</a>` : ""}
-          </span>
-          <div class="row" style="gap:8px">
-            <button type="button" class="btn sm" data-act="fetchprovidermodels" data-provider="${esc(pid)}">Refresh models</button>
-            <button type="button" class="btn sm primary" data-act="testprovider" data-provider="${esc(pid)}">Verify &amp; save key</button>
+          ${taskPlanHtml(p.task_models)}
+          ${recModels.length ? `<div class="cp-chips"><span>Quick pick:</span>${recModels.map(m => `<button type="button" class="chip${m === p.model ? " on" : ""}" data-act="pickmodel" data-provider="${pid}" data-model="${esc(m)}">${esc(m)}</button>`).join("")}</div>` : ""}
+          <div class="cp-foot">
+            <label class="cp-toggle"><input type="checkbox" id="cp_en_${pid}" ${p.enabled ? "checked" : ""}> Use this provider</label>
+            <span class="row" style="gap:8px">
+              ${p.has_api_key ? `<button type="button" class="btn sm danger" data-act="clearproviderkey" data-provider="${pid}">Remove key</button>` : ""}
+              <button type="button" class="btn sm primary" data-act="testprovider" data-provider="${pid}">${p.has_api_key ? "Test &amp; save" : "Connect"}</button>
+            </span>
           </div>
         </div>
-      </div>`;
+      </details>`;
   };
 
   return `
@@ -2785,6 +2860,12 @@ function aiSettingsHtml() {
             <option value="offline_only" ${routingMode === "offline_only" ? "selected" : ""}>Offline only (Ollama on this PC)</option>
           </select>
         </label>
+        <label class="f">Online model choice
+          <select id="set_ai_model_routing">
+            <option value="per_task" ${ai.model_routing !== "single" ? "selected" : ""}>Best model per feature (recommended)</option>
+            <option value="single" ${ai.model_routing === "single" ? "selected" : ""}>Use the selected model for everything</option>
+          </select>
+        </label>
       </div>
 
       <!-- SECTION 1: ONLINE MODELS -->
@@ -2793,16 +2874,11 @@ function aiSettingsHtml() {
           <h2 style="margin:0">Online AI</h2>
           <span class="pill set-tag">Fastest · best for research and chat</span>
         </div>
-        <p class="help" style="margin:4px 0 8px">Free Gemini API. Your key is saved and reused after restarts.</p>
-        ${renderProviderCard(gemini, true)}
-
-        ${extraProviders.length ? `
-          <details style="margin:8px 0 0">
-            <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--dim)">More free APIs (${extraProviders.map(p => esc(p.display_name)).join(", ")})</summary>
-            <div style="margin-top:8px">
-              ${extraProviders.map(p => renderProviderCard(p, false)).join("")}
-            </div>
-          </details>` : ""}
+        <p class="help" style="margin:4px 0 8px">Add one or more free keys. In Auto mode the app tries each connected provider in order, then falls back to offline Ollama. Keys are saved on this PC.</p>
+        <div class="cp-summary">
+          ${onlineProviders.map(p => { const [st, txt] = providerState(p); return `<span class="cp-mini cp-${st}"><span class="cp-dot" aria-hidden="true"></span>${esc((p.display_name || p.provider_id).replace(/\s*\(.*\)$/, ""))} · ${esc(txt)}</span>`; }).join("")}
+        </div>
+        ${onlineProviders.map(p => renderProviderCard(p)).join("")}
       </div>
 
       <!-- SECTION 2: OFFLINE MODELS -->
@@ -3076,11 +3152,25 @@ function render() {
 }
 
 let SETTINGS_SIG = "";
+let SETTINGS_DIRTY = false;
+document.addEventListener("input", e => {
+  if (!e.target.closest?.("#sform")) return;
+  SETTINGS_DIRTY = true;
+  const pid = e.target.dataset.modelsel;
+  if (!pid) return;
+  const custom = $(`#cp_custom_${pid}`);
+  if (custom) {
+    custom.hidden = e.target.value !== "__custom__";
+    if (!custom.hidden) custom.focus();
+  }
+  e.target.closest(".cp-body")?.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c.dataset.model === e.target.value));
+});
 function drawSettingsIfSafe() {
   const sig = JSON.stringify([S.stab, S.status.ai, S.gdrive]);
   const focused = document.activeElement;
   const typing = focused && $("#sform") && $("#sform").contains(focused);
-  if (sig === SETTINGS_SIG || typing) return;
+  const busy = $("#sform button:disabled");
+  if (sig === SETTINGS_SIG || typing || busy || SETTINGS_DIRTY) return;
   SETTINGS_SIG = sig;
   drawSettings();
 }
@@ -3244,7 +3334,7 @@ function ccReflowTimeline() {
     clip.timelineStartSec = framesToSec(secToFrames(ccSourceStart(clip)));
   });
   TL_STATE.timelineDuration = Math.max(
-    TL_STATE.duration + 180,
+    TL_STATE.duration + ccTimelineTail(),
     ...TL_STATE.clips.map(clip => ccTimelineStart(clip) + ccClipDuration(clip))
   );
 }
@@ -3534,6 +3624,21 @@ function ccZoomToFit() {
   const availableWidth = Math.max(160, viewport.clientWidth - 48);
   ccSetZoom(availableWidth / Math.max(1, TL_STATE.timelineDuration) / 60);
   viewport.scrollLeft = 0;
+}
+
+function ccTimelineTail() {
+  return Math.min(180, Math.max(10, TL_STATE.duration * 0.05));
+}
+
+function ccZoomToClips() {
+  const viewport = document.getElementById("ccTracksViewport");
+  if (!viewport || !TL_STATE.clips.length) return ccZoomToFit();
+  const start = Math.min(...TL_STATE.clips.map(ccTimelineStart));
+  const end = Math.max(...TL_STATE.clips.map(clip => ccTimelineStart(clip) + ccClipDuration(clip)));
+  const pad = Math.max(5, (end - start) * 0.15);
+  const from = Math.max(0, start - pad);
+  ccSetZoom(Math.max(160, viewport.clientWidth - 48) / Math.max(1, end + pad - from) / 60);
+  viewport.scrollLeft = from * 60 * TL_STATE.zoom;
 }
 
 function ccZoomToSelection() {
@@ -4008,7 +4113,7 @@ async function openTimelineEditor(projectId) {
 
     const dlg = $("#timelinedlg");
     if (dlg) dlg.showModal();
-    requestAnimationFrame(ccZoomToFit);
+    requestAnimationFrame(ccZoomToClips);
   } catch (err) {
     console.error("Timeline Editor Error:", err);
     toast("Error loading timeline editor: " + (err.message || err), "bad");
@@ -4169,7 +4274,7 @@ function renderSubInspector(tab) {
 
 /* ---- Tracks HTML ---- */
 function buildTracksHtml() {
-  const dur = Math.max(TL_STATE.duration + 180, TL_STATE.timelineDuration);
+  const dur = Math.max(TL_STATE.duration + ccTimelineTail(), TL_STATE.timelineDuration);
   const zoom = TL_STATE.zoom;
   const pxPerSec = 60 * zoom;
   const totalW = Math.max(800, dur * pxPerSec + 60);
@@ -5572,6 +5677,12 @@ document.addEventListener("click", async e => {
     return;
   }
   if (a === "rendercomposerframe") { refreshComposerPreview(0, true); return; }
+  if (a === "capreset") {
+    $$("[data-cap-ov]").forEach(el => { el.value = el.defaultValue; delete el.dataset.set; });
+    updateComposerCaptionPreview();
+    refreshComposerPreview(0);
+    return;
+  }
   if (a === "tktoggle") {
     const on = $(d.t)?.classList.toggle(d.c);
     b.setAttribute("aria-pressed", String(Boolean(on)));
@@ -6609,15 +6720,17 @@ document.addEventListener("click", async e => {
     b.disabled = true;
     try {
       const api_key = $(`#cp_key_${pid}`)?.value?.trim() || "";
-      toast(`Fetching live ${pid} models...`, "loading", "Free API Models");
+      SETTINGS_DIRTY = true;
+      b.textContent = "Loading…";
       const res = await send("/api/ai/provider/models", { provider: pid, api_key });
       const sel = $(`#cp_model_${pid}`);
       const list = Array.isArray(res.models) ? res.models : [];
       if (sel && list.length) {
-        const cur = sel.value;
-        sel.innerHTML = list.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
-        sel.value = list.includes(cur) ? cur : list[0];
-        toast(`Loaded ${list.length} models for ${pid}.`, "ok", "Free API Models");
+        const cur = providerModel(pid);
+        sel.innerHTML = modelOptions([cur, ...list], cur);
+        $(`#cp_custom_${pid}`).hidden = true;
+        sel.focus();
+        toast(`${list.length} models loaded. Pick one in the Model list.`, "ok", "Models loaded");
       } else {
         toast(`No models returned for ${pid}; check your API key.`, "info");
       }
@@ -6625,7 +6738,21 @@ document.addEventListener("click", async e => {
       toast(`Could not fetch ${pid} models: ${err.message}`, "bad");
     } finally {
       b.disabled = false;
+      b.textContent = "Load models";
     }
+    return;
+  }
+  if (a === "pickmodel") {
+    const pid = b.dataset.provider;
+    const sel = $(`#cp_model_${pid}`);
+    const m = b.dataset.model || "";
+    if (sel) {
+      if (![...sel.options].some(o => o.value === m)) sel.insertAdjacentHTML("afterbegin", `<option value="${esc(m)}">${esc(m)}</option>`);
+      sel.value = m;
+      $(`#cp_custom_${pid}`).hidden = true;
+    }
+    b.parentElement.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c === b));
+    SETTINGS_DIRTY = true;
     return;
   }
   if (a === "clearproviderkey") {
@@ -6650,20 +6777,15 @@ document.addEventListener("click", async e => {
     b.disabled = true;
     try {
       const api_key = $(`#cp_key_${pid}`)?.value?.trim() || "";
-      const model = $(`#cp_model_${pid}`)?.value || "";
-      toast(`Verifying ${pid} Free API key...`, "loading", "Free API Check");
+      const model = providerModel(pid);
+      if ($(`#cp_model_${pid}`)?.value === "__custom__" && !model) {
+        toast("Type a model ID first, or pick one from the list.", "info");
+        $(`#cp_custom_${pid}`)?.focus();
+        return;
+      }
+      b.textContent = "Checking…";
+      toast(`Checking ${pid} key with ${model || "default model"}...`, "loading", "Connecting");
       const res = await send("/api/ai/provider/test", { provider: pid, api_key, model });
-      const sel = $(`#cp_model_${pid}`);
-      if (sel && Array.isArray(res.available_models) && res.available_models.length) {
-        sel.innerHTML = res.available_models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
-      }
-      if (sel && res.model) {
-        if (![...sel.options].some(o => o.value === res.model)) {
-          sel.insertAdjacentHTML("afterbegin", `<option value="${esc(res.model)}">${esc(res.model)}</option>`);
-        }
-        sel.value = res.model;
-      }
-      // Also persist the verified key & working model immediately so user doesn't have to click Save twice
       await send("/api/ai/save", {
         cloud_providers: {
           [pid]: { enabled: true, api_key, model: res.model || model }
@@ -6671,11 +6793,18 @@ document.addEventListener("click", async e => {
       });
       await tick();
       if (S.view === "settings" && S.stab === "ai") drawSettings();
-      toast(`${pid} verified & saved (${res.model}) in ${res.latency_ms || "?"}ms`, "ok", "Free API Ready");
+      toast(
+        res.auto_selected_model && model && model !== res.model
+          ? `${model} is not available anymore, so ${pid} was connected with ${res.model} instead. Saved.`
+          : `${pid} connected with ${res.model} (${res.latency_ms || "?"} ms). Saved.`,
+        "ok",
+        "Connected"
+      );
     } catch (err) {
-      toast(`${pid} check failed: ${err.message} — offline Ollama fallback will be used in Auto mode.`, "bad", "Free API Check");
+      toast(`${pid} did not connect: ${err.message}`, "bad", "Not connected");
     } finally {
       b.disabled = false;
+      b.textContent = "Test & save";
     }
     return;
   }
@@ -6692,6 +6821,7 @@ document.addEventListener("click", async e => {
       const base_url = $("#set_ai_host")?.value?.trim() || "http://127.0.0.1:11434";
       const processing_mode = $("#set_ai_mode")?.value || "maximum_quality";
       const routing_mode = $("#set_ai_routing")?.value || "auto";
+      const model_routing = $("#set_ai_model_routing")?.value || "per_task";
       const cloud_providers = {};
       document.querySelectorAll(".cloud-provider-card[data-provider]").forEach(card => {
         const pid = card.dataset.provider;
@@ -6699,11 +6829,11 @@ document.addEventListener("click", async e => {
         cloud_providers[pid] = {
           enabled: Boolean($(`#cp_en_${pid}`)?.checked),
           api_key: $(`#cp_key_${pid}`)?.value?.trim() || "",
-          model: $(`#cp_model_${pid}`)?.value || ""
+          model: providerModel(pid)
         };
       });
       toast("Saving AI & Free API settings and verifying active engine...", "loading", "AI Engine");
-      const saved = await send("/api/ai/save", { model_assignments, base_url, processing_mode, routing_mode, cloud_providers });
+      const saved = await send("/api/ai/save", { model_assignments, base_url, processing_mode, routing_mode, model_routing, cloud_providers });
       settingsSaved = true;
       await tick();
       if (S.view === "settings" && S.stab === "ai") drawSettings();
@@ -6963,6 +7093,7 @@ function ccReadComposerStudioSettings() {
     show_headline_banner: $("#o_captions") ? $("#o_captions").checked : true,
     caption_font_size: $("#o_caption_size_customized")?.value === "1"
       ? Number($("#o_caption_size")?.value || 76) : null,
+    caption_overrides: captionOverrides(),
     caption_bottom_margin: $("#o_caption_lift_customized")?.value === "1"
       ? Number($("#o_caption_lift")?.value || 460) : null,
     headline_top_margin: $("#o_headline_top_customized")?.value === "1"
@@ -7061,6 +7192,7 @@ document.addEventListener("submit", async e => {
       if ($("#o_caption_size_customized")?.value === "1") {
         fd.append("caption_font_size", $("#o_caption_size")?.value || "76");
       }
+      if (captionOverrides()) fd.append("caption_overrides", JSON.stringify(captionOverrides()));
       if ($("#o_caption_lift_customized")?.value === "1") {
         fd.append("caption_bottom_margin", $("#o_caption_lift")?.value || "460");
       }
@@ -7345,6 +7477,12 @@ function updateClipHookCount() {
 
 document.addEventListener("input", e => {
   const tid = e.target.id;
+  if (e.target.dataset?.capOv) {
+    e.target.dataset.set = "1";
+    updateComposerCaptionPreview();
+    if ($("#captionPreviewDlg")?.open) updateCaptionPreviewWords(CAPTION_PREVIEW_PLAYBACK.wordIndex);
+    return;
+  }
   if (tid === "ed_hook") {
     updateClipHookCount();
     return;

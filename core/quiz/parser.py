@@ -243,7 +243,7 @@ def validate_llm_payload(payload: Any) -> List[Dict[str, Any]]:
 def default_llm(prompt: str) -> Any:
     from core.ai_engine import MultiModelAIEngine
     data, _ = MultiModelAIEngine.get_instance().generate_json(
-        prompt, system_prompt=SYSTEM_PROMPT, role="primary", allow_cloud=False, timeout=180.0
+        prompt, system_prompt=SYSTEM_PROMPT, role="primary", task="quiz", timeout=180.0
     )
     return data
 

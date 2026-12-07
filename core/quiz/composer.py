@@ -2,7 +2,7 @@ import math
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from .templates import (
     GREEN, Ctx, clamp, contain, draw_check, ease_back, ease_in, ease_out, get_template, load_font, make_glow,
@@ -13,22 +13,25 @@ from .timeline import (
 )
 
 
-def compute_layout(w: int, h: int, n_opts: int, has_image: bool) -> Dict[str, Any]:
+def compute_layout(w: int, h: int, n_opts: int, has_image: bool, timer_pos: str = "middle", safe_area: bool = True) -> Dict[str, Any]:
     s = min(w, h) / 1080
     portrait = h > w * 1.2
-    m = (56 if portrait else 80) * s
-    if portrait:
-        header = (m, h * 0.035, w - m, h * 0.035 + 90 * s)
-        qr = (m, h * 0.105, w - m, h * 0.395)
-        orr = (m, h * 0.415, w - m, h * 0.765)
-        footer = (m, h * 0.785, w - m, h * 0.965)
-        cols = 1
+    if safe_area:
+        safe = (w * 0.06, h * 0.075, w * 0.88, h * 0.83) if portrait else (w * 0.05, h * 0.05, w * 0.95, h * 0.91)
     else:
-        header = (m, h * 0.04, w - m, h * 0.04 + 80 * s)
-        qr = (m, h * 0.15, w - m, h * 0.41)
-        orr = (m, h * 0.44, w - m, h * 0.785)
-        footer = (m, h * 0.805, w - m, h * 0.975)
-        cols = 2 if n_opts > 1 else 1
+        m = (56 if portrait else 80) * s
+        safe = (m, h * 0.035, w - m, h * 0.965) if portrait else (m, h * 0.04, w - m, h * 0.975)
+    sx0, sy0, sx1, sy1 = safe
+    sh = sy1 - sy0
+    header = (sx0, sy0, sx1, sy0 + (90 if portrait else 80) * s)
+    sizes = {"q": 0.295, "t": 0.11, "o": 0.48} if portrait else {"q": 0.29, "t": 0.14, "o": 0.43}
+    order = {"top": "tqo", "bottom": "qot"}.get(timer_pos, "qto")
+    bands, y = {}, 0.085 if portrait else 0.11
+    for key in order:
+        bands[key] = (sx0, sy0 + sh * y, sx1, sy0 + sh * (y + sizes[key]))
+        y += sizes[key] + 0.015
+    qr, timer, orr = bands["q"], bands["t"], bands["o"]
+    cols = 1 if portrait else (2 if n_opts > 1 else 1)
     image_box = None
     if has_image:
         x0, y0, x1, y1 = qr
@@ -54,7 +57,10 @@ def compute_layout(w: int, h: int, n_opts: int, has_image: bool) -> Dict[str, An
         x = ox0 + (ox1 - ox0 - row_w) / 2 + c * (card_w + gap)
         y = top + r * (card_h + gap)
         cards.append((x + card_w / 2, y + card_h / 2, int(card_w), int(card_h)))
-    return {"header": header, "question": qr, "image": image_box, "cards": cards, "footer": footer, "portrait": portrait, "s": s}
+    ew = (sx1 - sx0) * (1.0 if portrait else 0.7)
+    eh = sh * (0.32 if portrait else 0.42)
+    return {"header": header, "question": qr, "image": image_box, "cards": cards, "timer": timer, "safe": safe,
+            "explanation": (int(ew), int(eh)), "portrait": portrait, "s": s}
 
 
 class QuizComposer:
@@ -125,7 +131,7 @@ class QuizComposer:
         q = self.questions[i]
         opts = q.get("options") or []
         qimg = self.asset(q.get("image") or "")
-        L = compute_layout(self.w, self.h, len(opts), qimg is not None)
+        L = compute_layout(self.w, self.h, len(opts), qimg is not None, self.settings["timer_position"], self.settings["safe_area"])
         x0, y0, x1, y1 = L["question"]
         data = {"layout": L, "panel": self.tpl.question_panel(self.ctx, int(x1 - x0), int(y1 - y0), q.get("question") or "")}
         if qimg is not None:
@@ -139,14 +145,13 @@ class QuizComposer:
             correct = self.tpl.card(self.ctx, cw, ch, o["id"], o.get("text") or "", "correct", j, oimg) if o["id"] == q.get("correctAnswer") else None
             cards.append({"normal": normal, "correct": correct})
         data["cards"] = cards
-        fx0, fy0, fx1, fy1 = L["footer"]
-        fw, fh = fx1 - fx0, fy1 - fy0
+        fx0, fy0, fx1, fy1 = L["timer"]
         answer = next((o for o in opts if o["id"] == q.get("correctAnswer")), None)
-        bw = int(fw * (0.92 if L["portrait"] else 0.6))
-        bh = int(min(fh * 0.8, 190 * self.ctx.s))
+        bw = int((fx1 - fx0) * (0.92 if L["portrait"] else 0.6))
+        bh = int(min(fy1 - fy0, 190 * self.ctx.s))
         data["badge"] = self.tpl.badge(self.ctx, bw, bh, f"{answer['id']}. {answer['text']}" if answer else "")
         if (q.get("explanation") or "").strip():
-            data["explanation"] = self.tpl.explanation_panel(self.ctx, int(fw), int(fh), q["explanation"])
+            data["explanation"] = self.tpl.explanation_panel(self.ctx, *L["explanation"], q["explanation"])
         self._cache = {k: v for k, v in self._cache.items() if not (isinstance(k, tuple) and k[0] == "q" and abs(k[1] - i) > 1)}
         self._cache[key] = data
         return data
@@ -226,7 +231,7 @@ class QuizComposer:
             ch = int(self.h * (0.42 if self.ctx.portrait else 0.6))
             if intro:
                 card = self.tpl.title_card(self.ctx, cw, ch, self.settings["intro_title"] or self.quiz.get("title") or "Quiz Time",
-                                           self.settings["intro_subtitle"], f"{n} QUESTIONS")
+                                           self.settings["intro_subtitle"], "1 QUESTION" if n == 1 else f"{n} QUESTIONS")
             else:
                 card = self.tpl.title_card(self.ctx, cw, ch, self.settings["outro_title"], self.settings["outro_subtitle"], self.settings["outro_cta"])
             self._cache[key] = card
@@ -245,7 +250,7 @@ class QuizComposer:
             big = self._cache[lk]
             self._put(frame, big, self.w / 2, cy - card.height / 2 - big.height / 2 - 20 * s, alpha)
         if not intro:
-            done = self._text_img(f"QUIZ COMPLETE  ·  {n} QUESTIONS", self.tpl.display, 44 * s, self.tpl.accent2 + (255,))
+            done = self._text_img("QUIZ COMPLETE" if n == 1 else f"QUIZ COMPLETE  ·  {n} QUESTIONS", self.tpl.display, 44 * s, self.tpl.accent2 + (255,))
             self._put(frame, done, self.w / 2, cy - card.height / 2 + 10 * s, alpha)
         self._put(frame, card, self.w / 2, cy + (1 - p) * 80 * s, alpha, 0.85 + 0.15 * p + 0.2 * out)
 
@@ -335,8 +340,7 @@ class QuizComposer:
                 alpha *= 1 - 0.65 * ease_out(rp / 0.3)
             self._put(frame, img, cx + ox, cy + oy, alpha, scale)
 
-        fx0, fy0, fx1, fy1 = L["footer"]
-        fcx, fcy = (fx0 + fx1) / 2, (fy0 + fy1) / 2
+        fx0, fy0, fx1, fy1 = L["timer"]
         cs, ce = P["countdown"]
         if cs <= t < rs + 0.35:
             a_in = ease_out((t - cs) / 0.3)
@@ -348,14 +352,25 @@ class QuizComposer:
             self.tpl.draw_countdown(frame, self.ctx, box, value, frac, t - cs, self.settings["countdown_style"], a_in * a_out * ga)
 
         ex = P["explanation"]
-        if revealed:
-            hide = ease_out((t - ex[0]) / 0.3) if ex and t >= ex[0] else 0.0
-            bp = (t - rs - 0.15) / 0.45
-            if bp > 0 and hide < 1:
-                self._put(frame, data["badge"], fcx, fcy + (1 - ease_out(bp)) * 50 * s, clamp(bp * 2) * (1 - hide), 0.8 + 0.2 * ease_back(bp))
         if ex and "explanation" in data and t >= ex[0]:
-            xp2 = (t - ex[0]) / 0.45
-            self._put(frame, data["explanation"], fcx, fcy + (1 - ease_out(xp2)) * 70 * s, ease_out(xp2))
+            xp2 = ease_out((t - ex[0]) / 0.45)
+            if self.settings["blur_explanation"]:
+                self._blur_into(frame, xp2 * (1 - xp))
+            sx0, sy0, sx1, sy1 = L["safe"]
+            badge, panel = data["badge"], data["explanation"]
+            gap = 24 * s
+            top = (sy0 + sy1) / 2 - (badge.height + gap + panel.height) / 2 + (1 - xp2) * 70 * s
+            ccx = (sx0 + sx1) / 2
+            self._put(frame, badge, ccx, top + badge.height / 2, xp2)
+            self._put(frame, panel, ccx, top + badge.height + gap + panel.height / 2, xp2)
+
+    def _blur_into(self, frame: Image.Image, amount: float):
+        if amount <= 0.01:
+            return
+        small = frame.resize((max(1, self.w // 4), max(1, self.h // 4)), Image.BILINEAR)
+        small = small.filter(ImageFilter.GaussianBlur(max(2, 6 * self.ctx.s)))
+        soft = Image.blend(small.resize(frame.size, Image.BILINEAR), Image.new("RGB", frame.size, (0, 0, 0)), 0.35)
+        frame.paste(Image.blend(frame, soft, amount))
 
     def question_at(self, t: float) -> Optional[int]:
         seg = segment_at(self.timeline, t)

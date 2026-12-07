@@ -1,3 +1,4 @@
+import json
 import math
 import re
 from pathlib import Path
@@ -313,8 +314,137 @@ class SubtitleGenerator:
             "animation": "premium_stack",
             "words_per_batch": 4,
             "stack_after": 2
+        },
+        "classic_viral": {
+            "name": "Classic Viral",
+            "fontname": "Impact",
+            "fontsize": 80,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H00FFFFFF",
+            "outline_color": "&H00000000",
+            "back_color": "&H80000000",
+            "bold": 1,
+            "outline": 6.0,
+            "shadow": 3.0,
+            "spacing": 1,
+            "margin_v": 340,
+            "uppercase": True,
+            "keyword_color": "&H0000D4FF",
+            "keyword_pick": True,
+            "words_per_batch": 3
+        },
+        "yellow_impact": {
+            "name": "Yellow Impact",
+            "fontname": "Anton",
+            "fontsize": 84,
+            "primary_color": "&H0000D4FF",
+            "secondary_color": "&H0000D4FF",
+            "outline_color": "&H00000000",
+            "back_color": "&H90000000",
+            "bold": 1,
+            "outline": 7.0,
+            "shadow": 3.5,
+            "spacing": 1,
+            "margin_v": 340,
+            "uppercase": True,
+            "keyword_color": "&H00FFFFFF",
+            "keyword_pick": True,
+            "words_per_batch": 3
+        },
+        "clean_modern": {
+            "name": "Clean Modern",
+            "emojis": False,
+            "fontname": "Poppins ExtraBold",
+            "fontsize": 66,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H0000D4FF",
+            "outline_color": "&H00111111",
+            "back_color": "&H70000000",
+            "bold": 0,
+            "outline": 2.5,
+            "shadow": 3.0,
+            "spacing": 0,
+            "margin_v": 330,
+            "uppercase": False,
+            "keyword_color": "",
+            "active_word": "highlight",
+            "words_per_batch": 4
+        },
+        "cinematic": {
+            "name": "Cinematic",
+            "emojis": False,
+            "fontname": "Segoe UI Semibold",
+            "fontsize": 60,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H00FFFFFF",
+            "outline_color": "&H40000000",
+            "back_color": "&H40000000",
+            "bold": 0,
+            "outline": 14.0,
+            "shadow": 0.0,
+            "border_style": 3,
+            "spacing": 0.5,
+            "margin_v": 320,
+            "uppercase": False,
+            "keyword_color": "",
+            "words_per_batch": 5
+        },
+        "word_highlight": {
+            "name": "Word Highlight",
+            "fontname": "Poppins ExtraBold",
+            "fontsize": 74,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H0000D4FF",
+            "outline_color": "&H00000000",
+            "back_color": "&H80000000",
+            "bold": 0,
+            "outline": 5.0,
+            "shadow": 2.5,
+            "spacing": 0,
+            "margin_v": 340,
+            "uppercase": True,
+            "keyword_color": "",
+            "active_word": "highlight",
+            "words_per_batch": 3
+        },
+        "bold_creator": {
+            "name": "Bold Creator",
+            "fontname": "Anton",
+            "fontsize": 98,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H0000D4FF",
+            "outline_color": "&H00000000",
+            "back_color": "&H90000000",
+            "bold": 1,
+            "outline": 7.5,
+            "shadow": 4.0,
+            "spacing": 1,
+            "margin_v": 360,
+            "uppercase": True,
+            "keyword_color": "&H0000D4FF",
+            "active_word": "bounce",
+            "words_per_batch": 2
+        },
+        "minimal_pro": {
+            "name": "Minimal Professional",
+            "emojis": False,
+            "fontname": "Segoe UI Semibold",
+            "fontsize": 56,
+            "primary_color": "&H00FFFFFF",
+            "secondary_color": "&H00FFFFFF",
+            "outline_color": "&H00111111",
+            "back_color": "&H60000000",
+            "bold": 0,
+            "outline": 2.5,
+            "shadow": 1.5,
+            "spacing": 0.5,
+            "margin_v": 300,
+            "uppercase": False,
+            "keyword_color": "",
+            "words_per_batch": 6
         }
     }
+    CAPTION_OVERRIDE_LIMITS = {"outline": (0.0, 12.0), "shadow": (0.0, 8.0), "box_opacity": (0.0, 100.0)}
     STYLE_ALIASES = {
         "hype": "beast", "mrbeast": "beast", "cyber": "neon_glow", "flicker": "neon_glow",
         "shine": "neon_glow", "real_estate": "clean", "apple": "clean", "gradient": "pop",
@@ -362,6 +492,57 @@ class SubtitleGenerator:
         return f"{hours}:{minutes:02d}:{secs:02d}.{centiseconds:02d}"
 
     @classmethod
+    def resolve_style(cls, style_key: str = "hormozi", overrides: Any = None) -> Dict[str, Any]:
+        from core.visual_style import DARK, WHITE, YELLOW, hex_to_rgb, legible_fill, rgb_to_ass
+        key = cls.STYLE_ALIASES.get(style_key, style_key)
+        style = dict(cls.STYLES.get(key, cls.STYLES["hormozi"]))
+        if isinstance(overrides, str):
+            try:
+                overrides = json.loads(overrides)
+            except ValueError:
+                overrides = None
+        o = overrides if isinstance(overrides, dict) else {}
+        static = style["secondary_color"] == style["primary_color"]
+
+        def num(name: str) -> Optional[float]:
+            lo, hi = cls.CAPTION_OVERRIDE_LIMITS[name]
+            try:
+                return max(lo, min(hi, float(o[name])))
+            except (KeyError, TypeError, ValueError):
+                return None
+
+        if hex_to_rgb(o.get("text_color")):
+            style["primary_color"] = rgb_to_ass(legible_fill(o["text_color"], DARK, WHITE))
+            if static:
+                style["secondary_color"] = style["primary_color"]
+        if hex_to_rgb(o.get("highlight_color")):
+            hl = rgb_to_ass(legible_fill(o["highlight_color"], DARK, YELLOW))
+            if not static:
+                style["secondary_color"] = hl
+            if style.get("keyword_color", None) != "":
+                style["keyword_color"] = hl
+        if "bold" in o:
+            style["bold"] = 1 if o["bold"] in (True, 1, "1", "true") else 0
+        for name in ("outline", "shadow"):
+            value = num(name)
+            if value is not None:
+                style[name] = value
+        box = num("box_opacity")
+        if box is not None:
+            if box > 0:
+                style["border_style"] = 3
+                style["outline_color"] = rgb_to_ass((0, 0, 0), int(round(255 - box * 2.55)))
+                style["outline"] = 14.0
+                style["shadow"] = 0.0
+            elif style.get("border_style") == 3:
+                style["border_style"] = 1
+                style["outline_color"] = "&H00000000"
+                style["outline"] = max(3.0, num("outline") or 0.0)
+        if style.get("border_style", 1) != 3:
+            style["outline"] = max(float(style["outline"]), 1.5 if float(style["shadow"]) >= 3 else 2.5)
+        return style
+
+    @classmethod
     def _active_word_lines(
         cls,
         batch: List[Dict[str, Any]],
@@ -385,6 +566,8 @@ class SubtitleGenerator:
                 color = emph.get("color") or sec
                 if mode == "reveal" and idx > active:
                     parts.append(f"{{\\alpha&HFF&}}{word}{{\\alpha&H00&}}")
+                elif idx != active and style.get("keyword_color") and emph.get("color"):
+                    parts.append(f"{{\\1c{emph['color']}}}{word}{{\\1c{prim}}}")
                 elif idx != active:
                     parts.append(word)
                 elif mode == "bounce":
@@ -722,7 +905,8 @@ class SubtitleGenerator:
         caption_font_size: Optional[int] = None,
         caption_bottom_margin: Optional[int] = None,
         headline_top_margin: Optional[int] = None,
-        top_caption_style: str = "editorial_glass"
+        top_caption_style: str = "editorial_glass",
+        caption_overrides: Any = None
     ) -> Path:
         """
         Creates an animated .ass subtitle file with:
@@ -733,8 +917,8 @@ class SubtitleGenerator:
         5. Adaptive vertical alignment respecting Top and Bottom Safe Area Padding,
            automatically allowing lengthy top captions to overlap smoothly onto the video.
         """
-        normalized_style_key = cls.STYLE_ALIASES.get(style_key, style_key)
-        style = cls.STYLES.get(normalized_style_key, cls.STYLES["hormozi"])
+        style = cls.resolve_style(style_key, caption_overrides)
+        enable_auto_emojis = enable_auto_emojis and style.get("emojis", True)
         tc_style_key = str(top_caption_style or "editorial_glass").strip().lower()
         tc_style = cls.TOP_CAPTION_STYLES.get(tc_style_key, cls.TOP_CAPTION_STYLES["editorial_glass"])
         output_path = Path(output_path)
@@ -941,6 +1125,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 text = text.upper()
             if text:
                 emphasis = cls._analyze_word_emphasis(w["word"])
+                if "keyword_color" in style and emphasis["is_power"]:
+                    emphasis["color"] = style["keyword_color"] or None
                 normalized_words.append({
                     "word": text,
                     "start": w_start,
@@ -982,6 +1168,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 continue
 
             karaoke_text_parts = []
+            if style.get("keyword_pick") and style.get("keyword_color") and not any(
+                (w.get("emphasis") or {}).get("color") for w in batch
+            ):
+                pick = cls._pick_highlight_word([w["word"] for w in batch])
+                if pick >= 0:
+                    batch[pick]["emphasis"] = {**batch[pick]["emphasis"], "is_power": True, "color": style["keyword_color"], "emoji": None}
             for w_idx, word_info in enumerate(batch):
                 # Calculate active duration until next word or word end to keep highlight perfectly synced
                 if w_idx < len(batch) - 1:
@@ -995,15 +1187,20 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
                 display_word = word_info["word"]
                 emph = word_info.get("emphasis") or {}
+                kw_color = emph.get("color")
+                color_tag = f"\\1c{kw_color}" if kw_color else ""
+                if kw_color and "keyword_color" in style:
+                    color_tag += f"\\2c{kw_color}"
 
                 # If word has power keyword and auto-emojis are enabled
                 if enable_auto_emojis and emph.get("is_power") and emph.get("emoji"):
                     # Use explicit font switch for emoji to prevent Impact baseline jumping or font fallback corruption
                     display_word = f"{display_word} {{\\fnSegoe UI Emoji\\1c&H00FFFFFF}}{emph['emoji']}{{\\fn{style['fontname']}}}"
-                    color_tag = f"\\1c{emph['color']}"
-                    karaoke_text_parts.append(f"{{\\kf{dur_cs}{color_tag}}}{display_word}{{\\1c{style['primary_color']}}}")
-                elif emph.get("is_power"):
-                    color_tag = f"\\1c{emph['color']}"
+                    karaoke_text_parts.append(
+                        f"{{\\kf{dur_cs}{color_tag}}}{display_word}"
+                        f"{{\\1c{style['primary_color']}\\2c{style['secondary_color']}}}"
+                    )
+                elif emph.get("is_power") and kw_color:
                     karaoke_text_parts.append(
                         f"{{\\kf{dur_cs}{color_tag}}}{display_word}"
                         f"{{\\1c{style['primary_color']}\\2c{style['secondary_color']}}}"

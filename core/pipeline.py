@@ -85,6 +85,7 @@ class ClipForgePipeline:
         top_padding: float = 0.0,
         bottom_padding: float = 0.0,
         caption_font_size: Optional[int] = None,
+        caption_overrides: Any = None,
         caption_bottom_margin: Optional[int] = None,
         headline_top_margin: Optional[int] = None,
         top_caption_style: str = "editorial_glass",
@@ -476,6 +477,7 @@ class ClipForgePipeline:
                 top_padding=top_padding,
                 bottom_padding=bottom_padding,
                 caption_font_size=caption_font_size,
+                caption_overrides=caption_overrides,
                 caption_bottom_margin=caption_bottom_margin,
                 headline_top_margin=headline_top_margin,
                 top_caption_style=top_caption_style
@@ -570,7 +572,6 @@ class ClipForgePipeline:
                         frame_window_sec=max(1.5, render_dur * 0.3),
                         copy_data=cover_copy,
                         style=t_style,
-                        accent_color=(cover_copy or {}).get("accent_color", "#FFE600"),
                         archetype=t_arch,
                     )
                     if t_folder_path.exists():

@@ -1,13 +1,17 @@
 import copy
 import math
+import re
 from typing import Any, Dict, List, Optional
 
 FORMATS = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1)}
 RESOLUTIONS = (720, 1080, 1440, 2160)
 FPS_CHOICES = (24, 25, 30, 60)
+TIMER_POSITIONS = ("middle", "top", "bottom")
+THUMBNAIL_STYLES = ("viral_yellow", "dark_cinematic", "yellow_black", "red_alert", "premium")
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "format": "9:16",
+    "split": "single",
     "resolution": 1080,
     "fps": 30,
     "template": "game_show",
@@ -16,11 +20,14 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "transition_style": "slide",
     "dim_incorrect": True,
     "show_explanation": True,
+    "timer_position": "middle",
+    "safe_area": True,
+    "blur_explanation": True,
     "timing": {
         "intro": 3.0,
         "entrance": 1.0,
         "read": 2.0,
-        "countdown": 10.0,
+        "countdown": 8.0,
         "reveal": 3.0,
         "explanation": 4.0,
         "transition": 0.7,
@@ -47,6 +54,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "headline": "",
         "subline": "",
         "badge": "",
+        "style": "viral_yellow",
+        "headline_color": "",
     },
     "background_image": "",
     "logo": "",
@@ -55,6 +64,12 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "outro_title": "HOW MANY DID YOU GET RIGHT?",
     "outro_subtitle": "Comment your score below!",
     "outro_cta": "SUBSCRIBE FOR MORE QUIZZES",
+}
+
+SPLIT_COPY = {
+    "intro_subtitle": ("Can you answer them all?", "Can you get this one right?"),
+    "outro_title": ("HOW MANY DID YOU GET RIGHT?", "DID YOU GET IT RIGHT?"),
+    "outro_subtitle": ("Comment your score below!", "Comment your answer below!"),
 }
 
 TIMING_LIMITS = {
@@ -90,6 +105,7 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             s[group].update({k: v for k, v in raw[group].items() if k in s[group]})
     if s["format"] not in FORMATS:
         s["format"] = "9:16"
+    s["split"] = "multiple" if s["split"] == "multiple" and s["format"] == "9:16" else "single"
     s["resolution"] = int(s["resolution"]) if str(s["resolution"]).isdigit() and int(s["resolution"]) in RESOLUTIONS else 1080
     s["fps"] = int(s["fps"]) if str(s["fps"]).isdigit() and int(s["fps"]) in FPS_CHOICES else 30
     for k, (lo, hi) in TIMING_LIMITS.items():
@@ -98,13 +114,23 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     s["voice"]["volume"] = _num(s["voice"]["volume"], 1.0, 0.0, 1.0)
     s["audio"]["music_volume"] = _num(s["audio"]["music_volume"], 0.18, 0.0, 1.0)
     s["audio"]["sfx_volume"] = _num(s["audio"]["sfx_volume"], 0.6, 0.0, 1.0)
-    for flag in ("dim_incorrect", "show_explanation"):
+    for flag in ("dim_incorrect", "show_explanation", "safe_area", "blur_explanation"):
         s[flag] = bool(s[flag])
+    if s["timer_position"] not in TIMER_POSITIONS:
+        s["timer_position"] = "middle"
     s["thumbnail"]["enabled"] = bool(s["thumbnail"]["enabled"])
     for k in ("headline", "subline", "badge"):
         s["thumbnail"][k] = str(s["thumbnail"][k] or "")[:80]
+    if s["thumbnail"]["style"] not in THUMBNAIL_STYLES:
+        s["thumbnail"]["style"] = "viral_yellow"
+    hc = str(s["thumbnail"]["headline_color"] or "").strip()
+    s["thumbnail"]["headline_color"] = hc.upper() if re.fullmatch(r"#[0-9A-Fa-f]{6}", hc) else ""
     for text_key in ("intro_title", "intro_subtitle", "outro_title", "outro_subtitle", "outro_cta", "background_image", "logo", "template"):
         s[text_key] = str(s[text_key] or "")[:300]
+    one = s["split"] == "multiple"
+    for key, pair in SPLIT_COPY.items():
+        if s[key] == pair[not one]:
+            s[key] = pair[one]
     return s
 
 

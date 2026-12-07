@@ -67,6 +67,7 @@ class OllamaManager:
         model: Optional[str] = None,
         timeout: float = 30.0,
         json_mode: bool = False,
+        task: str = "copywriting",
     ) -> Optional[str]:
         try:
             result = self.engine.generate_text(
@@ -75,6 +76,7 @@ class OllamaManager:
                 model=model,
                 timeout=timeout,
                 json_mode=json_mode,
+                task=task,
             )
             self._request_state.last_generation = result
             return result["text"]
@@ -157,6 +159,7 @@ class OllamaManager:
             system_prompt="You are a JSON-only API that summarizes full videos into clear topic briefs.",
             timeout=45.0,
             json_mode=True,
+            task="analysis",
         )
 
         if llm_resp:

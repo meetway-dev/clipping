@@ -46,6 +46,7 @@ class ClipBriefAgent:
                     "clip transcript supports, and return the requested JSON schema."
                 ),
                 role="primary",
+                task="copywriting",
                 timeout=60.0,
             )
             if not isinstance(parsed, dict):

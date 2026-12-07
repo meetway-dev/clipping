@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 from .ai_engine import AIEngineError, MultiModelAIEngine
 from .config import FFMPEG_PATH, TEMP_DIR
+from .visual_style import DARK, YELLOW, legible_fill, readable_ink, rgb_to_hex
 
 # High-impact typography paths with fallbacks
 FONT_IMPACT = "C:/Windows/Fonts/impact.ttf"
@@ -858,6 +859,7 @@ class TikTokThumbnailDesigner:
                 prompt,
                 system_prompt="You write accurate, minimal social video cover copy. Never invent facts.",
                 role="primary",
+                task="copywriting",
                 timeout=90.0,
             )
             if not isinstance(parsed, dict):
@@ -1194,7 +1196,7 @@ class TikTokThumbnailDesigner:
         timestamp_sec: float = 1.2,
         copy_data: Optional[Dict[str, Any]] = None,
         style: str = "editorial_premium",
-        accent_color: str = "#FFE600",
+        accent_color: Optional[str] = None,
         archetype: str = "curiosity",
         frame_window_sec: float = 45.0
     ) -> Path:
@@ -1261,7 +1263,10 @@ class TikTokThumbnailDesigner:
 
         # 3. Detect Genre for Procedural Scientific / Technical Backdrop
         genre = TopicAwareBackdrop.detect_topic_genre(topic=topic, transcript=transcript)
-        accent_color = copy_data.get("accent_color") or accent_color
+        if not accent_color:
+            ai_accent = str(copy_data.get("accent_color") or "").upper()
+            accent_color = ai_accent if ai_accent == cls.ACCENT_COLORS["red"] else rgb_to_hex(YELLOW)
+        accent_color = rgb_to_hex(legible_fill(accent_color, DARK, YELLOW))
 
         # Detect visual concept if not already present in copy_data
         if not copy_data.get("visual_concept"):
@@ -1486,9 +1491,7 @@ class TikTokThumbnailDesigner:
             tw = bbox[2] - bbox[0]
             th = bbox[3] - bbox[1]
 
-        tx = bx + (bw - tw) // 2
-        ty = by + (bh - th) // 2 - 4
-        draw.text((tx, ty), text, fill=text_c, font=f_ban)
+        draw.text((bx + bw // 2, by + bh // 2), text, fill=(*readable_ink(fill_c[:3]), 255), font=f_ban, anchor="mm")
 
     @classmethod
     def _render_diagonal_headline(
@@ -2853,8 +2856,8 @@ class TikTokThumbnailDesigner:
             draw.rounded_rectangle(
                 [76, row_y, width - 76, row_y + 86],
                 radius=17,
-                fill=(255, 255, 255, 13),
-                outline=(255, 255, 255, 34),
+                fill=(22, 25, 31, 240),
+                outline=(58, 62, 70, 240),
                 width=1,
             )
             draw.ellipse(
@@ -2907,11 +2910,20 @@ class TikTokThumbnailDesigner:
         canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
         canvas.paste(speaker_img, (0, 0))
 
-        # Moody Dark Studio Vignette Gradient at the top (Y=0..520) for text legibility
+        hw = str(copy_data.get("headline_white") or copy_data.get("headline_1") or "THE ONLY").strip().upper()
+        hy1 = str(copy_data.get("headline_yellow_1") or copy_data.get("headline_2") or "CARDIO YOU NEED!").strip().upper()
+        font_hl, lines = cls._fit_wrapped_lines(f"{hw} {hy1}", max_w=920, base_size=150, min_size=78, max_lines=3)
+        font_size = font_hl.size
+        line_spacing = int(font_size * 1.06)
+        y_top = 135
+        block_bottom = y_top + line_spacing * len(lines) + 30
+
+        # Scrim sized to the headline block so text never sits on raw bright footage
         grad_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         d_grad = ImageDraw.Draw(grad_layer)
-        for y in range(540):
-            alpha = int(165 * (1.0 - (y / 540.0) ** 1.3))
+        fade = 240
+        for y in range(block_bottom + fade):
+            alpha = 205 if y <= block_bottom else int(205 * (1.0 - (y - block_bottom) / fade) ** 1.4)
             d_grad.line([(0, y), (W, y)], fill=(0, 0, 0, alpha))
         # Subtle bottom vignette
         for y in range(1400, H):
@@ -2920,56 +2932,33 @@ class TikTokThumbnailDesigner:
             d_grad.line([(0, y), (W, y)], fill=(0, 0, 0, alpha))
         canvas = Image.alpha_composite(canvas, grad_layer)
 
-        # 2. Hero Punchy Headline at the TOP (Y=120..500)
+        # 2. Hero headline: white lead words, accent payoff words, centred and width-safe
         draw_text = ImageDraw.Draw(canvas)
-        hw = str(copy_data.get("headline_white") or copy_data.get("headline_1") or "THE ONLY").strip().upper()
-        hy1 = str(copy_data.get("headline_yellow_1") or copy_data.get("headline_2") or "CARDIO YOU NEED!").strip().upper()
-
-        combined = f"{hw} {hy1}".split()
-        if len(combined) <= 3:
-            lines = [hw, hy1]
-        elif len(combined) == 4:
-            lines = [f"{combined[0]} {combined[1]}", f"{combined[2]} {combined[3]}"]
-        elif len(combined) == 5:
-            lines = [f"{combined[0]} {combined[1]}", combined[2], f"{combined[3]} {combined[4]}"]
-        else:
-            lines = [" ".join(combined[:3]), " ".join(combined[3:])]
-
-        font_size = 145 if len(lines) <= 2 else 125
-        font_hl = get_font(FONT_IMPACT, font_size)
-
-        # Check line widths
-        max_lw = max(font_hl.getbbox(ln)[2] - font_hl.getbbox(ln)[0] for ln in lines)
-        if max_lw > 940:
-            font_size = max(85, int(font_size * (940.0 / float(max_lw))))
-            font_hl = get_font(FONT_IMPACT, font_size)
-
-        y_cursor = 135
-        line_spacing = int(font_size * 1.05)
-        for idx, line in enumerate(lines):
-            bbox = font_hl.getbbox(line)
-            lw = bbox[2] - bbox[0]
-            lx = (W - lw) // 2
-
-            # Color assignment: Line 1 white, Line 2 electric yellow/accent, Line 3 yellow/white
-            if idx == 0:
-                col = (255, 255, 255, 255)
-            elif idx == 1:
-                col = (*accent_rgb, 255) if accent_rgb != (255, 255, 255) else (255, 230, 0, 255)
-            else:
-                col = (*accent_rgb, 255)
-
-            cls._draw_heavy_stroked_text(
-                draw=draw_text,
-                x=lx,
-                y=y_cursor,
-                text=line,
-                font=font_hl,
-                fill_color=col,
-                stroke_color=(0, 0, 0, 255),
-                stroke_width=11,
-                shadow_offset=(8, 8)
-            )
+        white_words = len(hw.split())
+        accent_fill = (*(accent_rgb if accent_rgb != (255, 255, 255) else YELLOW), 255)
+        stroke = max(6, int(font_size * 0.075))
+        space_w = font_hl.getlength(" ")
+        word_idx = 0
+        y_cursor = y_top
+        for line in lines:
+            words = line.split()
+            lw = sum(font_hl.getlength(w) for w in words) + space_w * (len(words) - 1)
+            x = (W - lw) / 2
+            for word in words:
+                col = (255, 255, 255, 255) if word_idx < white_words else accent_fill
+                cls._draw_heavy_stroked_text(
+                    draw=draw_text,
+                    x=int(x),
+                    y=y_cursor,
+                    text=word,
+                    font=font_hl,
+                    fill_color=col,
+                    stroke_color=(0, 0, 0, 255),
+                    stroke_width=stroke,
+                    shadow_offset=(stroke - 3, stroke - 3)
+                )
+                x += font_hl.getlength(word) + space_w
+                word_idx += 1
             y_cursor += line_spacing
 
         # 3. Procedural Infographic Graphic Overlay (Middle Section)

@@ -79,3 +79,17 @@ def test_cancel_kills_render_and_leaves_no_files(tmp_path):
     assert not Path(job["out_path"]).exists()
     assert not Path(job["out_path"]).with_name("quiz.part.mp4").exists()
     assert not Path(job["temp_dir"]).exists()
+
+
+def test_split_renders_one_video_per_question(tmp_path):
+    from core.quiz.timeline import normalize_settings
+    assert normalize_settings({"format": "16:9", "split": "multiple"})["split"] == "single"
+    job, path = _job(tmp_path, {**FAST, "format": "9:16", "split": "multiple"})
+    job.update(split=True, out_path=str(tmp_path / "out" / "quiz"))
+    path.write_text(json.dumps(job), encoding="utf-8")
+    events, err = _events(start_process(path))
+    done = [e for e in events if e["event"] == "done"]
+    assert done, err
+    files = done[0]["files"]
+    assert [Path(f).name for f in files] == ["Q01.mp4", "Q02.mp4"] and all(Path(f).stat().st_size > 1000 for f in files)
+    assert max(e["progress"] for e in events if e["event"] == "progress") <= 100

@@ -63,7 +63,7 @@ from core.config import QUIZ_DIR
 from core.quiz.parser import parse_quiz_text, validate_quiz
 from core.quiz.cleaner import clean_quiz_text
 from core.quiz.timeline import (
-    FORMATS as QUIZ_FORMATS, RESOLUTIONS as QUIZ_RESOLUTIONS, FPS_CHOICES as QUIZ_FPS,
+    FORMATS as QUIZ_FORMATS, SPLIT_COPY as QUIZ_SPLIT_COPY, RESOLUTIONS as QUIZ_RESOLUTIONS, FPS_CHOICES as QUIZ_FPS, TIMER_POSITIONS, THUMBNAIL_STYLES as QUIZ_THUMBNAIL_STYLES,
     build_timeline as build_quiz_timeline, frame_size as quiz_frame_size, normalize_settings as normalize_quiz_settings,
 )
 from core.quiz.templates import list_templates, COUNTDOWN_STYLES, REVEAL_STYLES, TRANSITION_STYLES
@@ -737,7 +737,8 @@ async def preview_layout_frame(
     caption_font_size: Optional[int] = None,
     caption_bottom_margin: Optional[int] = None,
     headline_top_margin: Optional[int] = None,
-    top_caption_style: str = "editorial_glass"
+    top_caption_style: str = "editorial_glass",
+    caption_overrides: Optional[str] = None
 ):
     """
     Renders a 1080x1920 frame showing the TikTok-style 9:16 layout,
@@ -812,7 +813,8 @@ async def preview_layout_frame(
             caption_font_size=caption_font_size,
             caption_bottom_margin=caption_bottom_margin,
             headline_top_margin=headline_top_margin,
-            top_caption_style=top_caption_style
+            top_caption_style=top_caption_style,
+            caption_overrides=caption_overrides
         )
 
         safe_ass = Path(ass_path).resolve().as_posix().replace(":", r"\:")
@@ -1127,7 +1129,8 @@ def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
         video_h=fit_video_h,
         top_padding=top_padding,
         bottom_padding=bottom_padding,
-        top_caption_style=top_caption_style
+        top_caption_style=top_caption_style,
+        caption_overrides=payload.get("caption_overrides")
     )
     
     renderer = VideoRenderer()
@@ -1177,7 +1180,6 @@ def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
                 frame_window_sec=max(1.5, duration * 0.3),
                 copy_data=cover_copy,
                 style=cover_style,
-                accent_color=cover_copy.get("accent_color", "#FFE600"),
                 archetype=cover_arch,
             )
         except Exception as te:
@@ -1598,6 +1600,7 @@ async def ai_chat_endpoint(payload: Dict[str, Any] = Body(...)):
             system_prompt=system_prompt,
             role="primary",
             provider=provider,
+            task="chat",
             timeout=90.0,
         )
     except AIEngineError as exc:
@@ -1706,6 +1709,7 @@ async def ai_youtube_research_endpoint(payload: Dict[str, Any] = Body(...)):
             prompt,
             system_prompt="You are a viral short-form video researcher. Return valid JSON only.",
             role="primary",
+            task="analysis",
             timeout=90.0,
         )
         raw_clips = parsed.get("clips", []) if isinstance(parsed, dict) else []
@@ -2273,6 +2277,7 @@ def run_pipeline_task(job_id: str, video_path: Optional[str], youtube_url: Optio
             top_padding=float(options.get("top_padding", options.get("pad_top", 0.0))),
             bottom_padding=float(options.get("bottom_padding", options.get("pad_bottom", 0.0))),
             caption_font_size=options.get("caption_font_size"),
+            caption_overrides=options.get("caption_overrides"),
             caption_bottom_margin=options.get("caption_bottom_margin"),
             headline_top_margin=options.get("headline_top_margin"),
             top_caption_style=options.get("top_caption_style", "editorial_glass"),
@@ -2363,6 +2368,7 @@ async def create_clips(
     pad_top: Optional[float] = Form(None),
     pad_bottom: Optional[float] = Form(None),
     caption_font_size: Optional[int] = Form(None),
+    caption_overrides: Optional[str] = Form(None),
     caption_bottom_margin: Optional[int] = Form(None),
     headline_top_margin: Optional[int] = Form(None),
     top_caption_style: str = Form("editorial_glass"),
@@ -2421,6 +2427,7 @@ async def create_clips(
         "pad_top": final_top_pad,
         "pad_bottom": final_bot_pad,
         "caption_font_size": caption_font_size,
+        "caption_overrides": caption_overrides,
         "caption_bottom_margin": caption_bottom_margin,
         "headline_top_margin": headline_top_margin,
         "top_caption_style": top_caption_style,
@@ -2830,7 +2837,8 @@ def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(...)):
             caption_font_size=int(caption_font_size) if caption_font_size is not None else None,
             caption_bottom_margin=int(caption_bottom_margin) if caption_bottom_margin is not None else None,
             headline_top_margin=int(headline_top_margin) if headline_top_margin is not None else None,
-            top_caption_style=str(c_in.get("top_caption_style", studio_settings.get("top_caption_style", "editorial_glass")))
+            top_caption_style=str(c_in.get("top_caption_style", studio_settings.get("top_caption_style", "editorial_glass"))),
+            caption_overrides=c_in.get("caption_overrides", studio_settings.get("caption_overrides"))
         )
 
         # Output folder organization
@@ -2915,7 +2923,6 @@ def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(...)):
                     frame_window_sec=max(1.5, duration * 0.3),
                     copy_data=cover_copy,
                     style=t_style,
-                    accent_color=cover_copy.get("accent_color", "#FFE600"),
                     archetype=t_arch,
                 )
                 if t_folder_path.exists():
@@ -3403,10 +3410,13 @@ async def quiz_options():
         "countdown_styles": list(COUNTDOWN_STYLES),
         "reveal_styles": list(REVEAL_STYLES),
         "transition_styles": list(TRANSITION_STYLES),
+        "timer_positions": list(TIMER_POSITIONS),
+        "thumbnail_styles": list(QUIZ_THUMBNAIL_STYLES),
         "formats": list(QUIZ_FORMATS),
         "resolutions": list(QUIZ_RESOLUTIONS),
         "fps": list(QUIZ_FPS),
         "defaults": normalize_quiz_settings({}),
+        "split_copy": QUIZ_SPLIT_COPY,
         "music": [{"id": t["id"], "name": t["name"]} for t in BGMManager.get_tracks()],
     }
 
@@ -3654,10 +3664,12 @@ def _watch_quiz_render(job_id: str, proc: subprocess.Popen, job_spec: Dict[str, 
             "created_at": time.time(), "duration": result["duration"], "width": result["width"], "height": result["height"],
             "fps": result["fps"], "settings": job_spec["settings"], "warnings": result.get("warnings", []),
         }
+        if result.get("files"):
+            export["files"] = result["files"]
         if not job_spec["preview"] and job_spec["settings"]["thumbnail"]["enabled"]:
             _set_quiz_job(job_id, status="running", stage="Designing thumbnail", progress=99)
             try:
-                thumb_path = Path(result["output"]).with_suffix(".jpg")
+                thumb_path = Path(result["output"]) / "thumbnail.jpg" if result.get("files") else Path(result["output"]).with_suffix(".jpg")
                 _quiz_export_thumbnail(job_spec).save(thumb_path, format="JPEG", quality=92)
                 export["thumbnail"] = str(thumb_path)
             except Exception as exc:
@@ -3687,13 +3699,14 @@ async def start_quiz_render(quiz_id: str, payload: Dict[str, Any] = Body(default
         QUIZ_JOBS[job_id] = {"job_id": job_id, "kind": "render", "quiz_id": quiz_id, "preview": preview, "status": "queued",
                              "progress": 0, "stage": "Starting renderer", "question": 0, "total": len(quiz["questions"]), "created_at": time.time()}
     settings = normalize_quiz_settings(project["settings"])
+    split = not preview and settings["split"] == "multiple"
     if preview:
         out_path = QUIZ_DIR / quiz_id / "preview.mp4"
     else:
         stamp = time.strftime("%Y%m%d_%H%M%S")
-        out_path = OUTPUTS_DIR / "Quiz" / f"{sanitize_topic_filename(project['title']) or 'Quiz'}_{settings['format'].replace(':', 'x')}_{stamp}.mp4"
+        out_path = OUTPUTS_DIR / "Quiz" / f"{sanitize_topic_filename(project['title']) or 'Quiz'}_{settings['format'].replace(':', 'x')}_{stamp}{'' if split else '.mp4'}"
     job_spec = {"quiz_id": quiz_id, "quiz": quiz, "settings": settings, "assets_dir": str(QUIZ_DIR / quiz_id),
-                "temp_dir": str(TEMP_DIR / f"quiz_{job_id}"), "out_path": str(out_path), "preview": preview}
+                "temp_dir": str(TEMP_DIR / f"quiz_{job_id}"), "out_path": str(out_path), "preview": preview, "split": split}
     job_file = TEMP_DIR / f"quiz_{job_id}.json"
     job_file.write_text(json.dumps(job_spec, ensure_ascii=False), encoding="utf-8")
     try:
@@ -3732,25 +3745,50 @@ async def cancel_quiz_job(job_id: str):
     return {"job_id": job_id, "status": "cancelled"}
 
 
-def _quiz_video_path(project: Dict[str, Any], kind: str, index: int) -> Path:
+def _quiz_video_path(project: Dict[str, Any], kind: str, index: int, f: Optional[int] = None) -> Path:
     if kind == "preview":
         path = QUIZ_DIR / project["id"] / "preview.mp4"
     else:
         exports = project["exports"]
         if not exports or not -len(exports) <= index < len(exports):
             raise HTTPException(status_code=404, detail="Export not found")
-        path = Path(exports[index]["path"])
+        files = exports[index].get("files") or []
+        if f is not None and not 0 <= f < len(files):
+            raise HTTPException(status_code=404, detail="Export not found")
+        path = Path(files[f] if f is not None else exports[index]["path"])
         if OUTPUTS_DIR.resolve() not in path.resolve().parents:
             raise HTTPException(status_code=404, detail="Export not found")
+        if f is None and files:
+            if not path.is_dir():
+                raise HTTPException(status_code=404, detail="Video folder is missing")
+            return path
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Video file is missing")
     return path
 
 
 @app.get("/api/quiz/projects/{quiz_id}/video")
-async def get_quiz_video(quiz_id: str, kind: str = "export", i: int = -1):
-    path = _quiz_video_path(_quiz_project_or_404(quiz_id), kind, i)
+async def get_quiz_video(quiz_id: str, kind: str = "export", i: int = -1, f: Optional[int] = None):
+    path = _quiz_video_path(_quiz_project_or_404(quiz_id), kind, i, f)
+    if path.is_dir():
+        raise HTTPException(status_code=400, detail="This export is a folder of videos: download the ZIP")
     return FileResponse(path, media_type="video/mp4", filename=path.name if kind == "export" else None)
+
+
+@app.get("/api/quiz/projects/{quiz_id}/zip")
+def get_quiz_export_zip(quiz_id: str, i: int = -1):
+    folder = _quiz_video_path(_quiz_project_or_404(quiz_id), "export", i)
+    if not folder.is_dir():
+        raise HTTPException(status_code=400, detail="This export is a single video")
+    zip_path = folder.with_suffix(".zip")
+    if not zip_path.is_file():
+        part = zip_path.with_suffix(".part.zip")
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as zf:
+            for item in sorted(folder.iterdir()):
+                if item.is_file() and not item.name.endswith(".part.mp4"):
+                    zf.write(item, f"{folder.name}/{item.name}")
+        os.replace(part, zip_path)
+    return FileResponse(zip_path, media_type="application/zip", filename=zip_path.name)
 
 
 @app.post("/api/quiz/projects/{quiz_id}/open-folder")
@@ -3828,7 +3866,8 @@ def reburn_clip_subtitles(payload: Dict[str, Any] = Body(...)):
         layout_mode=actual_layout,
         top_padding=top_padding,
         bottom_padding=bottom_padding,
-        top_caption_style=top_caption_style
+        top_caption_style=top_caption_style,
+        caption_overrides=payload.get("caption_overrides")
     )
 
     # Step 3: Fast GPU re-render
@@ -4107,7 +4146,8 @@ def extract_custom_clip(payload: Dict[str, Any] = Body(...)):
         video_h=fit_video_h,
         top_padding=top_padding,
         bottom_padding=bottom_padding,
-        top_caption_style=top_caption_style
+        top_caption_style=top_caption_style,
+        caption_overrides=payload.get("caption_overrides")
     )
 
     # Fast GPU Render
@@ -4170,7 +4210,6 @@ def extract_custom_clip(payload: Dict[str, Any] = Body(...)):
                 frame_window_sec=max(1.5, duration * 0.3),
                 copy_data=cover_copy,
                 style=cover_style,
-                accent_color=cover_copy.get("accent_color", "#FFE600"),
                 archetype=cover_arch,
             )
         except Exception as te:
