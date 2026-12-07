@@ -14,7 +14,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "split": "single",
     "resolution": 1080,
     "fps": 30,
-    "template": "game_show",
+    "template": "notebook",
     "countdown_style": "template",
     "reveal_style": "glow",
     "transition_style": "slide",

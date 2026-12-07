@@ -477,6 +477,7 @@ function qzDesignHtml() {
   const ar = `ar-${s.format.replace(":", "x")}`;
   const O = QZ.options;
   const group = QZ.tplGroup || "all";
+  const cur = O.templates.find(t => t.id === s.template);
   const chips = QZ_GROUPS.map(([v, l]) => `<button data-act="qz-tgroup" data-v="${v}" aria-pressed="${group === v}">${l}</button>`).join("");
   const tpls = O.templates.filter(t => group === "all" || t.group === group || t.id === s.template).map(t => `
     <button class="qz-tpl ${s.template === t.id ? "on" : ""}" data-act="qz-set" data-k="settings.template" data-v="${t.id}" aria-pressed="${s.template === t.id}">
@@ -495,7 +496,15 @@ function qzDesignHtml() {
   return `
     <div class="qz-design">
       <div class="qz-design-controls">
-        <section class="qz-card"><div class="qz-card-head"><h3>Template</h3><div class="seg qz-groups" role="group" aria-label="Template style">${chips}</div></div><div class="qz-tpls">${tpls}</div></section>
+        <section class="qz-card"><div class="qz-card-head"><h3>Template</h3>
+          ${QZ.tplOpen ? `<div class="seg qz-groups" role="group" aria-label="Template style">${chips}</div>` : ""}
+          <button class="btn sm ghost" data-act="qz-tpl-toggle" aria-expanded="${!!QZ.tplOpen}">${QZ.tplOpen ? "Hide templates" : `Browse all ${O.templates.length}`}</button></div>
+          ${QZ.tplOpen ? `<div class="qz-tpls">${tpls}</div>` : `
+          <button class="qz-tpl-current" data-act="qz-tpl-toggle" aria-expanded="false">
+            <img src="/api/quiz/templates/${cur?.id}/thumb" alt="">
+            <span><b>${esc(cur?.label || s.template)}</b><small>${esc(cur?.description || "")}</small></span>
+            <em>Change</em>
+          </button>`}</section>
         <section class="qz-card"><h3>Format</h3>
           <div class="seg qz-seg">${formats}</div>
           ${s.format === "9:16" ? `<div class="seg qz-seg" role="group" aria-label="Videos">${splits}</div>` : ""}
@@ -972,6 +981,7 @@ async function quizAction(a, d, b, e) {
       $("#qzVoiceList .qz-vrow.on")?.scrollIntoView({ block: "nearest" }); return;
     case "qz-clean-undo": if (QZ.cleaned) { P.raw_input = QZ.cleaned.before; QZ.cleaned = null; qzDirty(); drawQuiz(); } return;
     case "qz-tgroup": QZ.tplGroup = d.v; drawQuiz(); return;
+    case "qz-tpl-toggle": QZ.tplOpen = !QZ.tplOpen; drawQuiz(); return;
     case "qz-parse": qzParse(); return;
     case "qz-filter": QZ.filter = d.v; drawQuiz(); return;
     case "qz-qadd":

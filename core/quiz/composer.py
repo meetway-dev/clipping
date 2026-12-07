@@ -13,23 +13,29 @@ from .timeline import (
 )
 
 
+SAFE_PORTRAIT = (0.04, 0.11, 0.85, 0.75)
+SAFE_LANDSCAPE = (0.05, 0.07, 0.95, 0.88)
+
+
 def compute_layout(w: int, h: int, n_opts: int, has_image: bool, timer_pos: str = "middle", safe_area: bool = True) -> Dict[str, Any]:
     s = min(w, h) / 1080
     portrait = h > w * 1.2
     if safe_area:
-        safe = (w * 0.06, h * 0.075, w * 0.88, h * 0.83) if portrait else (w * 0.05, h * 0.05, w * 0.95, h * 0.91)
+        fx0, fy0, fx1, fy1 = SAFE_PORTRAIT if portrait else SAFE_LANDSCAPE
+        safe = (w * fx0, h * fy0, w * fx1, h * fy1)
     else:
         m = (56 if portrait else 80) * s
         safe = (m, h * 0.035, w - m, h * 0.965) if portrait else (m, h * 0.04, w - m, h * 0.975)
     sx0, sy0, sx1, sy1 = safe
     sh = sy1 - sy0
     header = (sx0, sy0, sx1, sy0 + (90 if portrait else 80) * s)
-    sizes = {"q": 0.295, "t": 0.11, "o": 0.48} if portrait else {"q": 0.29, "t": 0.14, "o": 0.43}
+    sizes = {"q": 0.27, "t": 0.1, "o": 0.57} if portrait else {"q": 0.29, "t": 0.14, "o": 0.43}
     order = {"top": "tqo", "bottom": "qot"}.get(timer_pos, "qto")
-    bands, y = {}, 0.085 if portrait else 0.11
+    bands, y = {}, max(0.085 if portrait else 0.11, (header[3] - sy0) / sh + 0.01)
+    fit = min(1.0, (1 - y - 0.03) / sum(sizes.values()))
     for key in order:
-        bands[key] = (sx0, sy0 + sh * y, sx1, sy0 + sh * (y + sizes[key]))
-        y += sizes[key] + 0.015
+        bands[key] = (sx0, sy0 + sh * y, sx1, sy0 + sh * (y + sizes[key] * fit))
+        y += sizes[key] * fit + 0.015
     qr, timer, orr = bands["q"], bands["t"], bands["o"]
     cols = 1 if portrait else (2 if n_opts > 1 else 1)
     image_box = None
@@ -43,7 +49,7 @@ def compute_layout(w: int, h: int, n_opts: int, has_image: bool, timer_pos: str 
             qr = (x0 + (x1 - x0) * 0.32, y0, x1, y1)
     rows = max(1, math.ceil(n_opts / cols))
     gap = (22 if portrait else 26) * s
-    max_h = (165 if portrait else 175) * s
+    max_h = (200 if portrait else 175) * s
     ox0, oy0, ox1, oy1 = orr
     card_h = min(max_h, (oy1 - oy0 - gap * (rows - 1)) / rows)
     card_w = (ox1 - ox0 - gap * (cols - 1)) / cols
@@ -226,9 +232,10 @@ class QuizComposer:
         s = self.ctx.s
         n = len(self.questions)
         key = ("title", intro)
+        sx0, sy0, sx1, sy1 = compute_layout(self.w, self.h, 1, False, safe_area=self.settings["safe_area"])["safe"]
         if key not in self._cache:
-            cw = int(self.w * 0.86)
-            ch = int(self.h * (0.42 if self.ctx.portrait else 0.6))
+            cw = int(min(self.w * 0.86, sx1 - sx0))
+            ch = int(min(self.h * (0.42 if self.ctx.portrait else 0.6), (sy1 - sy0) * 0.72))
             if intro:
                 card = self.tpl.title_card(self.ctx, cw, ch, self.settings["intro_title"] or self.quiz.get("title") or "Quiz Time",
                                            self.settings["intro_subtitle"], "1 QUESTION" if n == 1 else f"{n} QUESTIONS")
@@ -241,18 +248,19 @@ class QuizComposer:
         p = ease_back(local / 0.8)
         out = ease_in((local - (dur - 0.5)) / 0.5) if intro else 0.0
         alpha = clamp(local / 0.4) * (1 - out)
-        cy = self.h * 0.5
+        cy = (sy0 + sy1) / 2
+        cx = (sx0 + sx1) / 2
         logo = self.asset(self.settings["logo"])
         if logo is not None:
             lk = ("logo_big",)
             if lk not in self._cache:
                 self._cache[lk] = contain(logo, int(self.w * 0.35), int(self.h * 0.13))
             big = self._cache[lk]
-            self._put(frame, big, self.w / 2, cy - card.height / 2 - big.height / 2 - 20 * s, alpha)
+            self._put(frame, big, cx, cy - card.height / 2 - big.height / 2 - 20 * s, alpha)
         if not intro:
             done = self._text_img("QUIZ COMPLETE" if n == 1 else f"QUIZ COMPLETE  ·  {n} QUESTIONS", self.tpl.display, 44 * s, self.tpl.accent2 + (255,))
-            self._put(frame, done, self.w / 2, cy - card.height / 2 + 10 * s, alpha)
-        self._put(frame, card, self.w / 2, cy + (1 - p) * 80 * s, alpha, 0.85 + 0.15 * p + 0.2 * out)
+            self._put(frame, done, cx, cy - card.height / 2 + 10 * s, alpha)
+        self._put(frame, card, cx, cy + (1 - p) * 80 * s, alpha, 0.85 + 0.15 * p + 0.2 * out)
 
     def _question_scene(self, frame: Image.Image, seg: Dict[str, Any], t: float):
         i = seg["index"]
