@@ -1775,6 +1775,11 @@ TRANSITION_STYLES = ("slide", "fade", "zoom")
 
 
 def get_template(template_id: str) -> Template:
+    if str(template_id).startswith("cx_"):
+        from .creators import load_template
+        tpl = load_template(template_id)
+        if tpl is not None:
+            return tpl
     return TEMPLATES.get(template_id) or TEMPLATES["game_show"]
 
 

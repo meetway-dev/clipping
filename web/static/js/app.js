@@ -2678,6 +2678,16 @@ function drawSettings() {
       </div>
     </div>`;
   box.querySelectorAll("details[data-keep]").forEach(d => { if (openKeys.has(d.dataset.keep)) d.open = true; });
+  if (tab === "storage") refreshTempSize();
+}
+
+const fmtBytes = n => n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : `${(n / 1048576).toFixed(1)} MB`;
+
+async function refreshTempSize() {
+  const el = $("#temp_size");
+  if (!el) return;
+  try { el.textContent = fmtBytes((await api("/api/storage/temp")).bytes); }
+  catch { el.textContent = "unknown"; }
 }
 
 const GEMINI_MODEL_LABELS = {
@@ -3070,6 +3080,12 @@ function storageSettingsHtml() {
           <input value="storage/temp" disabled>
         </label>
       </div>
+    </section>
+    <section class="set-sec">
+      <h2>Clear temporary files</h2>
+      <p class="help">Removes leftover audio, subtitles, frames, drafts and zips from storage/temp. Your clips, uploads and the speech model are kept. Files used in the last hour are skipped.</p>
+      <p class="help">Temp size: <b id="temp_size">…</b></p>
+      <button type="button" class="btn sm danger" data-act="cleartemp">${ic("x")}Clear temp files</button>
     </section>`;
 }
 
@@ -6753,6 +6769,20 @@ document.addEventListener("click", async e => {
     }
     b.parentElement.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c === b));
     SETTINGS_DIRTY = true;
+    return;
+  }
+  if (a === "cleartemp") {
+    if (!await ask("Clear temporary files?", "Leftover render files in storage/temp will be permanently deleted. Clips, uploads and the speech model are kept.", "Clear", true)) return;
+    b.disabled = true;
+    try {
+      const r = await send("/api/storage/temp/clear");
+      toast(`Freed ${fmtBytes(r.freed_bytes)} (${r.removed} removed${r.skipped ? `, ${r.skipped} in use skipped` : ""}).`, "info");
+    } catch (err) {
+      toast(`Could not clear temp: ${err.message}`, "bad");
+    } finally {
+      b.disabled = false;
+      refreshTempSize();
+    }
     return;
   }
   if (a === "clearproviderkey") {

@@ -57,7 +57,14 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "style": "viral_yellow",
         "headline_color": "",
     },
+    "ai_visuals": {
+        "background": True,
+        "questions": True,
+        "thumbnail": True,
+        "generated": {},
+    },
     "background_image": "",
+    "thumbnail_image": "",
     "logo": "",
     "intro_title": "",
     "intro_subtitle": "Can you answer them all?",
@@ -100,9 +107,14 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     for key, value in raw.items():
         if key in s and not isinstance(s[key], dict):
             s[key] = value
-    for group in ("timing", "voice", "audio", "thumbnail"):
+    for group in ("timing", "voice", "audio", "thumbnail", "ai_visuals"):
         if isinstance(raw.get(group), dict):
             s[group].update({k: v for k, v in raw[group].items() if k in s[group]})
+    for flag in ("background", "questions", "thumbnail"):
+        s["ai_visuals"][flag] = bool(s["ai_visuals"][flag])
+    gen = s["ai_visuals"]["generated"]
+    s["ai_visuals"]["generated"] = {k: str(gen[k] or "")[:300] for k in ("background_image", "thumbnail_image")
+                                    if isinstance(gen, dict) and k in gen}
     if s["format"] not in FORMATS:
         s["format"] = "9:16"
     s["split"] = "multiple" if s["split"] == "multiple" and s["format"] == "9:16" else "single"
@@ -125,7 +137,7 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         s["thumbnail"]["style"] = "viral_yellow"
     hc = str(s["thumbnail"]["headline_color"] or "").strip()
     s["thumbnail"]["headline_color"] = hc.upper() if re.fullmatch(r"#[0-9A-Fa-f]{6}", hc) else ""
-    for text_key in ("intro_title", "intro_subtitle", "outro_title", "outro_subtitle", "outro_cta", "background_image", "logo", "template"):
+    for text_key in ("intro_title", "intro_subtitle", "outro_title", "outro_subtitle", "outro_cta", "background_image", "thumbnail_image", "logo", "template"):
         s[text_key] = str(s[text_key] or "")[:300]
     one = s["split"] == "multiple"
     for key, pair in SPLIT_COPY.items():

@@ -10,7 +10,10 @@ OUTPUTS_DIR = STORAGE_DIR / "outputs"
 TEMP_DIR = STORAGE_DIR / "temp"
 FONTS_DIR = BASE_DIR / "assets" / "fonts"
 QUIZ_DIR = STORAGE_DIR / "quiz"
+QUIZ_ART_DIR = QUIZ_DIR / "_art"
 KOKORO_DIR = BASE_DIR / "assets" / "models" / "kokoro"
+COMFYUI_DIR = Path(os.environ.get("HOOKLINE_COMFYUI_DIR") or r"C:\LocalAI\ComfyUI")
+COMFYUI_URL = os.environ.get("HOOKLINE_COMFYUI_URL") or "http://127.0.0.1:8188"
 
 # Ensure directories exist
 for directory in [STORAGE_DIR, UPLOADS_DIR, OUTPUTS_DIR, TEMP_DIR, QUIZ_DIR]:

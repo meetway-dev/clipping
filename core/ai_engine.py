@@ -805,6 +805,25 @@ class MultiModelAIEngine:
             f"Assigned {role} model '{model}' is not installed, and the configured fallback is unavailable."
         )
 
+    def release_gpu(self) -> List[str]:
+        with self._inference_lock:
+            try:
+                running = self.client.running_models(timeout=3.0)
+            except AIEngineError:
+                running = []
+            freed = []
+            for item in running:
+                name = item.get("name") or item.get("model")
+                if not name:
+                    continue
+                try:
+                    self.client.unload(name)
+                    freed.append(name)
+                except AIEngineError:
+                    pass
+            self._loaded_model = None
+            return freed
+
     def _switch_model(self, model: str) -> None:
         if self._loaded_model and self._loaded_model != model:
             self.client.unload(self._loaded_model)

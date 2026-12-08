@@ -62,11 +62,13 @@ from core.ai_engine import AIEngineError, MultiModelAIEngine, PROCESSING_MODES
 from core.config import QUIZ_DIR
 from core.quiz.parser import parse_quiz_text, validate_quiz
 from core.quiz.cleaner import clean_quiz_text
+from core.quiz.oddone import generate as generate_odd_one_out, PAIRS as ODD_ONE_SETS, SIZES as ODD_ONE_SIZES, MAX_PUZZLES as ODD_ONE_MAX
 from core.quiz.timeline import (
     FORMATS as QUIZ_FORMATS, SPLIT_COPY as QUIZ_SPLIT_COPY, RESOLUTIONS as QUIZ_RESOLUTIONS, FPS_CHOICES as QUIZ_FPS, TIMER_POSITIONS, THUMBNAIL_STYLES as QUIZ_THUMBNAIL_STYLES,
     build_timeline as build_quiz_timeline, frame_size as quiz_frame_size, normalize_settings as normalize_quiz_settings,
 )
 from core.quiz.templates import list_templates, COUNTDOWN_STYLES, REVEAL_STYLES, TRANSITION_STYLES
+from core.quiz import creators as quiz_creators
 from core.quiz.composer import QuizComposer
 from core.quiz.render import (
     cleanup as quiz_render_cleanup, kill_tree as kill_quiz_render, missing_answers as quiz_missing_answers,
@@ -74,6 +76,8 @@ from core.quiz.render import (
 )
 from core.quiz.thumbnail import ai_copy as quiz_thumbnail_copy, render_thumbnail as render_quiz_thumbnail
 from core.quiz.tts import list_voices as list_quiz_voices, preview as preview_quiz_voice, warm as warm_quiz_voice
+from core.quiz import visuals as quiz_visuals
+from core.image_studio import ImageStudio
 
 # Initialize FastAPI Application
 app = FastAPI(title="Hookline Studio", version="1.1.0")
@@ -94,6 +98,17 @@ async def startup_event():
         except AIEngineError as exc:
             print(f"[Ollama] Startup model initialization notice: {exc}")
     threading.Thread(target=_bg_check, daemon=True).start()
+    ImageStudio.get().start_background()
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    ImageStudio.get().stop()
+
+
+@app.get("/api/image-studio/status")
+async def image_studio_status():
+    return await run_in_threadpool(ImageStudio.get().status)
 
 # Enable CORS
 app.add_middleware(
@@ -561,7 +576,7 @@ async def sync_peakcut_data():
     }
 
 @app.get("/api/preview")
-async def preview_video_link(url: str):
+def preview_video_link(url: str):
     url = url.strip()
     if not url:
         raise HTTPException(status_code=400, detail="URL is required")
@@ -722,7 +737,7 @@ async def get_source_fetch_job(job_id: str):
         return dict(job)
 
 @app.get("/api/preview/layout_frame")
-async def preview_layout_frame(
+def preview_layout_frame(
     source: Optional[str] = None,
     time_sec: float = 5.0,
     layout: str = "speaker_focus",
@@ -2025,6 +2040,51 @@ async def get_system_status():
         "whisper_model": DEFAULT_CONFIG["whisper_model"]
     }
 
+TEMP_KEEP = {"whisper_cache"}
+TEMP_MIN_AGE_SEC = 3600
+
+def _temp_entries():
+    if not TEMP_DIR.is_dir():
+        return []
+    return [p for p in TEMP_DIR.iterdir() if p.name not in TEMP_KEEP]
+
+def _entry_stats(p: Path):
+    files = [f for f in p.rglob("*") if f.is_file()] if p.is_dir() else [p]
+    size, newest = 0, 0.0
+    for f in files:
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        size += st.st_size
+        newest = max(newest, st.st_mtime)
+    return size, newest
+
+def clear_temp_files(min_age_sec: int = TEMP_MIN_AGE_SEC):
+    cutoff = time.time() - min_age_sec
+    freed, removed, skipped = 0, 0, 0
+    for p in _temp_entries():
+        size, newest = _entry_stats(p)
+        if newest > cutoff:
+            skipped += 1
+            continue
+        try:
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+            freed += size
+            removed += 1
+        except OSError:
+            skipped += 1
+    return {"freed_bytes": freed, "removed": removed, "skipped": skipped}
+
+@app.get("/api/storage/temp")
+def get_temp_usage():
+    total = sum(_entry_stats(p)[0] for p in _temp_entries())
+    return {"bytes": total}
+
+@app.post("/api/storage/temp/clear")
+def clear_temp():
+    return clear_temp_files()
+
 # ============================================================
 # Google Drive Cloud Integration Endpoints
 # ============================================================
@@ -2203,7 +2263,7 @@ async def gdrive_disconnect():
     return {"status": "success", "message": "Google Drive disconnected."}
 
 @app.post("/api/youtube/info")
-async def get_youtube_info(req: YouTubeInfoRequest):
+def get_youtube_info(req: YouTubeInfoRequest):
     """Fetches video metadata (title, duration, thumbnail) for preview."""
     url = req.url.strip()
     if not url:
@@ -3386,6 +3446,23 @@ async def start_quiz_parse(payload: Dict[str, Any] = Body(...)):
     return {"job_id": job_id, "status": "queued"}
 
 
+@app.post("/api/quiz/oddone")
+async def generate_odd_one_out_route(payload: Dict[str, Any] = Body(...)):
+    try:
+        count = int(payload.get("count") or 20)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="count must be a number")
+    if not 1 <= count <= ODD_ONE_MAX:
+        raise HTTPException(status_code=400, detail=f"count must be 1 to {ODD_ONE_MAX}")
+    difficulty = payload.get("difficulty") or "ramp"
+    charset = payload.get("charset") or "mixed"
+    if difficulty != "ramp" and difficulty not in ODD_ONE_SIZES:
+        raise HTTPException(status_code=400, detail="Unknown difficulty")
+    if charset not in ODD_ONE_SETS:
+        raise HTTPException(status_code=400, detail="Unknown character set")
+    return validate_quiz(generate_odd_one_out(count, difficulty, charset))
+
+
 @app.post("/api/quiz/clean")
 async def clean_quiz_route(payload: Dict[str, Any] = Body(...)):
     text = payload.get("text")
@@ -3454,8 +3531,187 @@ def quiz_voice_preview(payload: Dict[str, Any] = Body(...)):
     return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "max-age=3600"})
 
 
+def _quiz_spec_thumb(tpl) -> Response:
+    c = QuizComposer(QUIZ_SAMPLE, {"format": "9:16"}, size=(270, 480))
+    c.tpl = tpl
+    seg = c.timeline["segments"][1]
+    buf = io.BytesIO()
+    c.render_frame(seg["phases"]["reveal"][0] + 0.8).save(buf, format="JPEG", quality=88)
+    return Response(content=buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
+def _creator_call(fn, *args):
+    try:
+        return fn(*args)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc.args[0]) if exc.args else "Not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _creator_changed():
+    with QUIZ_COMPOSERS_LOCK:
+        QUIZ_COMPOSERS.clear()
+
+
+@app.get("/api/quiz/creators")
+def list_quiz_creators():
+    return {"creators": quiz_creators.list_creators()}
+
+
+@app.post("/api/quiz/creators")
+def create_quiz_creator(payload: Dict[str, Any] = Body(...)):
+    return _creator_call(quiz_creators.create_creator, payload.get("name"))
+
+
+@app.delete("/api/quiz/creators/{creator_id}")
+def delete_quiz_creator(creator_id: str):
+    _creator_call(quiz_creators.delete_creator, creator_id)
+    _creator_changed()
+    return {"ok": True}
+
+
+@app.post("/api/quiz/creators/{creator_id}/templates")
+def save_quiz_creator_template(creator_id: str, payload: Dict[str, Any] = Body(...)):
+    if not isinstance(payload.get("spec"), dict):
+        raise HTTPException(status_code=400, detail="spec must be an object")
+    tid = payload.get("id") or None
+    if tid is not None and not isinstance(tid, str):
+        raise HTTPException(status_code=400, detail="id must be a string")
+    out = _creator_call(quiz_creators.save_template, creator_id, payload["spec"], tid)
+    _creator_changed()
+    return out
+
+
+@app.delete("/api/quiz/creators/{creator_id}/templates/{template_id}")
+def delete_quiz_creator_template(creator_id: str, template_id: str):
+    _creator_call(quiz_creators.delete_template, creator_id, template_id)
+    _creator_changed()
+    return {"ok": True}
+
+
+@app.delete("/api/quiz/creators/{creator_id}/templates")
+def delete_all_quiz_creator_templates(creator_id: str):
+    n = _creator_call(quiz_creators.delete_all_templates, creator_id)
+    _creator_changed()
+    return {"ok": True, "deleted": n}
+
+
+@app.post("/api/quiz/creators/{creator_id}/ai/generate")
+def generate_quiz_creator_template(creator_id: str, payload: Dict[str, Any] = Body(default={})):
+    name = _creator_call(quiz_creators.creator_name, creator_id)
+    brief = str(payload.get("brief") or "")[:500]
+    spec, source = quiz_creators.ai_generate(name, quiz_creators.taken_accents(creator_id), brief)
+    return {"spec": spec, "source": source}
+
+
+@app.post("/api/quiz/creators/{creator_id}/ai/edit")
+def edit_quiz_creator_template(creator_id: str, payload: Dict[str, Any] = Body(...)):
+    _creator_call(quiz_creators.creator_name, creator_id)
+    message = payload.get("message")
+    if not isinstance(message, str) or not message.strip():
+        raise HTTPException(status_code=400, detail="Type what to change")
+    history = payload.get("history") if isinstance(payload.get("history"), list) else []
+    spec, reply, source = quiz_creators.ai_edit(payload.get("spec"), message, history, quiz_creators.taken_accents(creator_id))
+    return {"spec": spec, "reply": reply, "source": source}
+
+
+@app.post("/api/quiz/creators/preview")
+def preview_quiz_creator_template(payload: Dict[str, Any] = Body(...)):
+    return _quiz_spec_thumb(quiz_creators.SpecTemplate(payload.get("spec")))
+
+
+QUIZ_TPL_ID_RE = re.compile(r"^cx_[a-f0-9]{10}$")
+QUIZ_SAMPLE_VIDEO = {"title": "Sample", "questions": QUIZ_SAMPLE["questions"] + [{
+    "question": "How many legs does a spider have?",
+    "options": [{"id": "A", "text": "6"}, {"id": "B", "text": "8"}, {"id": "C", "text": "10"}],
+    "correctAnswer": "B", "explanation": "Spiders are arachnids, not insects."}]}
+
+
+def _creator_template_or_404(creator_id: str, template_id: str) -> Dict[str, Any]:
+    c = next((c for c in quiz_creators.list_creators() if c["id"] == creator_id), None)
+    t = next((t for t in (c or {}).get("templates", []) if t["id"] == template_id), None) if QUIZ_TPL_ID_RE.match(template_id or "") else None
+    if t is None:
+        raise HTTPException(status_code=404, detail="Template not found")
+    return t
+
+
+def _quiz_busy(key: str, kind: str) -> bool:
+    return any(j.get("quiz_id") == key and j["kind"] == kind and j["status"] in ("queued", "running") for j in QUIZ_JOBS.values())
+
+
+@app.post("/api/quiz/creators/{creator_id}/templates/{template_id}/art", status_code=202)
+def start_quiz_template_art(creator_id: str, template_id: str, payload: Dict[str, Any] = Body(default={})):
+    t = _creator_template_or_404(creator_id, template_id)
+    if not ImageStudio.get().models():
+        raise HTTPException(status_code=503, detail="No local image model is installed")
+    brief = str(payload.get("brief") or "")[:500]
+    with QUIZ_JOBS_LOCK:
+        if _quiz_busy(template_id, "art"):
+            raise HTTPException(status_code=409, detail="AI is already painting this template")
+        job_id = uuid.uuid4().hex
+        QUIZ_JOBS[job_id] = {"job_id": job_id, "kind": "art", "quiz_id": template_id, "status": "queued", "progress": 0,
+                             "stage": "Queued", "created_at": time.time()}
+
+    def work():
+        try:
+            art = quiz_creators.generate_art(
+                t["spec"], brief,
+                release_llm=lambda: MultiModelAIEngine.get_instance().release_gpu(),
+                cancelled=lambda: _quiz_job_cancelled(job_id),
+                progress=lambda stage: _set_quiz_job(job_id, status="running", stage=stage),
+            )
+            if _quiz_job_cancelled(job_id):
+                return
+            spec = quiz_creators.get_spec(template_id) or t["spec"]
+            spec["art"] = {**spec["art"], "background": art["background"], "prompt": art["prompt"]}
+            out = quiz_creators.save_template(creator_id, spec, template_id)
+            _creator_changed()
+            _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result={"template": out, "model": art["model"]})
+        except Exception as exc:
+            _set_quiz_job(job_id, status="failed", stage="AI art failed", error=str(exc)[:500])
+    threading.Thread(target=work, daemon=True).start()
+    return {"job_id": job_id, "status": "running"}
+
+
+@app.post("/api/quiz/creators/{creator_id}/templates/{template_id}/sample", status_code=202)
+def start_quiz_template_sample(creator_id: str, template_id: str, payload: Dict[str, Any] = Body(default={})):
+    t = _creator_template_or_404(creator_id, template_id)
+    fmt = payload.get("format") if payload.get("format") in ("9:16", "16:9", "1:1") else "9:16"
+    key = f"_sample_{template_id}"
+    with QUIZ_JOBS_LOCK:
+        if _quiz_busy(key, "render"):
+            raise HTTPException(status_code=409, detail="A sample video is already rendering for this template")
+        job_id = uuid.uuid4().hex
+        QUIZ_JOBS[job_id] = {"job_id": job_id, "kind": "render", "quiz_id": key, "preview": True, "status": "queued",
+                             "progress": 0, "stage": "Starting renderer", "question": 0,
+                             "total": len(QUIZ_SAMPLE_VIDEO["questions"]), "created_at": time.time()}
+    project = {"id": key, "title": "Sample", "quiz": QUIZ_SAMPLE_VIDEO,
+               "settings": {"template": template_id, "format": fmt, "timing": t["spec"].get("timing") or {}}}
+    try:
+        _launch_quiz_render(job_id, project, True)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Could not start renderer: {exc}")
+    return {"job_id": job_id, "status": "running"}
+
+
+@app.get("/api/quiz/creators/templates/{template_id}/sample")
+def quiz_template_sample_video(template_id: str):
+    if not QUIZ_TPL_ID_RE.match(template_id or ""):
+        raise HTTPException(status_code=404, detail="Sample not found")
+    path = QUIZ_DIR / f"_sample_{template_id}" / "preview.mp4"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Sample not found")
+    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/quiz/templates/{template_id}/thumb")
 def quiz_template_thumb(template_id: str):
+    if template_id.startswith("cx_"):
+        tpl = quiz_creators.load_template(template_id)
+        if tpl is None:
+            raise HTTPException(status_code=404, detail="Template not found")
+        return _quiz_spec_thumb(tpl)
     if template_id not in {t["id"] for t in list_templates()}:
         raise HTTPException(status_code=404, detail="Template not found")
     path = QUIZ_DIR / "_thumbs" / f"{template_id}_v1.jpg"
@@ -3485,12 +3741,14 @@ async def save_quiz_project(payload: Dict[str, Any] = Body(...)):
     raw = payload.get("raw_input") or ""
     if not isinstance(raw, str) or len(raw) > 2_000_000:
         raise HTTPException(status_code=400, detail="raw_input must be text under 2 MB")
+    incoming = payload.get("settings") if isinstance(payload.get("settings"), dict) else {}
+    quiz, incoming = quiz_visuals.merge_ai_visuals(HistoryManager.get_quiz_project(quiz_id) if quiz_id else None, quiz, incoming)
     return HistoryManager.save_quiz_project({
         "id": quiz_id,
         "title": payload.get("title") or (quiz or {}).get("title") or "Untitled quiz",
         "raw_input": raw,
         "quiz": quiz,
-        "settings": normalize_quiz_settings(payload.get("settings")),
+        "settings": normalize_quiz_settings(incoming),
     })
 
 
@@ -3698,6 +3956,89 @@ async def start_quiz_render(quiz_id: str, payload: Dict[str, Any] = Body(default
         job_id = uuid.uuid4().hex
         QUIZ_JOBS[job_id] = {"job_id": job_id, "kind": "render", "quiz_id": quiz_id, "preview": preview, "status": "queued",
                              "progress": 0, "stage": "Starting renderer", "question": 0, "total": len(quiz["questions"]), "created_at": time.time()}
+    if quiz_visuals.any_needed(quiz_visuals.needs(quiz, project["settings"])) and ImageStudio.get().models():
+        threading.Thread(target=_quiz_visuals_then_render, args=(job_id, quiz_id, preview), daemon=True).start()
+        return {"job_id": job_id, "status": "running"}
+    try:
+        _launch_quiz_render(job_id, project, preview)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Could not start renderer: {exc}")
+    return {"job_id": job_id, "status": "running"}
+
+
+def _quiz_job_cancelled(job_id: str) -> bool:
+    with QUIZ_JOBS_LOCK:
+        return (QUIZ_JOBS.get(job_id) or {}).get("status") == "cancelled"
+
+
+def _run_quiz_visuals(job_id: str, quiz_id: str) -> Dict[str, Any]:
+    project = HistoryManager.get_quiz_project(quiz_id)
+    if not project or not project.get("quiz"):
+        return {"errors": ["Quiz project not found"], "generated": []}
+    _set_quiz_job(job_id, status="running", stage="Starting AI image studio", detail="")
+    out = quiz_visuals.fill(
+        project["quiz"], project["settings"], QUIZ_DIR / quiz_id,
+        progress=lambda stage, done, total: _set_quiz_job(job_id, status="running", stage=stage, detail=f"{done} of {total}" if total > 1 else ""),
+        cancelled=lambda: _quiz_job_cancelled(job_id),
+        release_llm=lambda: MultiModelAIEngine.get_instance().release_gpu(),
+    )
+    report = out["report"]
+    if report["changed"]:
+        latest = HistoryManager.get_quiz_project(quiz_id) or project
+        merged_quiz, merged_settings = quiz_visuals.merge_ai_visuals(
+            {"quiz": out["quiz"], "settings": out["settings"]}, latest.get("quiz"), latest.get("settings") or {})
+        HistoryManager.save_quiz_project({**latest, "quiz": merged_quiz, "settings": normalize_quiz_settings(merged_settings)})
+    with QUIZ_JOBS_LOCK:
+        if job_id in QUIZ_JOBS:
+            QUIZ_JOBS[job_id]["visuals"] = {k: report.get(k) for k in ("generated", "skipped", "errors", "models", "planner")}
+    return report
+
+
+def _quiz_visuals_then_render(job_id: str, quiz_id: str, preview: bool):
+    try:
+        report = _run_quiz_visuals(job_id, quiz_id)
+    except Exception as exc:
+        report = {"errors": [f"AI images failed: {exc}"[:240]]}
+    if _quiz_job_cancelled(job_id):
+        return
+    project = HistoryManager.get_quiz_project(quiz_id)
+    if not project:
+        _set_quiz_job(job_id, status="failed", stage="Render failed", error="Quiz project not found")
+        return
+    _set_quiz_job(job_id, stage="Starting renderer", detail="; ".join(report.get("errors") or [])[:300])
+    try:
+        _launch_quiz_render(job_id, project, preview)
+    except OSError as exc:
+        _set_quiz_job(job_id, status="failed", stage="Render failed", error=f"Could not start renderer: {exc}")
+
+
+@app.post("/api/quiz/projects/{quiz_id}/visuals", status_code=202)
+async def start_quiz_visuals(quiz_id: str, payload: Dict[str, Any] = Body(default={})):
+    project = _quiz_project_or_404(quiz_id)
+    if not project.get("quiz") or not project["quiz"].get("questions"):
+        raise HTTPException(status_code=400, detail="Save a quiz with questions first")
+    if not ImageStudio.get().models():
+        raise HTTPException(status_code=503, detail="No local image model is installed")
+    with QUIZ_JOBS_LOCK:
+        if any(j.get("quiz_id") == quiz_id and j["status"] in ("queued", "running") for j in QUIZ_JOBS.values()):
+            raise HTTPException(status_code=409, detail="This quiz is already busy")
+        job_id = uuid.uuid4().hex
+        QUIZ_JOBS[job_id] = {"job_id": job_id, "kind": "visuals", "quiz_id": quiz_id, "status": "queued", "progress": 0,
+                             "stage": "Queued", "created_at": time.time()}
+
+    def work():
+        try:
+            report = _run_quiz_visuals(job_id, quiz_id)
+            _set_quiz_job(job_id, status="completed", stage="Done", progress=100,
+                          result={k: report.get(k) for k in ("generated", "skipped", "errors", "models", "planner")})
+        except Exception as exc:
+            _set_quiz_job(job_id, status="failed", stage="AI images failed", error=str(exc)[:500])
+    threading.Thread(target=work, daemon=True).start()
+    return {"job_id": job_id, "status": "running"}
+
+
+def _launch_quiz_render(job_id: str, project: Dict[str, Any], preview: bool):
+    quiz_id, quiz = project["id"], project["quiz"]
     settings = normalize_quiz_settings(project["settings"])
     split = not preview and settings["split"] == "multiple"
     if preview:
@@ -3714,11 +4055,14 @@ async def start_quiz_render(quiz_id: str, payload: Dict[str, Any] = Body(default
     except OSError as exc:
         job_file.unlink(missing_ok=True)
         _set_quiz_job(job_id, status="failed", error=str(exc))
-        raise HTTPException(status_code=500, detail=f"Could not start renderer: {exc}")
+        raise
     with QUIZ_JOBS_LOCK:
-        QUIZ_JOBS[job_id].update({"status": "running", "_proc": proc, "_spec": job_spec})
+        cancelled = QUIZ_JOBS[job_id]["status"] == "cancelled"
+        if not cancelled:
+            QUIZ_JOBS[job_id].update({"status": "running", "_proc": proc, "_spec": job_spec})
+    if cancelled:
+        kill_quiz_render(proc)
     threading.Thread(target=_watch_quiz_render, args=(job_id, proc, job_spec, job_file), daemon=True).start()
-    return {"job_id": job_id, "status": "running"}
 
 
 @app.get("/api/quiz/jobs/{job_id}")

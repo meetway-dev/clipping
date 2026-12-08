@@ -84,26 +84,32 @@ def render_thumbnail(quiz: Dict[str, Any], settings: Dict[str, Any], assets_dir:
     teaser = comp.render_frame(span[0] + 0.3 if span else 0).convert("RGBA")
 
     st = STYLES.get(norm["thumbnail"].get("style")) or STYLES["viral_yellow"]
-    canvas = comp._background(0).convert("RGBA")
-    if st["mono"]:
-        canvas = ImageOps.grayscale(canvas.convert("RGB")).convert("RGBA")
-    canvas = Image.blend(canvas, Image.new("RGBA", canvas.size, (0, 0, 0, 255)), st["dim"])
-    frame = st["frame"]
-    tw = int(w * (0.6 if portrait else 0.42))
-    small = ImageOps.contain(teaser, (tw, int(h * (0.52 if portrait else 0.74))), Image.LANCZOS)
-    b = max(2, int(8 * s))
-    mask = Image.new("L", small.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, small.width - 1, small.height - 1), int(28 * s), fill=255)
-    small.putalpha(mask)
-    card = Image.new("RGBA", (small.width + 2 * b, small.height + 2 * b), (0, 0, 0, 0))
-    ImageDraw.Draw(card).rounded_rectangle((0, 0, card.width - 1, card.height - 1), int(28 * s) + b, fill=frame + (255,))
-    card.alpha_composite(small, (b, b))
-    if st["tilt"]:
-        card = card.rotate(st["tilt"], expand=True, resample=Image.BICUBIC)
-    glow = make_glow(card, frame, int(30 * s), 0.8)
-    cx, cy = (w * 0.5, h * 0.69) if portrait else (w * 0.74, h * 0.5)
-    for layer in (glow, card):
-        canvas.alpha_composite(layer, (int(cx - layer.width / 2), int(cy - layer.height / 2)))
+    hero = comp.asset(norm.get("thumbnail_image") or "")
+    if hero is not None:
+        canvas = ImageOps.fit(hero.convert("RGB"), (w, h), Image.LANCZOS).convert("RGBA")
+        if st["mono"]:
+            canvas = ImageOps.grayscale(canvas.convert("RGB")).convert("RGBA")
+    else:
+        canvas = comp._background(0).convert("RGBA")
+        if st["mono"]:
+            canvas = ImageOps.grayscale(canvas.convert("RGB")).convert("RGBA")
+        canvas = Image.blend(canvas, Image.new("RGBA", canvas.size, (0, 0, 0, 255)), st["dim"])
+        frame = st["frame"]
+        tw = int(w * (0.6 if portrait else 0.42))
+        small = ImageOps.contain(teaser, (tw, int(h * (0.52 if portrait else 0.74))), Image.LANCZOS)
+        b = max(2, int(8 * s))
+        mask = Image.new("L", small.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, small.width - 1, small.height - 1), int(28 * s), fill=255)
+        small.putalpha(mask)
+        card = Image.new("RGBA", (small.width + 2 * b, small.height + 2 * b), (0, 0, 0, 0))
+        ImageDraw.Draw(card).rounded_rectangle((0, 0, card.width - 1, card.height - 1), int(28 * s) + b, fill=frame + (255,))
+        card.alpha_composite(small, (b, b))
+        if st["tilt"]:
+            card = card.rotate(st["tilt"], expand=True, resample=Image.BICUBIC)
+        glow = make_glow(card, frame, int(30 * s), 0.8)
+        cx, cy = (w * 0.5, h * 0.69) if portrait else (w * 0.74, h * 0.5)
+        for layer in (glow, card):
+            canvas.alpha_composite(layer, (int(cx - layer.width / 2), int(cy - layer.height / 2)))
 
     shade = Image.new("L", (w, h), 0)
     sd = ImageDraw.Draw(shade)

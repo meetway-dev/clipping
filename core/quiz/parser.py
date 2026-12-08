@@ -4,6 +4,7 @@ import unicodedata
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .cleaner import clean_quiz_text
+from .oddone import clean_grid
 
 logger = logging.getLogger("ClipForge.QuizParser")
 
@@ -282,6 +283,19 @@ def validate_quiz(quiz: Dict[str, Any]) -> Dict[str, Any]:
         q["difficulty"] = diff if diff in DIFFICULTIES else ""
         issues: List[str] = []
         status = "valid"
+        if "grid" in q:
+            q["grid"] = clean_grid(q["grid"])
+            q["options"], q["correctAnswer"] = [], None
+            if not q["grid"]:
+                issues.append("The puzzle grid is broken. Delete it and generate again.")
+                status = "invalid"
+            if not q["question"]:
+                issues.append("Question text is missing.")
+                status = "invalid"
+            q["issues"] = issues
+            q["validationStatus"] = status
+            questions.append(q)
+            continue
         ids = [o["id"] for o in q["options"]]
         if not q["question"]:
             issues.append("Question text is missing.")

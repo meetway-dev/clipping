@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from core.config import FFMPEG_PATH
+from core.quiz.oddone import grid_answer
 
 SR = 32000
 
@@ -71,6 +72,8 @@ def narration_lines(quiz: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str,
         ans = next((o for o in q.get("options") or [] if o["id"] == q.get("correctAnswer")), None)
         if v["read_answer"] and ans:
             lines[f"a{i}"] = f"The answer is {ans['id']}. {ans['text']}."
+        elif v["read_answer"] and q.get("grid"):
+            lines[f"a{i}"] = f"There it is! The {q['grid']['odd']}, at {grid_answer(q['grid'])}."
         if v["read_explanation"] and settings["show_explanation"] and (q.get("explanation") or "").strip():
             lines[f"e{i}"] = q["explanation"]
     if settings["timing"]["outro"] > 0:

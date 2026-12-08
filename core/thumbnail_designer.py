@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 from .ai_engine import AIEngineError, MultiModelAIEngine
 from .config import FFMPEG_PATH, TEMP_DIR
+from .image_studio import ImageStudio
 from .visual_style import DARK, YELLOW, legible_fill, readable_ink, rgb_to_hex
 
 # High-impact typography paths with fallbacks
@@ -1244,6 +1245,7 @@ class TikTokThumbnailDesigner:
         if not temp_speaker_frame.is_file():
             reason = frame_meta.get("reason", "No frame was extracted")
             raise RuntimeError(f"Could not extract a thumbnail speaker frame: {reason}")
+        ImageStudio.get().enhance_photo(temp_speaker_frame, long_side=1920)
 
         # 2. Topic-Aware Editorial Headline Copy with Archetype Specialization
         if (

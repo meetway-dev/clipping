@@ -8,6 +8,7 @@ from .templates import (
     GREEN, Ctx, clamp, contain, draw_check, ease_back, ease_in, ease_out, get_template, load_font, make_glow,
     paste, particles, FONT_FILES, font_path_for,
 )
+from .oddone import grid_answer
 from .timeline import (
     build_timeline, countdown_fraction, countdown_value, frame_size, normalize_settings, segment_at,
 )
@@ -65,7 +66,7 @@ def compute_layout(w: int, h: int, n_opts: int, has_image: bool, timer_pos: str 
         cards.append((x + card_w / 2, y + card_h / 2, int(card_w), int(card_h)))
     ew = (sx1 - sx0) * (1.0 if portrait else 0.7)
     eh = sh * (0.32 if portrait else 0.42)
-    return {"header": header, "question": qr, "image": image_box, "cards": cards, "timer": timer, "safe": safe,
+    return {"header": header, "question": qr, "image": image_box, "cards": cards, "timer": timer, "safe": safe, "options": orr,
             "explanation": (int(ew), int(eh)), "portrait": portrait, "s": s}
 
 
@@ -107,10 +108,14 @@ class QuizComposer:
 
     def _background(self, t: float) -> Image.Image:
         if self._bg is None:
-            custom = self.asset(self.settings["background_image"])
+            ai_bg = self.settings["background_image"] == self.settings["ai_visuals"]["generated"].get("background_image")
+            custom = None if ai_bg and getattr(self.tpl, "spec", {}).get("art", {}).get("background") else self.asset(self.settings["background_image"])
             if custom is not None:
                 bg = ImageOps.fit(custom.convert("RGB"), (self.w, self.h), Image.LANCZOS)
-                bg = Image.blend(bg, Image.new("RGB", bg.size, (0, 0, 0)), 0.45)
+                if ai_bg:
+                    bg = Image.blend(self.tpl.background(self.ctx).convert("RGB"), bg, 0.3)
+                else:
+                    bg = Image.blend(bg, Image.new("RGB", bg.size, (0, 0, 0)), 0.45)
             else:
                 bg = self.tpl.background(self.ctx)
             self._bg = bg.convert("RGB")
@@ -155,12 +160,51 @@ class QuizComposer:
         answer = next((o for o in opts if o["id"] == q.get("correctAnswer")), None)
         bw = int((fx1 - fx0) * (0.92 if L["portrait"] else 0.6))
         bh = int(min(fy1 - fy0, 190 * self.ctx.s))
-        data["badge"] = self.tpl.badge(self.ctx, bw, bh, f"{answer['id']}. {answer['text']}" if answer else "")
+        label = f"{answer['id']}. {answer['text']}" if answer else ""
+        if q.get("grid"):
+            self._grid_data(data, q["grid"], L["options"])
+            label = grid_answer(q["grid"])
+        data["badge"] = self.tpl.badge(self.ctx, bw, bh, label)
         if (q.get("explanation") or "").strip():
             data["explanation"] = self.tpl.explanation_panel(self.ctx, *L["explanation"], q["explanation"])
         self._cache = {k: v for k, v in self._cache.items() if not (isinstance(k, tuple) and k[0] == "q" and abs(k[1] - i) > 1)}
         self._cache[key] = data
         return data
+
+    def _grid_data(self, data: Dict[str, Any], g: Dict[str, Any], box):
+        s = self.ctx.s
+        pad = 26 * s
+        cw = (box[2] - box[0] - 2 * pad) / g["cols"]
+        ch = min(cw * 1.3, (box[3] - box[1] - 2 * pad) / g["rows"])
+        cw = min(cw, ch * 1.3)
+        cell = min(cw, ch)
+        pw, ph = int(cw * g["cols"] + 2 * pad), int(ch * g["rows"] + 2 * pad)
+        font = load_font(FONT_FILES["poppins_xb"], max(8, int(cell * 0.78)))
+
+        def paint(hit: bool) -> Image.Image:
+            img = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+            d = ImageDraw.Draw(img)
+            if not hit:
+                d.rounded_rectangle((0, 0, pw - 1, ph - 1), radius=int(30 * s), fill=(255, 255, 255, 246),
+                                    outline=self.tpl.accent + (255,), width=max(2, int(6 * s)))
+            for r in range(g["rows"]):
+                for c in range(g["cols"]):
+                    odd = (r, c) == (g["row"], g["col"])
+                    if hit and not odd:
+                        color = (255, 255, 255, 170)
+                    else:
+                        color = GREEN + (255,) if hit else (28, 28, 38, 255)
+                    d.text((pad + (c + 0.5) * cw, pad + (r + 0.5) * ch), g["odd"] if odd else g["base"], font=font, fill=color, anchor="mm")
+            return img
+
+        data["grid"] = paint(False)
+        data["grid_hit"] = paint(True)
+        size = int(cell * 1.25)
+        ring = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        ImageDraw.Draw(ring).ellipse((size * 0.06, size * 0.06, size * 0.94, size * 0.94), outline=GREEN + (255,), width=max(3, int(cell * 0.09)))
+        data["ring"] = ring
+        data["ring_glow"] = make_glow(ring, GREEN, int(16 * s), 1.8)
+        data["odd_at"] = (pad + (g["col"] + 0.5) * cw - pw / 2, pad + (g["row"] + 0.5) * ch - ph / 2)
 
     def _glow(self, i: int, j: int, img: Image.Image) -> Image.Image:
         key = ("glow", i, j)
@@ -347,6 +391,20 @@ class QuizComposer:
             if revealed and not is_correct and self.settings["dim_incorrect"]:
                 alpha *= 1 - 0.65 * ease_out(rp / 0.3)
             self._put(frame, img, cx + ox, cy + oy, alpha, scale)
+
+        if "grid" in data:
+            gx0, gy0, gx1, gy1 = L["options"]
+            gp = (t - es - ed * 0.35) / 0.5
+            if gp > 0:
+                gcx, gcy = (gx0 + gx1) / 2 + enter_dx, (gy0 + gy1) / 2
+                ga2, gsc = clamp(gp * 2), 0.9 + 0.1 * ease_out(gp)
+                self._put(frame, data["grid"], gcx, gcy, ga2, gsc)
+                if revealed:
+                    self._put(frame, data["grid_hit"], gcx, gcy, ga2 * ease_out(rp / 0.3), gsc)
+                    ox, oy = data["odd_at"]
+                    rsc = 2.2 - 1.2 * ease_out(rp / 0.4) + 0.06 * math.sin(rp * 5)
+                    self._put(frame, data["ring_glow"], gcx + ox * gsc, gcy + oy * gsc, clamp(rp / 0.3) * (0.6 + 0.4 * math.sin(rp * 4) ** 2), rsc)
+                    self._put(frame, data["ring"], gcx + ox * gsc, gcy + oy * gsc, clamp(rp / 0.25), rsc)
 
         fx0, fy0, fx1, fy1 = L["timer"]
         cs, ce = P["countdown"]

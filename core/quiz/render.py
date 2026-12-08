@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from core.config import BASE_DIR, FFMPEG_PATH
+from core.quiz.oddone import clean_grid
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PREVIEW_SHORT_SIDE = 480
@@ -26,10 +27,17 @@ def emit(event: str, **data: Any) -> None:
     print(json.dumps({"event": event, **data}), flush=True)
 
 
+def _broken(q: Dict[str, Any]) -> bool:
+    if not (q.get("question") or "").strip():
+        return True
+    if "grid" in q:
+        return clean_grid(q["grid"]) is None
+    return (not q.get("correctAnswer") or q.get("correctAnswer") not in [o.get("id") for o in q.get("options") or []]
+            or len(q.get("options") or []) < 2)
+
+
 def missing_answers(quiz: Dict[str, Any]) -> List[int]:
-    return [i + 1 for i, q in enumerate(quiz.get("questions") or [])
-            if not q.get("correctAnswer") or q.get("correctAnswer") not in [o.get("id") for o in q.get("options") or []]
-            or not (q.get("question") or "").strip() or len(q.get("options") or []) < 2]
+    return [i + 1 for i, q in enumerate(quiz.get("questions") or []) if _broken(q)]
 
 
 def preview_size(w: int, h: int) -> tuple:
