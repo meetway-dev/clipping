@@ -67,6 +67,7 @@ class OllamaManager:
         model: Optional[str] = None,
         timeout: float = 30.0,
         json_mode: bool = False,
+        task: str = "copywriting",
     ) -> Optional[str]:
         try:
             result = self.engine.generate_text(
@@ -75,6 +76,7 @@ class OllamaManager:
                 model=model,
                 timeout=timeout,
                 json_mode=json_mode,
+                task=task,
             )
             self._request_state.last_generation = result
             return result["text"]
@@ -157,6 +159,7 @@ class OllamaManager:
             system_prompt="You are a JSON-only API that summarizes full videos into clear topic briefs.",
             timeout=45.0,
             json_mode=True,
+            task="analysis",
         )
 
         if llm_resp:
@@ -413,15 +416,16 @@ class OllamaManager:
             "You are an elite short-form video editor writing the single top-of-video caption that sits above a 9:16 short.\n"
             "Read the COMPLETE clip transcript below before writing. Track the speaker's actual point, "
             "specific examples, mechanisms, numbers, cause-and-effect, and contrasts.\n"
-            "Write 6 distinct top-of-video captions. Each caption is a TITLE, not a summary: it must be short enough "
-            "to read in about one second while scrolling. Hard limits: 3-8 words, at most 50 characters. "
-            "It must name the concrete subject and imply a payoff, so a viewer instantly knows what the clip is about. "
-            "Prefer a specific claim over a vague topic label. No colon-and-explanation paragraphs, no full sentences "
-            "with commas, no periods at the end. Natural mixed-case, no all-caps shouting, no emojis, quotes, or hashtags. "
+            "Write 6 distinct top-of-video captions in the style of top TikTok creators. Each caption is a scroll-stopping "
+            "TITLE, not a summary: it must be short enough to read in about one second. Hard limits: 4-9 words, at most 56 characters. "
+            "Use one proven pattern per caption: a curiosity gap (the answer is in the clip), a bold specific claim, "
+            "a number or stake from the transcript, a direct 'you' question, or a surprising contrast. "
+            "It must name the concrete subject so a viewer instantly knows what the clip is about. "
+            "No colon-and-explanation paragraphs, no commas, no periods at the end. Natural mixed-case, no emojis, quotes, or hashtags. "
             "Do not invent facts, numbers, outcomes, advice, or claims absent from the transcript.\n\n"
             f"Full video context: {clean_context or clean_topic or 'Podcast episode'}\n"
             f"Clip draft topic: {clean_topic or 'Highlight'}\n"
-            f"Clip opening line: {clean_hook or 'N/A'}\n"
+            f"Editor draft hook: {clean_hook or 'N/A'}\n"
             f"Full clip transcript:\n{clean_transcript}\n\n"
             "Return ONLY a JSON object with this exact schema:\n"
             "{\n"
@@ -690,7 +694,7 @@ Respond with ONLY a raw JSON object matching this schema:
                     if any(w in ins_l for w in ["mrbeast", "hype", "energy", "fast"]):
                         suggested_style = "hype"
                     elif any(w in ins_l for w in ["cyber", "neon", "glow", "tech"]):
-                        suggested_style = "cyber"
+                        suggested_style = "neon_glow"
                     elif any(w in ins_l for w in ["clean", "amber", "editorial", "minimal"]):
                         suggested_style = "clean"
 
@@ -723,7 +727,7 @@ Respond with ONLY a raw JSON object matching this schema:
         if any(w in ins_lower for w in ["mrbeast", "hype", "energy", "fast"]):
             suggested_style = "hype"
         elif any(w in ins_lower for w in ["cyber", "neon", "glow", "tech"]):
-            suggested_style = "cyber"
+            suggested_style = "neon_glow"
         elif any(w in ins_lower for w in ["clean", "amber", "editorial", "minimal"]):
             suggested_style = "clean"
 

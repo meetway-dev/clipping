@@ -13,6 +13,8 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 from .ai_engine import AIEngineError, MultiModelAIEngine
 from .config import FFMPEG_PATH, TEMP_DIR
+from .image_studio import ImageStudio
+from .visual_style import DARK, YELLOW, legible_fill, readable_ink, rgb_to_hex
 
 # High-impact typography paths with fallbacks
 FONT_IMPACT = "C:/Windows/Fonts/impact.ttf"
@@ -858,6 +860,7 @@ class TikTokThumbnailDesigner:
                 prompt,
                 system_prompt="You write accurate, minimal social video cover copy. Never invent facts.",
                 role="primary",
+                task="copywriting",
                 timeout=90.0,
             )
             if not isinstance(parsed, dict):
@@ -1194,8 +1197,9 @@ class TikTokThumbnailDesigner:
         timestamp_sec: float = 1.2,
         copy_data: Optional[Dict[str, Any]] = None,
         style: str = "editorial_premium",
-        accent_color: str = "#FFE600",
-        archetype: str = "curiosity"
+        accent_color: Optional[str] = None,
+        archetype: str = "curiosity",
+        frame_window_sec: float = 45.0
     ) -> Path:
         """
         Creates the Universal Premium AI Podcast Thumbnail (1080x1920):
@@ -1223,7 +1227,7 @@ class TikTokThumbnailDesigner:
             video_path=str(sample_vid),
             output_frame_path=str(temp_speaker_frame),
             start_sec=max(0.0, timestamp_sec - 1.0),
-            duration=45.0,
+            duration=frame_window_sec,
             crop_filter=crop_filter
         )
         if (
@@ -1241,6 +1245,7 @@ class TikTokThumbnailDesigner:
         if not temp_speaker_frame.is_file():
             reason = frame_meta.get("reason", "No frame was extracted")
             raise RuntimeError(f"Could not extract a thumbnail speaker frame: {reason}")
+        ImageStudio.get().enhance_photo(temp_speaker_frame, long_side=1920)
 
         # 2. Topic-Aware Editorial Headline Copy with Archetype Specialization
         if (
@@ -1260,7 +1265,10 @@ class TikTokThumbnailDesigner:
 
         # 3. Detect Genre for Procedural Scientific / Technical Backdrop
         genre = TopicAwareBackdrop.detect_topic_genre(topic=topic, transcript=transcript)
-        accent_color = copy_data.get("accent_color") or accent_color
+        if not accent_color:
+            ai_accent = str(copy_data.get("accent_color") or "").upper()
+            accent_color = ai_accent if ai_accent == cls.ACCENT_COLORS["red"] else rgb_to_hex(YELLOW)
+        accent_color = rgb_to_hex(legible_fill(accent_color, DARK, YELLOW))
 
         # Detect visual concept if not already present in copy_data
         if not copy_data.get("visual_concept"):
@@ -1277,7 +1285,17 @@ class TikTokThumbnailDesigner:
                 copy_data["pill_badge"] = concept_info.get("pill_badge", "ATTENTION")
 
         # 4. Render Master Composition (Top Infographic vs Viral Split vs Editorial Master)
-        if style in ("editorial_premium", "editorial_dark", "classic_editorial"):
+        if style in ("clean_bold", "clean_box", "clean_dark"):
+            cover_words, cover_highlight = cls._clean_cover_headline(copy_data, title=title, hook=hook)
+            cls._render_clean_cover_composition(
+                base_frame_path=str(temp_speaker_frame),
+                output_path=str(out_p),
+                words=cover_words,
+                highlight=cover_highlight,
+                frame_meta=frame_meta,
+                variant=style,
+            )
+        elif style in ("editorial_premium", "editorial_dark", "classic_editorial"):
             cls._render_editorial_master_composition(
                 base_frame_path=str(temp_speaker_frame),
                 output_path=str(out_p),
@@ -1475,9 +1493,7 @@ class TikTokThumbnailDesigner:
             tw = bbox[2] - bbox[0]
             th = bbox[3] - bbox[1]
 
-        tx = bx + (bw - tw) // 2
-        ty = by + (bh - th) // 2 - 4
-        draw.text((tx, ty), text, fill=text_c, font=f_ban)
+        draw.text((bx + bw // 2, by + bh // 2), text, fill=(*readable_ink(fill_c[:3]), 255), font=f_ban, anchor="mm")
 
     @classmethod
     def _render_diagonal_headline(
@@ -2583,6 +2599,166 @@ class TikTokThumbnailDesigner:
         cls._draw_curved_red_arrow(canvas, start=(cx - 140, cy - 140), end=(cx - 20, cy - 20), control=(cx - 120, cy - 40), width=18)
 
     @classmethod
+    def _clean_cover_headline(
+        cls,
+        copy_data: Dict[str, Any],
+        title: str = "",
+        hook: str = "",
+    ) -> Tuple[List[str], set]:
+        filler = {"THE REAL STORY", "WHAT MATTERS", "INSIGHT", "KEY INSIGHT", "WATCH THIS", "PODCAST CLIP"}
+        data = copy_data or {}
+        white = " ".join(str(data.get("headline_white") or "").split())
+        main = " ".join(str(data.get("headline_yellow_1") or "").split())
+        ai_made = data.get("generation_source") in ("gemini", "ollama", "groq", "openrouter")
+        words: List[str] = []
+        highlight: set = set()
+        if ai_made and main and white.upper() not in filler and main.upper() not in filler:
+            if len(white.split()) + len(main.split()) <= 6:
+                words = white.split() + main.split()
+                highlight = set(range(len(white.split()), len(words)))
+            elif len(main.split()) >= 2:
+                words = main.split()
+                from .subtitles import SubtitleGenerator
+                pick = SubtitleGenerator._pick_highlight_word(words)
+                highlight = {pick} if pick >= 0 else set()
+        if len(words) < 3:
+            source = " ".join(str(title or hook or "").split())
+            source = re.sub(r"[\"“”#]", "", source).strip(" .,:;-")
+            words = source.split()[:9]
+            from .subtitles import SubtitleGenerator
+            pick = SubtitleGenerator._pick_highlight_word(words)
+            highlight = {pick} if pick >= 0 else set()
+        if len(highlight) > 3:
+            keep = sorted(highlight, key=lambda i: -len(words[i]))[:2]
+            highlight = set(keep)
+        return words, highlight
+
+    COVER_VARIANTS = (
+        ("thumb_1", "clean_bold", "curiosity", 0.2),
+        ("thumb_2", "clean_box", "warning", 0.45),
+        ("thumb_3", "clean_dark", "formula", 0.7),
+    )
+
+    @staticmethod
+    def cover_titles(primary: str, hook: str = "", candidates: Optional[List[Any]] = None) -> List[str]:
+        pool = [primary]
+        for item in candidates or []:
+            pool.append(item.get("hook") or item.get("text") if isinstance(item, dict) else item)
+        pool.append(hook)
+        seen, titles = set(), []
+        for text in pool:
+            text = " ".join(str(text or "").split())
+            if text and text.lower() not in seen:
+                seen.add(text.lower())
+                titles.append(text)
+        titles = titles or ["Podcast highlight"]
+        return [titles[i % len(titles)] for i in range(3)]
+
+    @classmethod
+    def _render_clean_cover_composition(
+        cls,
+        base_frame_path: str,
+        output_path: str,
+        words: List[str],
+        highlight: set,
+        frame_meta: Dict[str, Any],
+        variant: str = "clean_bold",
+    ) -> None:
+        from PIL import ImageEnhance
+        from .config import FONTS_DIR
+        W, H = 1080, 1920
+        base = cls._load_speaker_portrait(base_frame_path, frame_meta, W, H, face_target_ratio=0.5).convert("RGB")
+        base = ImageEnhance.Contrast(base).enhance(1.06)
+        base = ImageEnhance.Color(base).enhance(1.1)
+        canvas = base.convert("RGBA")
+
+        is_box = variant in ("clean_box", "clean_dark")
+        is_dark = variant == "clean_dark"
+        font_file = FONTS_DIR / ("Poppins-ExtraBold.ttf" if is_box else "Anton-Regular.ttf")
+        tokens = [w.upper() for w in words] if not is_box else list(words)
+        max_w = 940 if is_box else 960
+        sizes = (132, 120, 110, 100, 90, 80) if is_box else (210, 190, 172, 156, 140, 124, 110)
+        lines: List[List[int]] = []
+        font = None
+        for size in sizes:
+            font = get_font(str(font_file), size)
+            lines = [[]]
+            for idx, tok in enumerate(tokens):
+                trial = " ".join(tokens[i] for i in lines[-1] + [idx])
+                if lines[-1] and font.getlength(trial) > max_w:
+                    lines.append([idx])
+                else:
+                    lines[-1].append(idx)
+            if len(lines) <= 3 and all(font.getlength(" ".join(tokens[i] for i in ln)) <= max_w for ln in lines):
+                break
+        ascent, descent = font.getmetrics()
+        line_h = int((ascent + descent) * (1.02 if is_box else 0.92))
+        block_h = line_h * len(lines)
+        top_y = 1180 if is_dark else 330
+        face = frame_meta.get("best_face") if isinstance(frame_meta, dict) else None
+        if isinstance(face, dict) and not frame_meta.get("is_dual"):
+            try:
+                raw_w, raw_h = Image.open(base_frame_path).size
+                scale = max(W / float(raw_w), H / float(raw_h))
+                crop_y = (int(round(raw_h * scale)) - H) // 2
+                face_top = float(face.get("y", 0)) * scale - crop_y
+                face_bottom = (float(face.get("y", 0)) + float(face.get("h", 0))) * scale - crop_y
+                if face_top < top_y + block_h + 40 and face_bottom > top_y - 40:
+                    above = face_top - 60 - block_h
+                    below = face_bottom + 70
+                    if above >= 240:
+                        top_y = int(above)
+                    elif below + block_h <= 1680:
+                        top_y = int(below)
+            except Exception:
+                pass
+
+        if not is_box:
+            shade = Image.new("L", (1, H), 0)
+            center = top_y + block_h / 2.0
+            reach = block_h / 2.0 + 280
+            for y in range(H):
+                ratio = 1.0 - abs(y - center) / reach
+                if ratio > 0:
+                    shade.putpixel((0, y), int(165 * min(1.0, ratio * 1.6)))
+            shade = shade.resize((W, H))
+            dark = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+            dark.putalpha(shade)
+            canvas = Image.alpha_composite(canvas, dark)
+
+        accent = (254, 44, 85) if is_box and not is_dark else (255, 221, 0)
+        text_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        shadow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(text_layer)
+        sdraw = ImageDraw.Draw(shadow_layer)
+        space_w = font.getlength(" ")
+        for li, line in enumerate(lines):
+            line_text = " ".join(tokens[i] for i in line)
+            line_w = font.getlength(line_text)
+            x = (W - line_w) / 2.0
+            y = top_y + li * line_h
+            if is_box:
+                pad_x, pad_y = 34, 14
+                box = (x - pad_x, y - pad_y + descent * 0.25, x + line_w + pad_x, y + line_h + pad_y - descent * 0.35)
+                sdraw.rounded_rectangle((box[0], box[1] + 10, box[2], box[3] + 10), radius=26, fill=(0, 0, 0, 110))
+                draw.rounded_rectangle(box, radius=26, fill=(14, 14, 14, 228) if is_dark else (255, 255, 255, 255))
+            for i in line:
+                tok = tokens[i]
+                if is_box:
+                    fill = accent if i in highlight else ((255, 255, 255) if is_dark else (17, 17, 17))
+                    draw.text((x, y), tok, font=font, fill=fill)
+                else:
+                    fill = accent if i in highlight else (255, 255, 255)
+                    sdraw.text((x + 6, y + 12), tok, font=font, fill=(0, 0, 0, 200), stroke_width=12, stroke_fill=(0, 0, 0, 200))
+                    draw.text((x, y), tok, font=font, fill=fill, stroke_width=9, stroke_fill=(0, 0, 0))
+                x += font.getlength(tok) + space_w
+        shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(10))
+        canvas = Image.alpha_composite(canvas, shadow_layer)
+        canvas = Image.alpha_composite(canvas, text_layer)
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        canvas.convert("RGB").save(output_path, "JPEG", quality=93, optimize=True)
+
+    @classmethod
     def _render_takeaway_card_composition(
         cls,
         base_frame_path: str,
@@ -2682,8 +2858,8 @@ class TikTokThumbnailDesigner:
             draw.rounded_rectangle(
                 [76, row_y, width - 76, row_y + 86],
                 radius=17,
-                fill=(255, 255, 255, 13),
-                outline=(255, 255, 255, 34),
+                fill=(22, 25, 31, 240),
+                outline=(58, 62, 70, 240),
                 width=1,
             )
             draw.ellipse(
@@ -2736,11 +2912,20 @@ class TikTokThumbnailDesigner:
         canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
         canvas.paste(speaker_img, (0, 0))
 
-        # Moody Dark Studio Vignette Gradient at the top (Y=0..520) for text legibility
+        hw = str(copy_data.get("headline_white") or copy_data.get("headline_1") or "THE ONLY").strip().upper()
+        hy1 = str(copy_data.get("headline_yellow_1") or copy_data.get("headline_2") or "CARDIO YOU NEED!").strip().upper()
+        font_hl, lines = cls._fit_wrapped_lines(f"{hw} {hy1}", max_w=920, base_size=150, min_size=78, max_lines=3)
+        font_size = font_hl.size
+        line_spacing = int(font_size * 1.06)
+        y_top = 135
+        block_bottom = y_top + line_spacing * len(lines) + 30
+
+        # Scrim sized to the headline block so text never sits on raw bright footage
         grad_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         d_grad = ImageDraw.Draw(grad_layer)
-        for y in range(540):
-            alpha = int(165 * (1.0 - (y / 540.0) ** 1.3))
+        fade = 240
+        for y in range(block_bottom + fade):
+            alpha = 205 if y <= block_bottom else int(205 * (1.0 - (y - block_bottom) / fade) ** 1.4)
             d_grad.line([(0, y), (W, y)], fill=(0, 0, 0, alpha))
         # Subtle bottom vignette
         for y in range(1400, H):
@@ -2749,56 +2934,33 @@ class TikTokThumbnailDesigner:
             d_grad.line([(0, y), (W, y)], fill=(0, 0, 0, alpha))
         canvas = Image.alpha_composite(canvas, grad_layer)
 
-        # 2. Hero Punchy Headline at the TOP (Y=120..500)
+        # 2. Hero headline: white lead words, accent payoff words, centred and width-safe
         draw_text = ImageDraw.Draw(canvas)
-        hw = str(copy_data.get("headline_white") or copy_data.get("headline_1") or "THE ONLY").strip().upper()
-        hy1 = str(copy_data.get("headline_yellow_1") or copy_data.get("headline_2") or "CARDIO YOU NEED!").strip().upper()
-
-        combined = f"{hw} {hy1}".split()
-        if len(combined) <= 3:
-            lines = [hw, hy1]
-        elif len(combined) == 4:
-            lines = [f"{combined[0]} {combined[1]}", f"{combined[2]} {combined[3]}"]
-        elif len(combined) == 5:
-            lines = [f"{combined[0]} {combined[1]}", combined[2], f"{combined[3]} {combined[4]}"]
-        else:
-            lines = [" ".join(combined[:3]), " ".join(combined[3:])]
-
-        font_size = 145 if len(lines) <= 2 else 125
-        font_hl = get_font(FONT_IMPACT, font_size)
-
-        # Check line widths
-        max_lw = max(font_hl.getbbox(ln)[2] - font_hl.getbbox(ln)[0] for ln in lines)
-        if max_lw > 940:
-            font_size = max(85, int(font_size * (940.0 / float(max_lw))))
-            font_hl = get_font(FONT_IMPACT, font_size)
-
-        y_cursor = 135
-        line_spacing = int(font_size * 1.05)
-        for idx, line in enumerate(lines):
-            bbox = font_hl.getbbox(line)
-            lw = bbox[2] - bbox[0]
-            lx = (W - lw) // 2
-
-            # Color assignment: Line 1 white, Line 2 electric yellow/accent, Line 3 yellow/white
-            if idx == 0:
-                col = (255, 255, 255, 255)
-            elif idx == 1:
-                col = (*accent_rgb, 255) if accent_rgb != (255, 255, 255) else (255, 230, 0, 255)
-            else:
-                col = (*accent_rgb, 255)
-
-            cls._draw_heavy_stroked_text(
-                draw=draw_text,
-                x=lx,
-                y=y_cursor,
-                text=line,
-                font=font_hl,
-                fill_color=col,
-                stroke_color=(0, 0, 0, 255),
-                stroke_width=11,
-                shadow_offset=(8, 8)
-            )
+        white_words = len(hw.split())
+        accent_fill = (*(accent_rgb if accent_rgb != (255, 255, 255) else YELLOW), 255)
+        stroke = max(6, int(font_size * 0.075))
+        space_w = font_hl.getlength(" ")
+        word_idx = 0
+        y_cursor = y_top
+        for line in lines:
+            words = line.split()
+            lw = sum(font_hl.getlength(w) for w in words) + space_w * (len(words) - 1)
+            x = (W - lw) / 2
+            for word in words:
+                col = (255, 255, 255, 255) if word_idx < white_words else accent_fill
+                cls._draw_heavy_stroked_text(
+                    draw=draw_text,
+                    x=int(x),
+                    y=y_cursor,
+                    text=word,
+                    font=font_hl,
+                    fill_color=col,
+                    stroke_color=(0, 0, 0, 255),
+                    stroke_width=stroke,
+                    shadow_offset=(stroke - 3, stroke - 3)
+                )
+                x += font_hl.getlength(word) + space_w
+                word_idx += 1
             y_cursor += line_spacing
 
         # 3. Procedural Infographic Graphic Overlay (Middle Section)

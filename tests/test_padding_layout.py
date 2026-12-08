@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 import numpy as np
 import cv2
@@ -10,7 +11,8 @@ class TestPaddingAndCameraLayouts(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # Create a synthetic 16:9 test video (1920x1080, 3 seconds) with two circular "faces"
-        cls.test_video_path = TEMP_DIR / "test_synth_podcast_16_9.mp4"
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.test_video_path = Path(cls._tmp.name) / "test_synth_podcast_16_9.mp4"
         cls.test_video_path.parent.mkdir(parents=True, exist_ok=True)
         
         fourcc = cv2.VideoWriter_fourcc(*"mp4v")

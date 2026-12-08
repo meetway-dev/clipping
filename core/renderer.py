@@ -5,6 +5,7 @@ from typing import Dict, Any, Optional, Callable
 from .config import FFMPEG_PATH, OUTPUTS_DIR, TEMP_DIR
 from .bgm_manager import BGMManager
 from .audio_enhancer import MediaEnhancer
+from .subtitles import SubtitleGenerator
 
 class VideoRenderer:
     """
@@ -109,8 +110,8 @@ class VideoRenderer:
         # 3. Subtitles (.ass)
         safe_ass = None
         if ass_subtitle_path and Path(ass_subtitle_path).exists():
-            safe_ass = Path(ass_subtitle_path).resolve().as_posix().replace(":", r"\:")
-            post_vf_parts.append(f"ass='{safe_ass}'")
+            safe_ass = Path(ass_subtitle_path).resolve().as_posix()
+            post_vf_parts.append(SubtitleGenerator.ass_filter(ass_subtitle_path))
 
         # 4. Progress bar
         if progress_bar_color and progress_bar_color.lower() != "none":

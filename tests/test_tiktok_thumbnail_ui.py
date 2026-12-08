@@ -7,19 +7,28 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
 from core.thumbnail_designer import TikTokThumbnailDesigner
-from core.config import OUTPUTS_DIR
+import subprocess
+from core import config
+from core.config import FFMPEG_PATH
 from fastapi.testclient import TestClient
 from app import app
 
+
+def _sample_video() -> Path:
+    path = config.OUTPUTS_DIR / "sample_clip.mp4"
+    if not path.exists():
+        subprocess.run(
+            [FFMPEG_PATH, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=25:duration=4",
+             "-pix_fmt", "yuv420p", str(path)],
+            check=True,
+        )
+    return path
+
+
 def test_styles_and_archetypes():
     print("Testing TikTok Thumbnail Designer styles & archetypes...")
-    vid_candidates = list(OUTPUTS_DIR.glob("*.mp4"))
-    if not vid_candidates:
-        # Fallback to temp dir
-        from core.config import TEMP_DIR
-        vid_candidates = list(TEMP_DIR.glob("*.mp4"))
-    assert vid_candidates, "At least one sample MP4 must exist for testing"
-    vid_path = vid_candidates[0]
+    OUTPUTS_DIR = config.OUTPUTS_DIR
+    vid_path = _sample_video()
 
     styles = ["hormozi", "tiktok_native", "podcast_authority", "red_alert"]
     archetypes = ["curiosity", "warning", "formula", "callout"]
@@ -59,8 +68,19 @@ def test_api_endpoints():
     print("Testing FastAPI Thumbnail endpoints...")
     client = TestClient(app)
     from core.history_manager import HistoryManager
-    projects = HistoryManager.get_all_projects()
-    clip_id = projects[0]['clips'][0]['id'] if (projects and projects[0].get('clips')) else "test_clip_1"
+    video = _sample_video()
+    clip_id = "thumb_ui_clip"
+    HistoryManager.save_project_with_clips(
+        project_id="thumb_ui_proj",
+        title="Thumbnail UI",
+        source_type="upload",
+        source_identifier=video.name,
+        thumbnail_url="",
+        duration=4.0,
+        clips=[{"id": clip_id, "filename": video.name, "title": "Deep work", "topic": "Deep work",
+                "hook": "Stop wasting hours", "duration": 4.0, "start": 0, "end": 4,
+                "full_transcript": "Deep work beats busy work."}],
+    )
 
     # 1. Generate viral hook options
     r1 = client.post(f"/api/clips/{clip_id}/thumbnail/generate-hooks", json={

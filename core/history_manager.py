@@ -69,6 +69,19 @@ class HistoryManager:
             )
             """)
 
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS quiz_projects (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                raw_input TEXT DEFAULT '',
+                quiz_json TEXT DEFAULT '',
+                settings_json TEXT DEFAULT '',
+                exports_json TEXT DEFAULT '',
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            )
+            """)
+
             # Safe column additions if existing DB
             for alter_sql in [
                 "ALTER TABLE projects ADD COLUMN source_video TEXT DEFAULT ''",
@@ -598,6 +611,87 @@ class HistoryManager:
             )
             conn.commit()
             return cursor.rowcount > 0
+
+    @classmethod
+    def _quiz_row(cls, row: sqlite3.Row) -> Dict[str, Any]:
+        def load(value, default):
+            try:
+                return json.loads(value) if value else default
+            except (TypeError, ValueError):
+                return default
+        return {
+            "id": row["id"],
+            "title": row["title"],
+            "raw_input": row["raw_input"] or "",
+            "quiz": load(row["quiz_json"], None),
+            "settings": load(row["settings_json"], {}),
+            "exports": load(row["exports_json"], []),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    @classmethod
+    def save_quiz_project(cls, data: Dict[str, Any]) -> Dict[str, Any]:
+        cls.init_db()
+        now = time.time()
+        quiz_id = str(data.get("id") or uuid.uuid4().hex)
+        title = str(data.get("title") or "Untitled quiz").strip()[:200] or "Untitled quiz"
+        with cls._get_connection() as conn:
+            existing = conn.execute("SELECT created_at, exports_json FROM quiz_projects WHERE id = ?", (quiz_id,)).fetchone()
+            exports = data.get("exports")
+            exports_json = json.dumps(exports, ensure_ascii=False) if isinstance(exports, list) else (existing["exports_json"] if existing else "[]")
+            conn.execute("""
+            INSERT OR REPLACE INTO quiz_projects (id, title, raw_input, quiz_json, settings_json, exports_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                quiz_id, title, str(data.get("raw_input") or ""),
+                json.dumps(data.get("quiz"), ensure_ascii=False) if data.get("quiz") is not None else "",
+                json.dumps(data.get("settings") or {}, ensure_ascii=False),
+                exports_json,
+                existing["created_at"] if existing else now, now,
+            ))
+            conn.commit()
+        return cls.get_quiz_project(quiz_id)
+
+    @classmethod
+    def get_quiz_project(cls, quiz_id: str) -> Optional[Dict[str, Any]]:
+        cls.init_db()
+        with cls._get_connection() as conn:
+            row = conn.execute("SELECT * FROM quiz_projects WHERE id = ?", (quiz_id,)).fetchone()
+        return cls._quiz_row(row) if row else None
+
+    @classmethod
+    def list_quiz_projects(cls) -> List[Dict[str, Any]]:
+        cls.init_db()
+        with cls._get_connection() as conn:
+            rows = conn.execute("SELECT * FROM quiz_projects ORDER BY updated_at DESC").fetchall()
+        out = []
+        for row in rows:
+            item = cls._quiz_row(row)
+            questions = (item["quiz"] or {}).get("questions") or []
+            out.append({k: item[k] for k in ("id", "title", "created_at", "updated_at")} | {
+                "question_count": len(questions), "export_count": len(item["exports"])
+            })
+        return out
+
+    @classmethod
+    def add_quiz_export(cls, quiz_id: str, export: Dict[str, Any]) -> bool:
+        project = cls.get_quiz_project(quiz_id)
+        if not project:
+            return False
+        exports = (project["exports"] + [export])[-20:]
+        with cls._get_connection() as conn:
+            conn.execute("UPDATE quiz_projects SET exports_json = ? WHERE id = ?", (json.dumps(exports, ensure_ascii=False), quiz_id))
+            conn.commit()
+        return True
+
+    @classmethod
+    def delete_quiz_project(cls, quiz_id: str) -> bool:
+        cls.init_db()
+        with cls._get_connection() as conn:
+            cur = conn.execute("DELETE FROM quiz_projects WHERE id = ?", (quiz_id,))
+            conn.commit()
+            return cur.rowcount > 0
 
     @classmethod
     def replace_project_clips(cls, project_id: str, new_clips: List[Dict[str, Any]]) -> bool:

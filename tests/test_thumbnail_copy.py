@@ -417,3 +417,46 @@ def test_regenerate_endpoint_generates_local_ai_copy_when_fields_are_empty(monke
     assert captured["copy_data"]["model"] == "qwen3.5:4b"
     assert captured["copy_data"]["headline_white"] == "WHY CONSISTENCY MATTERS"
     assert captured["copy_data"]["headline_yellow_1"] == "MARATHON TRAINING"
+
+
+def test_clean_covers_render_without_filler_labels(monkeypatch, tmp_path):
+    def fake_extract(_cls, video_path, output_frame_path, **_kwargs):
+        frame = np.full((1920, 1080, 3), 90, dtype=np.uint8)
+        Image.fromarray(frame).save(output_frame_path)
+        return {"success": True, "is_dual": False, "best_face": {"x": 400, "y": 600, "w": 300, "h": 360, "cx": 550}}
+
+    monkeypatch.setattr(SmartFrameSelector, "select_best_speaker_frame", classmethod(fake_extract))
+    copy_data = {
+        "archetype": "curiosity",
+        "exact_topic": "MARATHON TRAINING",
+        "headline_white": "THE REAL STORY",
+        "headline_yellow_1": "WHAT MATTERS",
+        "generation_source": "fallback",
+    }
+    words, highlight = TikTokThumbnailDesigner._clean_cover_headline(copy_data, title="Why easy runs make you faster")
+    assert words == ["Why", "easy", "runs", "make", "you", "faster"]
+    assert len(highlight) == 1
+    outputs = []
+    for style in ("clean_bold", "clean_box", "clean_dark"):
+        out = tmp_path / f"{style}.jpg"
+        TikTokThumbnailDesigner.create_tiktok_thumbnail(
+            video_path="unused.mp4",
+            output_jpg_path=str(out),
+            topic="Marathon training",
+            title="Why easy runs make you faster",
+            transcript="Easy runs build your aerobic base.",
+            copy_data=copy_data,
+            style=style,
+        )
+        outputs.append(np.asarray(Image.open(out).convert("RGB")))
+    assert all(image.shape == (1920, 1080, 3) for image in outputs)
+    assert not np.array_equal(outputs[0], outputs[1])
+    assert not np.array_equal(outputs[1], outputs[2])
+
+
+def test_cover_titles_give_each_cover_its_own_text():
+    titles = TikTokThumbnailDesigner.cover_titles(
+        "Easy runs build speed", "You are running too hard", [{"hook": "Easy runs build speed"}, {"hook": "Slow miles win races"}]
+    )
+    assert titles == ["Easy runs build speed", "Slow miles win races", "You are running too hard"]
+    assert len(set(TikTokThumbnailDesigner.cover_titles("Only one"))) == 1
