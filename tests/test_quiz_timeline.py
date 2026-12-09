@@ -135,3 +135,20 @@ def test_split_swaps_default_copy_but_keeps_custom_text():
     assert normalize_settings({**one, "split": "single"})["outro_title"] == "HOW MANY DID YOU GET RIGHT?"
     assert normalize_settings({**one, "format": "16:9"})["outro_subtitle"] == "Comment your score below!"
     assert normalize_settings({"split": "multiple", "outro_title": "My own"})["outro_title"] == "My own"
+
+
+def test_ticks_follow_fractional_countdown():
+    s = normalize_settings({"timing": {"countdown": 4.5}})
+    tl = build_timeline(QUIZ, s)
+    seg = tl["segments"][1]
+    cs, ce = seg["phases"]["countdown"]
+    ticks = [round(e[0] - cs, 3) for e in audio_events(tl, s, {}) if e[1].startswith("sfx:tick") and seg["start"] <= e[0] < seg["end"]]
+    assert ticks == [0, 0.5, 1.5, 2.5, 3.5]
+
+
+def test_narration_varies_and_follows_voice_language():
+    s = normalize_settings({"voice": {"enabled": True, "voice": "kokoro:ef_dora"}})
+    lines = narration_lines(QUIZ, s)
+    assert lines["q0"].startswith("Pregunta 1.") and lines["a0"].startswith("La respuesta es B")
+    en = narration_lines(QUIZ, normalize_settings({"voice": {"enabled": True}}))
+    assert en["a0"] == "The answer is B. b." and en["a1"] == "It's D! d."

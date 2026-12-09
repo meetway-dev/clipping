@@ -237,14 +237,14 @@ class HistoryManager:
                 else:
                     p_dict["transcript_segments"] = []
 
-                    raw_editor = p_dict.get("editor_json")
-                    if raw_editor and isinstance(raw_editor, str):
-                        try:
-                            p_dict["editor_project"] = json.loads(raw_editor)
-                        except Exception:
-                            p_dict["editor_project"] = None
-                    else:
+                raw_editor = p_dict.get("editor_json")
+                if raw_editor and isinstance(raw_editor, str):
+                    try:
+                        p_dict["editor_project"] = json.loads(raw_editor)
+                    except Exception:
                         p_dict["editor_project"] = None
+                else:
+                    p_dict["editor_project"] = None
 
                 # Fetch clips for this project
                 cursor.execute("SELECT * FROM clips WHERE project_id = ? ORDER BY created_at ASC", (p["id"],))

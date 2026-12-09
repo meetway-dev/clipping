@@ -15,6 +15,7 @@ except Exception:
 import html
 import uuid
 import hashlib
+import glob
 import shutil
 import threading
 import io
@@ -60,14 +61,17 @@ from core.docs_generator import (
 from core.thumbnail_designer import TikTokThumbnailDesigner
 from core.ai_engine import AIEngineError, MultiModelAIEngine, PROCESSING_MODES
 from core.config import QUIZ_DIR
+from core.audio_enhancer import MediaEnhancer
 from core.quiz.parser import parse_quiz_text, validate_quiz
 from core.quiz.cleaner import clean_quiz_text
-from core.quiz.oddone import generate as generate_odd_one_out, PAIRS as ODD_ONE_SETS, SIZES as ODD_ONE_SIZES, MAX_PUZZLES as ODD_ONE_MAX
+from core.quiz.generator import generate_quiz, fact_check as quiz_fact_check, LEVELS as QUIZ_GEN_LEVELS, MAX_COUNT as QUIZ_GEN_MAX
+from core.quiz.oddone import generate as generate_odd_one_out, CHARSETS as ODD_ONE_SETS, SIZES as ODD_ONE_SIZES, MAX_PUZZLES as ODD_ONE_MAX
 from core.quiz.timeline import (
     FORMATS as QUIZ_FORMATS, SPLIT_COPY as QUIZ_SPLIT_COPY, RESOLUTIONS as QUIZ_RESOLUTIONS, FPS_CHOICES as QUIZ_FPS, TIMER_POSITIONS, THUMBNAIL_STYLES as QUIZ_THUMBNAIL_STYLES,
     build_timeline as build_quiz_timeline, frame_size as quiz_frame_size, normalize_settings as normalize_quiz_settings,
 )
 from core.quiz.templates import list_templates, COUNTDOWN_STYLES, REVEAL_STYLES, TRANSITION_STYLES
+from core.quiz.riddles import RIDDLES, PACK_VERSION as RIDDLE_PACK_VERSION
 from core.quiz import creators as quiz_creators
 from core.quiz.composer import QuizComposer
 from core.quiz.render import (
@@ -613,13 +617,13 @@ def _resolve_video_source(source: Optional[str]) -> Optional[Path]:
                 cand_mp4 = v_dir / f"{s}.mp4"
                 if cand_mp4.exists() and cand_mp4.is_file():
                     return cand_mp4
-        for v_dir in [UPLOADS_DIR, TEMP_DIR]:
-            project_matches = list(v_dir.glob(f"*{s[:8]}*.mp4"))
-            for match in project_matches:
-                if match.is_file():
-                    return match
-        if proj:
-            return None
+        if len(s) >= 8:
+            for v_dir in [UPLOADS_DIR, TEMP_DIR]:
+                project_matches = list(v_dir.glob(f"*{glob.escape(s[:8])}*.mp4"))
+                for match in project_matches:
+                    if match.is_file():
+                        return match
+        return None
 
     # Fallback to any available video in uploads or temp
     for v_dir in [UPLOADS_DIR, TEMP_DIR]:
@@ -3446,6 +3450,72 @@ async def start_quiz_parse(payload: Dict[str, Any] = Body(...)):
     return {"job_id": job_id, "status": "queued"}
 
 
+def _start_quiz_job(kind: str, target, *args) -> Dict[str, Any]:
+    job_id = uuid.uuid4().hex
+    with QUIZ_JOBS_LOCK:
+        QUIZ_JOBS[job_id] = {"job_id": job_id, "kind": kind, "status": "queued", "progress": 0, "stage": "Queued", "created_at": time.time()}
+    threading.Thread(target=target, args=(job_id, *args), daemon=True).start()
+    return {"job_id": job_id, "status": "queued"}
+
+
+def _run_quiz_generate(job_id: str, spec: Dict[str, Any]):
+    _set_quiz_job(job_id, status="running", stage="AI is writing questions", progress=5)
+    try:
+        quiz = generate_quiz(**spec, progress=lambda done, total: _set_quiz_job(
+            job_id, progress=5 + 90 * done / max(1, total), stage="AI is writing questions", detail=f"{done} of {total}"))
+        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result=quiz)
+    except Exception as exc:
+        _set_quiz_job(job_id, status="failed", stage="Generation failed", error=str(exc)[:500])
+
+
+def _run_quiz_fact_check(job_id: str, quiz: Dict[str, Any]):
+    _set_quiz_job(job_id, status="running", stage="AI is checking answers", progress=5)
+    try:
+        checks = quiz_fact_check(quiz, progress=lambda done, total: _set_quiz_job(
+            job_id, progress=5 + 90 * done / max(1, total), stage="AI is checking answers", detail=f"{done} of {total}"))
+        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result={"checks": checks})
+    except Exception as exc:
+        _set_quiz_job(job_id, status="failed", stage="Fact-check failed", error=str(exc)[:500])
+
+
+@app.post("/api/quiz/generate", status_code=202)
+async def start_quiz_generate(payload: Dict[str, Any] = Body(...)):
+    topic = payload.get("topic")
+    if not isinstance(topic, str) or not topic.strip():
+        raise HTTPException(status_code=400, detail="Give a topic")
+    if len(topic) > 200:
+        raise HTTPException(status_code=400, detail="Topic is too long (200 characters max)")
+    try:
+        count, options = int(payload.get("count") or 10), int(payload.get("options") or 4)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="count and options must be numbers")
+    if not 1 <= count <= QUIZ_GEN_MAX:
+        raise HTTPException(status_code=400, detail=f"count must be 1 to {QUIZ_GEN_MAX}")
+    if not 2 <= options <= 6:
+        raise HTTPException(status_code=400, detail="options must be 2 to 6")
+    difficulty = payload.get("difficulty") or "mixed"
+    if difficulty not in QUIZ_GEN_LEVELS:
+        raise HTTPException(status_code=400, detail="Unknown difficulty")
+    language = payload.get("language") or "English"
+    if not isinstance(language, str) or len(language) > 30:
+        raise HTTPException(status_code=400, detail="language must be a short name like English")
+    kind = payload.get("kind") or "mcq"
+    if kind not in ("mcq", "tf"):
+        raise HTTPException(status_code=400, detail="kind must be mcq or tf")
+    spec = {"topic": topic, "count": count, "difficulty": difficulty, "options": options, "language": language, "kind": kind}
+    return _start_quiz_job("generate", _run_quiz_generate, spec)
+
+
+@app.post("/api/quiz/factcheck", status_code=202)
+async def start_quiz_fact_check(payload: Dict[str, Any] = Body(...)):
+    quiz = payload.get("quiz")
+    if not isinstance(quiz, dict) or not isinstance(quiz.get("questions"), list) or not quiz["questions"]:
+        raise HTTPException(status_code=400, detail="Add questions first")
+    if len(quiz["questions"]) > 500:
+        raise HTTPException(status_code=413, detail="Too many questions (500 max)")
+    return _start_quiz_job("factcheck", _run_quiz_fact_check, quiz)
+
+
 @app.post("/api/quiz/oddone")
 async def generate_odd_one_out_route(payload: Dict[str, Any] = Body(...)):
     try:
@@ -3494,6 +3564,7 @@ async def quiz_options():
         "fps": list(QUIZ_FPS),
         "defaults": normalize_quiz_settings({}),
         "split_copy": QUIZ_SPLIT_COPY,
+        "thumb_rev": QUIZ_THUMB_REV,
         "music": [{"id": t["id"], "name": t["name"]} for t in BGMManager.get_tracks()],
     }
 
@@ -3529,6 +3600,51 @@ def quiz_voice_preview(payload: Dict[str, Any] = Body(...)):
                 part.unlink(missing_ok=True)
                 raise HTTPException(status_code=500, detail=f"Voice preview failed: {e}")
     return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "max-age=3600"})
+
+
+PITCH_SAMPLE_TEXT = "Hey everyone, welcome back. Today I want to show you something that changed the way I work."
+
+
+@app.get("/api/voice/preview")
+def voice_pitch_preview(preset: str = "none", source: str = "", start: float = 0.0, clarifier: bool = False):
+    if preset not in MediaEnhancer.PITCH_PRESETS:
+        raise HTTPException(status_code=400, detail="Unknown pitch preset")
+    src = None
+    if source:
+        if not HistoryManager.get_project_by_id(source):
+            raise HTTPException(status_code=404, detail="Project not found")
+        src = _resolve_video_source(source)
+        if not src:
+            raise HTTPException(status_code=404, detail="Source video not found")
+    else:
+        src = QUIZ_DIR / "_voices" / "pitch_sample.wav"
+        with QUIZ_VOICE_LOCK:
+            if not src.is_file():
+                src.parent.mkdir(parents=True, exist_ok=True)
+                part = src.with_suffix(".part.wav")
+                try:
+                    preview_quiz_voice("", 1.0, str(part), PITCH_SAMPLE_TEXT)
+                    os.replace(part, src)
+                except Exception as e:
+                    part.unlink(missing_ok=True)
+                    raise HTTPException(status_code=500, detail=f"Sample voice unavailable: {e}")
+        start = 0.0
+    chain = MediaEnhancer.get_audio_filter_chain(
+        enable_clarifier=clarifier, enable_loudnorm=True, pitch_preset=preset
+    )
+    out = TEMP_DIR / f"pitchprev_{uuid.uuid4().hex[:8]}.mp3"
+    cmd = [
+        FFMPEG_PATH, "-y", "-ss", f"{max(0.0, start):.2f}", "-t", "10", "-i", str(src),
+        "-vn", "-af", chain, "-c:a", "libmp3lame", "-b:a", "160k", str(out),
+    ]
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
+        if res.returncode != 0 or not out.exists():
+            print(f"[Pitch Preview Error] {res.stderr[-400:]}")
+            raise HTTPException(status_code=500, detail="Failed to render voice preview.")
+        return Response(out.read_bytes(), media_type="audio/mpeg")
+    finally:
+        out.unlink(missing_ok=True)
 
 
 def _quiz_spec_thumb(tpl) -> Response:
@@ -3705,6 +3821,9 @@ def quiz_template_sample_video(template_id: str):
     return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
 
+QUIZ_THUMB_REV = 2
+
+
 @app.get("/api/quiz/templates/{template_id}/thumb")
 def quiz_template_thumb(template_id: str):
     if template_id.startswith("cx_"):
@@ -3712,9 +3831,9 @@ def quiz_template_thumb(template_id: str):
         if tpl is None:
             raise HTTPException(status_code=404, detail="Template not found")
         return _quiz_spec_thumb(tpl)
-    if template_id not in {t["id"] for t in list_templates()}:
+    if template_id not in {t["id"] for t in list_templates()} and template_id not in RIDDLES:
         raise HTTPException(status_code=404, detail="Template not found")
-    path = QUIZ_DIR / "_thumbs" / f"{template_id}_v1.jpg"
+    path = QUIZ_DIR / "_thumbs" / f"{template_id}_v{RIDDLE_PACK_VERSION if template_id in RIDDLES else 1}r{QUIZ_THUMB_REV}.jpg"
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
         c = QuizComposer(QUIZ_SAMPLE, {"template": template_id, "format": "9:16"}, size=(270, 480))
@@ -3852,6 +3971,15 @@ def quiz_frame(quiz_id: str, payload: Dict[str, Any] = Body(...)):
     return Response(content=buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+@app.post("/api/quiz/projects/{quiz_id}/overflow")
+def quiz_text_overflow(quiz_id: str, payload: Dict[str, Any] = Body(...)):
+    quiz, settings = _quiz_preview_input(quiz_id, payload)
+    norm = normalize_quiz_settings(settings)
+    fw, fh = quiz_frame_size(norm)
+    composer = QuizComposer(quiz, norm, QUIZ_DIR / quiz_id, None, (540, max(2, int(fh * 540 / fw))))
+    return {"issues": composer.text_overflow()}
+
+
 def _quiz_export_thumbnail(job_spec: Dict[str, Any]):
     thumb = dict(job_spec["settings"]["thumbnail"])
     settings = {**job_spec["settings"], "thumbnail": thumb}
@@ -3890,6 +4018,17 @@ async def get_quiz_export_thumbnail(quiz_id: str, i: int = -1):
     return FileResponse(path, media_type="image/jpeg", filename=path.name)
 
 
+@app.get("/api/quiz/projects/{quiz_id}/captions")
+async def get_quiz_export_captions(quiz_id: str, i: int = -1):
+    exports = _quiz_project_or_404(quiz_id)["exports"]
+    if not exports or not -len(exports) <= i < len(exports) or not isinstance(exports[i].get("captions"), str):
+        raise HTTPException(status_code=404, detail="Captions not found")
+    path = Path(exports[i]["captions"])
+    if OUTPUTS_DIR.resolve() not in path.resolve().parents or not path.is_file():
+        raise HTTPException(status_code=404, detail="Captions not found")
+    return FileResponse(path, media_type="application/x-subrip", filename=path.name)
+
+
 def _watch_quiz_render(job_id: str, proc: subprocess.Popen, job_spec: Dict[str, Any], job_file: Path):
     result = None
     error = None
@@ -3924,6 +4063,9 @@ def _watch_quiz_render(job_id: str, proc: subprocess.Popen, job_spec: Dict[str, 
         }
         if result.get("files"):
             export["files"] = result["files"]
+        for key in ("metadata", "captions"):
+            if result.get(key):
+                export[key] = result[key]
         if not job_spec["preview"] and job_spec["settings"]["thumbnail"]["enabled"]:
             _set_quiz_job(job_id, status="running", stage="Designing thumbnail", progress=99)
             try:
@@ -4040,14 +4182,16 @@ async def start_quiz_visuals(quiz_id: str, payload: Dict[str, Any] = Body(defaul
 def _launch_quiz_render(job_id: str, project: Dict[str, Any], preview: bool):
     quiz_id, quiz = project["id"], project["quiz"]
     settings = normalize_quiz_settings(project["settings"])
-    split = not preview and settings["split"] == "multiple"
+    n = len(quiz.get("questions") or [])
+    group = 1 if settings["split"] == "multiple" else settings["series_size"] if settings["split"] == "series" and settings["series_size"] < n else 0
+    split = not preview and group > 0
     if preview:
         out_path = QUIZ_DIR / quiz_id / "preview.mp4"
     else:
         stamp = time.strftime("%Y%m%d_%H%M%S")
         out_path = OUTPUTS_DIR / "Quiz" / f"{sanitize_topic_filename(project['title']) or 'Quiz'}_{settings['format'].replace(':', 'x')}_{stamp}{'' if split else '.mp4'}"
     job_spec = {"quiz_id": quiz_id, "quiz": quiz, "settings": settings, "assets_dir": str(QUIZ_DIR / quiz_id),
-                "temp_dir": str(TEMP_DIR / f"quiz_{job_id}"), "out_path": str(out_path), "preview": preview, "split": split}
+                "temp_dir": str(TEMP_DIR / f"quiz_{job_id}"), "out_path": str(out_path), "preview": preview, "split": split, "group": group}
     job_file = TEMP_DIR / f"quiz_{job_id}.json"
     job_file.write_text(json.dumps(job_spec, ensure_ascii=False), encoding="utf-8")
     try:

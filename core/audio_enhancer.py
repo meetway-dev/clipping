@@ -40,6 +40,30 @@ class MediaEnhancer:
             "tempo": 1.0,
             "description": "Original audio pitch and speed."
         },
+        "pace_up": {
+            "name": "Original Voice, 3% Faster",
+            "pitch": 1.0,
+            "tempo": 1.03,
+            "description": "Voice untouched, slightly quicker pace. Most natural shield."
+        },
+        "pace_calm": {
+            "name": "Original Voice, Calmer Pace",
+            "pitch": 1.0,
+            "tempo": 0.97,
+            "description": "Voice untouched, slightly slower and more relaxed."
+        },
+        "micro_up": {
+            "name": "Barely Higher (+1.5% Pitch)",
+            "pitch": 1.015,
+            "tempo": 1.0,
+            "description": "Quarter-semitone lift. Sounds like the original voice."
+        },
+        "micro_down": {
+            "name": "Barely Warmer (-1.5% Pitch)",
+            "pitch": 0.985,
+            "tempo": 1.0,
+            "description": "Quarter-semitone drop for a touch of warmth."
+        },
         "shield_subtle_up": {
             "name": "Subtle Shield (+3% Pitch)",
             "pitch": 1.03,
@@ -117,8 +141,13 @@ class MediaEnhancer:
         if custom_tempo is not None and 0.8 <= custom_tempo <= 1.25:
             tempo = custom_tempo
 
-        if abs(pitch - 1.0) > 0.001 or abs(tempo - 1.0) > 0.001:
-            parts.append(f"rubberband=pitch={pitch:.4f}:tempo={tempo:.4f}:formant=preserved")
+        if abs(pitch - 1.0) > 0.001:
+            parts.append(
+                f"rubberband=pitch={pitch:.4f}:tempo={tempo:.4f}:formant=preserved"
+                ":pitchq=quality:transients=mixed:detector=soft:channels=together"
+            )
+        elif abs(tempo - 1.0) > 0.001:
+            parts.append(f"atempo={tempo:.4f}")
 
         if enable_loudnorm:
             # Stage 6: Broadcast standard EBU R128 loudness target (-14 LUFS, LRA 7, True Peak -1.5)

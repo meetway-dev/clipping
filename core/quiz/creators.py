@@ -368,7 +368,7 @@ def ai_generate(creator: str, taken: List[str], brief: str = "", seed: Any = Non
         data, _ = _engine().generate_json(prompt, system_prompt=SYSTEM, timeout=90.0)
         if not isinstance(data, dict):
             raise ValueError("not an object")
-        return separate(validate_spec({**data, "art": {}}), taken), "ai"
+        return separate(validate_spec({**data, "art": {}, "timing": {}}), taken), "ai"
     except Exception:
         return separate(heuristic_spec(seed, taken, brief), taken), "heuristic"
 
@@ -406,9 +406,13 @@ def art_prompt(spec: Dict[str, Any], brief: str = "", llm: Optional[Callable[[st
     fallback = (f"Atmospheric abstract backdrop for a quiz video called {sp['label']}. {sp['description']} "
                 f"Smooth soft-focus shapes and gentle light, a calm empty center, cinematic depth, matching the colours "
                 f"{bg['color1']}, {bg['color2']} and {co['accent']}.")
+    if brief:
+        fallback = f"{brief}. Soft focus, calm empty center, cinematic depth."
     ask = (f"Template: {json.dumps({k: sp[k] for k in ('label', 'description', 'background', 'colors')})}\n"
            f"Creator brief: {brief or 'none'}\n"
-           "Write a background image prompt that fits this template's mood and colours. Rules: a soft, uncluttered scene or "
+           + ("Turn the creator brief into the background image prompt: keep its subject and mood, and blend in this template's colours. "
+              if brief else "Write a background image prompt that fits this template's mood and colours. ")
+           + "Rules: a soft, uncluttered scene or "
            "abstract texture, calm empty center where the question cards go, no people, no animals, nothing that suggests a "
            "specific quiz topic, describe colours in words. 30-60 words. Return {\"prompt\": \"...\"}.")
     try:
@@ -483,8 +487,13 @@ def _public(t: Dict[str, Any]) -> Dict[str, Any]:
 def list_creators() -> List[Dict[str, Any]]:
     with STORE_LOCK:
         data = _load()
-    return [{"id": c["id"], "name": c["name"], "created_at": c.get("created_at", 0),
-             "templates": [_public(t) for t in c.get("templates", [])]} for c in data["creators"]]
+    from .riddles import PACK_NAME, pack_templates
+    out = [{"id": c["id"], "name": c["name"], "created_at": c.get("created_at", 0),
+            "templates": [_public(t) for t in c.get("templates", [])]} for c in data["creators"]]
+    for c in out:
+        if c["name"].lower() == PACK_NAME.lower():
+            c["templates"] = pack_templates() + c["templates"]
+    return out
 
 
 def create_creator(name: Any) -> Dict[str, Any]:

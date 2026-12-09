@@ -1,3 +1,4 @@
+import math
 import subprocess
 import wave
 from pathlib import Path
@@ -59,25 +60,60 @@ def wav_duration(path: Path) -> float:
         return w.getnframes() / float(w.getframerate())
 
 
+PHRASES = {
+    "en": ("Question {n}.", ("The answer is {id}. {text}.", "It's {id}! {text}.", "Correct answer: {id}. {text}.",
+                             "Did you get it? It's {id}. {text}.", "And the answer is... {id}. {text}.")),
+    "es": ("Pregunta {n}.", ("La respuesta es {id}. {text}.", "¡Es la {id}! {text}.", "Respuesta correcta: {id}. {text}.",
+                             "¿Acertaste? Es la {id}. {text}.")),
+    "fr": ("Question {n}.", ("La réponse est {id}. {text}.", "C'est la {id} ! {text}.", "Bonne réponse : {id}. {text}.",
+                             "Vous avez trouvé ? C'est la {id}. {text}.")),
+    "it": ("Domanda {n}.", ("La risposta è {id}. {text}.", "È la {id}! {text}.", "Risposta corretta: {id}. {text}.",
+                            "Indovinato? È la {id}. {text}.")),
+    "pt": ("Pergunta {n}.", ("A resposta é {id}. {text}.", "É a {id}! {text}.", "Resposta certa: {id}. {text}.",
+                             "Acertou? É a {id}. {text}.")),
+    "hi": ("प्रश्न {n}.", ("सही जवाब है {id}. {text}.", "जवाब है {id}! {text}.", "सही उत्तर: {id}. {text}.")),
+}
+
+
+OPEN_REVEAL = {"en": "The answer is: {text}.", "es": "La respuesta es: {text}.", "fr": "La réponse est : {text}.",
+               "it": "La risposta è: {text}.", "pt": "A resposta é: {text}.", "hi": "सही जवाब है: {text}."}
+
+
+def _sentences(*parts: Any) -> str:
+    out = [str(p).strip() for p in parts if str(p or "").strip()]
+    return " ".join(p if p[-1] in ".!?" else f"{p}." for p in out)
+
+
+def narration_language(voice: str) -> str:
+    vid = str(voice or "")
+    if not vid.startswith("kokoro:"):
+        return "en"
+    return {"e": "es", "f": "fr", "i": "it", "p": "pt", "h": "hi"}.get(vid[7:8], "en")
+
+
 def narration_lines(quiz: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str, str]:
     v = settings["voice"]
     lines: Dict[str, str] = {}
     if not v["enabled"]:
         return lines
+    ask, reveals = PHRASES[narration_language(v["voice"])]
     if settings["timing"]["intro"] > 0:
-        lines["intro"] = f"{settings['intro_title'] or quiz.get('title') or ''}. {settings['intro_subtitle']}".strip(". ")
+        lines["intro"] = _sentences(settings["intro_title"] or quiz.get("title"), settings["intro_subtitle"])
     for i, q in enumerate(quiz.get("questions") or []):
         if v["read_question"]:
-            lines[f"q{i}"] = f"Question {i + 1}. {q.get('question', '')}"
+            lines[f"q{i}"] = f"{ask.format(n=i + 1)} {q.get('question', '')}"
         ans = next((o for o in q.get("options") or [] if o["id"] == q.get("correctAnswer")), None)
         if v["read_answer"] and ans:
-            lines[f"a{i}"] = f"The answer is {ans['id']}. {ans['text']}."
+            lines[f"a{i}"] = reveals[i % len(reveals)].format(id=ans["id"], text=ans["text"])
+        elif v["read_answer"] and q.get("type") == "open" and (q.get("answer") or "").strip():
+            lines[f"a{i}"] = OPEN_REVEAL[narration_language(v["voice"])].format(text=q["answer"].strip().rstrip("."))
         elif v["read_answer"] and q.get("grid"):
-            lines[f"a{i}"] = f"There it is! The {q['grid']['odd']}, at {grid_answer(q['grid'])}."
+            odd = "odd shade" if str(q["grid"]["odd"]).startswith("#") else q["grid"]["odd"]
+            lines[f"a{i}"] = f"There it is! The {odd}, at {grid_answer(q['grid'])}."
         if v["read_explanation"] and settings["show_explanation"] and (q.get("explanation") or "").strip():
             lines[f"e{i}"] = q["explanation"]
     if settings["timing"]["outro"] > 0:
-        lines["outro"] = f"{settings['outro_title']}. {settings['outro_subtitle']} {settings['outro_cta']}".strip()
+        lines["outro"] = _sentences(settings["outro_title"], settings["outro_subtitle"], settings["outro_cta"])
     return {k: t for k, t in lines.items() if t.strip()}
 
 
@@ -102,10 +138,10 @@ def audio_events(timeline: Dict[str, Any], settings: Dict[str, Any], narration: 
                 events.append((seg["start"] + 0.15, f"voice:q{i}", 1.0))
             cs, ce = P["countdown"]
             if a["tick"]:
-                n = int(round(ce - cs))
-                for k in range(n):
-                    remaining = n - k
-                    events.append((cs + k, "sfx:tick_urgent" if remaining <= 3 else "sfx:tick", sfx_gain))
+                n = int(math.ceil(ce - cs - 1e-9))
+                for remaining in range(n, 0, -1):
+                    at = cs if remaining == n else round(ce - remaining, 4)
+                    events.append((at, "sfx:tick_urgent" if remaining <= 3 else "sfx:tick", sfx_gain))
             events.append((P["reveal"][0], "sfx:reveal", sfx_gain))
             if f"a{i}" in narration:
                 events.append((P["reveal"][0] + 0.25, f"voice:a{i}", 1.0))

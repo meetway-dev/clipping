@@ -7,11 +7,13 @@ FORMATS = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1)}
 RESOLUTIONS = (720, 1080, 1440, 2160)
 FPS_CHOICES = (24, 25, 30, 60)
 TIMER_POSITIONS = ("middle", "top", "bottom")
+ENCODERS = ("auto", "cpu")
 THUMBNAIL_STYLES = ("viral_yellow", "dark_cinematic", "yellow_black", "red_alert", "premium")
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "format": "9:16",
     "split": "single",
+    "series_size": 10,
     "resolution": 1080,
     "fps": 30,
     "template": "notebook",
@@ -23,6 +25,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "timer_position": "middle",
     "safe_area": True,
     "blur_explanation": True,
+    "encoder": "auto",
     "timing": {
         "intro": 3.0,
         "entrance": 1.0,
@@ -117,7 +120,9 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
                                     if isinstance(gen, dict) and k in gen}
     if s["format"] not in FORMATS:
         s["format"] = "9:16"
-    s["split"] = "multiple" if s["split"] == "multiple" and s["format"] == "9:16" else "single"
+    if s["split"] not in ("multiple", "series") or (s["split"] == "multiple" and s["format"] != "9:16"):
+        s["split"] = "single"
+    s["series_size"] = int(round(_num(s["series_size"], 10, 2, 100)))
     s["resolution"] = int(s["resolution"]) if str(s["resolution"]).isdigit() and int(s["resolution"]) in RESOLUTIONS else 1080
     s["fps"] = int(s["fps"]) if str(s["fps"]).isdigit() and int(s["fps"]) in FPS_CHOICES else 30
     for k, (lo, hi) in TIMING_LIMITS.items():
@@ -128,6 +133,8 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     s["audio"]["sfx_volume"] = _num(s["audio"]["sfx_volume"], 0.6, 0.0, 1.0)
     for flag in ("dim_incorrect", "show_explanation", "safe_area", "blur_explanation"):
         s[flag] = bool(s[flag])
+    if s["encoder"] not in ENCODERS:
+        s["encoder"] = "auto"
     if s["timer_position"] not in TIMER_POSITIONS:
         s["timer_position"] = "middle"
     s["thumbnail"]["enabled"] = bool(s["thumbnail"]["enabled"])

@@ -1,5 +1,6 @@
 import math
 import random
+from contextvars import ContextVar
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -8,6 +9,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from core.config import FONTS_DIR
 
 SYSTEM_FONTS = "C:/Windows/Fonts/"
+OVERFLOW: ContextVar[Optional[List[str]]] = ContextVar("quiz_overflow", default=None)
 FONT_FILES = {
     "anton": str(FONTS_DIR / "Anton-Regular.ttf"),
     "archivo": str(FONTS_DIR / "ArchivoBlack-Regular.ttf"),
@@ -118,6 +120,9 @@ def fit_text(text: str, key: str, max_w: float, max_h: float, size: float, min_s
         lines = _wrap(text, font, max_w)
         line_h = size * spacing
         if len(lines) * line_h <= max_h or size <= min_size:
+            seen = OVERFLOW.get()
+            if seen is not None and len(lines) * line_h > max_h + 1:
+                seen.append(text)
             return font, lines, line_h
         size = max(int(min_size), int(size * 0.92))
 
@@ -274,7 +279,7 @@ class Template:
             thumb = contain(image, side, side)
             img_target.alpha_composite(thumb.convert("RGBA"), (int(x0), int(y0 + (side - thumb.height) / 2)))
             x0 += side + 16 * ctx.s * k
-        draw_text(draw, (x0, y0, x1, y1), text, self.text_font, max(size * ctx.s * k, (y1 - y0) * 0.6), 20 * ctx.s * k, fill, align="left")
+        draw_text(draw, (x0, y0, x1, y1), text, self.text_font, max(size * ctx.s * k, (y1 - y0) * 0.6), 20 * ctx.s * k, fill, align="center")
 
     def header(self, frame: Image.Image, ctx: Ctx, box, number: int, total: int, alpha: float):
         if alpha <= 0.01:
@@ -304,16 +309,16 @@ class Template:
             d.rounded_rectangle((0, 0, W, H), radius=H * 0.3, fill=GREEN + (255,))
             draw_check(d, H * 0.5, H * 0.5, H * 0.42, (255, 255, 255), 7 * ctx.s * k)
             f = load_font(FONT_FILES[self.display], int(H * 0.22))
-            d.text((H * 0.95, H * 0.3), "CORRECT ANSWER", font=f, fill=(220, 252, 231), anchor="lm")
-            draw_text(d, (H * 0.95, H * 0.45, W - H * 0.3, H * 0.95), answer, self.text_font, H * 0.36, H * 0.2, (255, 255, 255), align="left")
+            d.text(((H * 0.95 + W - H * 0.3) / 2, H * 0.3), "CORRECT ANSWER", font=f, fill=(220, 252, 231), anchor="mm")
+            draw_text(d, (H * 0.95, H * 0.45, W - H * 0.3, H * 0.95), answer, self.text_font, H * 0.36, H * 0.2, (255, 255, 255), align="center")
         return supersample(w, h, paint)
 
     def explanation_panel(self, ctx: Ctx, w: int, h: int, text: str) -> Image.Image:
         def paint(img, d, W, H, k):
-            d.rounded_rectangle((0, 0, W, H), radius=26 * ctx.s * k, fill=(0, 0, 0, 150), outline=self.accent2 + (255,), width=int(3 * ctx.s * k))
+            d.rounded_rectangle((0, 0, W, H), radius=26 * ctx.s * k, fill=(10, 10, 18, 225), outline=self.accent2 + (255,), width=int(3 * ctx.s * k))
             f = load_font(FONT_FILES[self.display], int(34 * ctx.s * k))
-            d.text((30 * ctx.s * k, 26 * ctx.s * k), "WHY?", font=f, fill=self.accent2, anchor="lt")
-            draw_text(d, (30 * ctx.s * k, 80 * ctx.s * k, W - 30 * ctx.s * k, H - 24 * ctx.s * k), text, self.text_font, 42 * ctx.s * k, 18 * ctx.s * k, (255, 255, 255), align="left", valign="top")
+            d.text((W / 2, 26 * ctx.s * k), "WHY?", font=f, fill=self.accent2, anchor="mt")
+            draw_text(d, (30 * ctx.s * k, 80 * ctx.s * k, W - 30 * ctx.s * k, H - 24 * ctx.s * k), text, self.text_font, 42 * ctx.s * k, 18 * ctx.s * k, (255, 255, 255), align="center", valign="top")
         return supersample(w, h, paint)
 
     def title_card(self, ctx: Ctx, w: int, h: int, title: str, subtitle: str, chip: str) -> Image.Image:
@@ -554,8 +559,8 @@ class Knowledge(Template):
         def paint(img, d, W, H, k):
             d.rounded_rectangle((0, 0, W, H), radius=24 * ctx.s * k, fill=(255, 255, 255, 245), outline=self.accent2 + (255,), width=int(3 * ctx.s * k))
             f = load_font(FONT_FILES[self.display], int(32 * ctx.s * k))
-            d.text((30 * ctx.s * k, 24 * ctx.s * k), "Did you know?", font=f, fill=self.accent2, anchor="lt")
-            draw_text(d, (30 * ctx.s * k, 80 * ctx.s * k, W - 30 * ctx.s * k, H - 24 * ctx.s * k), text, self.text_font, 40 * ctx.s * k, 18 * ctx.s * k, self.text_color, align="left", valign="top")
+            d.text((W / 2, 24 * ctx.s * k), "Did you know?", font=f, fill=self.accent2, anchor="mt")
+            draw_text(d, (30 * ctx.s * k, 80 * ctx.s * k, W - 30 * ctx.s * k, H - 24 * ctx.s * k), text, self.text_font, 40 * ctx.s * k, 18 * ctx.s * k, self.text_color, align="center", valign="top")
         return supersample(w, h, paint)
 
 
@@ -669,14 +674,14 @@ class Minimal(Template):
             d.rectangle((0, 0, W, H), fill=(255, 255, 255, 10))
             d.line((0, 0, 0, H), fill=GREEN + (255,), width=int(6 * ctx.s * k))
             f = load_font(FONT_FILES[self.text_font], int(H * 0.2))
-            d.text((H * 0.3, H * 0.28), "Correct answer", font=f, fill=GREEN, anchor="lm")
-            draw_text(d, (H * 0.3, H * 0.45, W - H * 0.3, H * 0.92), answer, self.display, H * 0.34, H * 0.2, (255, 255, 255), align="left")
+            d.text((W / 2, H * 0.28), "Correct answer", font=f, fill=GREEN, anchor="mm")
+            draw_text(d, (H * 0.3, H * 0.45, W - H * 0.3, H * 0.92), answer, self.display, H * 0.34, H * 0.2, (255, 255, 255), align="center")
         return supersample(w, h, paint)
 
     def explanation_panel(self, ctx, w, h, text):
         def paint(img, d, W, H, k):
             d.line((0, 0, W * 0.2, 0), fill=self.accent + (255,), width=int(3 * ctx.s * k))
-            draw_text(d, (0, 24 * ctx.s * k, W, H), text, self.text_font, 42 * ctx.s * k, 18 * ctx.s * k, (228, 228, 231), align="left", valign="top")
+            draw_text(d, (0, 24 * ctx.s * k, W, H), text, self.text_font, 42 * ctx.s * k, 18 * ctx.s * k, (228, 228, 231), align="center", valign="top")
         return supersample(w, h, paint)
 
 
@@ -966,8 +971,8 @@ class Terminal(Template):
         def paint(img, d, W, H, k):
             d.rectangle((0, 0, W - 1, H - 1), fill=self.accent + (255,))
             f = load_font(FONT_FILES[self.display], int(H * 0.22))
-            d.text((H * 0.3, H * 0.3), "ACCESS GRANTED", font=f, fill=(0, 40, 8), anchor="lm")
-            draw_text(d, (H * 0.3, H * 0.45, W - H * 0.3, H * 0.95), answer, self.text_font, H * 0.36, H * 0.2, (0, 20, 4), align="left")
+            d.text((W / 2, H * 0.3), "ACCESS GRANTED", font=f, fill=(0, 40, 8), anchor="mm")
+            draw_text(d, (H * 0.3, H * 0.45, W - H * 0.3, H * 0.95), answer, self.text_font, H * 0.36, H * 0.2, (0, 20, 4), align="center")
         return supersample(w, h, paint)
 
 
@@ -1041,8 +1046,8 @@ class Notebook(Template):
         def paint(img, d, W, H, k):
             d.rectangle((0, 0, W, H), fill=(255, 255, 255, 235))
             sketch_rect(d, (4 * k, 4 * k, W - 4 * k, H - 4 * k), self.accent2 + (200,), 3 * ctx.s * k, 11, 1.8 * ctx.s * k)
-            d.text((30 * ctx.s * k, 26 * ctx.s * k), "Why?", font=load_font(FONT_FILES[self.display], int(36 * ctx.s * k)), fill=self.accent2, anchor="lt")
-            draw_text(d, (30 * ctx.s * k, 80 * ctx.s * k, W - 30 * ctx.s * k, H - 24 * ctx.s * k), text, self.text_font, 40 * ctx.s * k, 18 * ctx.s * k, self.text_color, align="left", valign="top")
+            d.text((W / 2, 26 * ctx.s * k), "Why?", font=load_font(FONT_FILES[self.display], int(36 * ctx.s * k)), fill=self.accent2, anchor="mt")
+            draw_text(d, (30 * ctx.s * k, 80 * ctx.s * k, W - 30 * ctx.s * k, H - 24 * ctx.s * k), text, self.text_font, 40 * ctx.s * k, 18 * ctx.s * k, self.text_color, align="center", valign="top")
         return supersample(w, h, paint)
 
 
@@ -1372,8 +1377,8 @@ class Newspaper(Template):
     def explanation_panel(self, ctx, w, h, text):
         def paint(img, d, W, H, k):
             d.rectangle((0, 0, W, H), fill=(255, 252, 244, 245), outline=(20, 20, 20, 255), width=int(3 * ctx.s * k))
-            d.text((30 * ctx.s * k, 26 * ctx.s * k), "THE STORY", font=load_font(FONT_FILES[self.display], int(32 * ctx.s * k)), fill=self.accent, anchor="lt")
-            draw_text(d, (30 * ctx.s * k, 80 * ctx.s * k, W - 30 * ctx.s * k, H - 24 * ctx.s * k), text, self.text_font, 40 * ctx.s * k, 18 * ctx.s * k, (20, 20, 20), align="left", valign="top")
+            d.text((W / 2, 26 * ctx.s * k), "THE STORY", font=load_font(FONT_FILES[self.display], int(32 * ctx.s * k)), fill=self.accent, anchor="mt")
+            draw_text(d, (30 * ctx.s * k, 80 * ctx.s * k, W - 30 * ctx.s * k, H - 24 * ctx.s * k), text, self.text_font, 40 * ctx.s * k, 18 * ctx.s * k, (20, 20, 20), align="center", valign="top")
         return supersample(w, h, paint)
 
 
@@ -1694,8 +1699,8 @@ class Candy(Template):
     def explanation_panel(self, ctx, w, h, text):
         def paint(img, d, W, H, k):
             d.rounded_rectangle((0, 0, W, H), radius=36 * ctx.s * k, fill=(255, 255, 255, 235), outline=self.accent2 + (255,), width=int(3 * ctx.s * k))
-            d.text((30 * ctx.s * k, 26 * ctx.s * k), "WHY?", font=load_font(FONT_FILES[self.display], int(34 * ctx.s * k)), fill=self.accent, anchor="lt")
-            draw_text(d, (30 * ctx.s * k, 80 * ctx.s * k, W - 30 * ctx.s * k, H - 24 * ctx.s * k), text, self.text_font, 40 * ctx.s * k, 18 * ctx.s * k, self.text_color, align="left", valign="top")
+            d.text((W / 2, 26 * ctx.s * k), "WHY?", font=load_font(FONT_FILES[self.display], int(34 * ctx.s * k)), fill=self.accent, anchor="mt")
+            draw_text(d, (30 * ctx.s * k, 80 * ctx.s * k, W - 30 * ctx.s * k, H - 24 * ctx.s * k), text, self.text_font, 40 * ctx.s * k, 18 * ctx.s * k, self.text_color, align="center", valign="top")
         return supersample(w, h, paint)
 
 
@@ -1780,6 +1785,10 @@ def get_template(template_id: str) -> Template:
         tpl = load_template(template_id)
         if tpl is not None:
             return tpl
+    if str(template_id).startswith("mz_"):
+        from .riddles import RIDDLES
+        if template_id in RIDDLES:
+            return RIDDLES[template_id]
     return TEMPLATES.get(template_id) or TEMPLATES["game_show"]
 
 

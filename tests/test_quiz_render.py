@@ -93,3 +93,38 @@ def test_split_renders_one_video_per_question(tmp_path):
     files = done[0]["files"]
     assert [Path(f).name for f in files] == ["Q01.mp4", "Q02.mp4"] and all(Path(f).stat().st_size > 1000 for f in files)
     assert max(e["progress"] for e in events if e["event"] == "progress") <= 100
+
+
+def test_text_overflow_flags_only_long_text():
+    from core.quiz.composer import QuizComposer
+    long = " ".join(["supercalifragilistic"] * 60)
+    quiz = {"questions": [
+        {"question": "Short?", "options": [{"id": "A", "text": "yes"}, {"id": "B", "text": "no"}], "correctAnswer": "A"},
+        {"question": "Short?", "options": [{"id": "A", "text": "yes"}, {"id": "B", "text": long}], "correctAnswer": "A", "explanation": long * 3},
+    ]}
+    issues = QuizComposer(quiz, {"format": "9:16"}, size=(270, 480)).text_overflow()
+    assert [o["index"] for o in issues] == [1]
+    assert "Option B" in issues[0]["parts"] and "Explanation" in issues[0]["parts"]
+
+
+def test_encoder_choice(monkeypatch):
+    from core.quiz import render as R
+    from core.quiz.timeline import normalize_settings
+    monkeypatch.setattr(R, "gpu_encoder", lambda w, h: "h264_nvenc")
+    s = normalize_settings({"encoder": "bogus"})
+    assert s["encoder"] == "auto"
+    assert R.video_codec_args(s, 2160, 3840, False)[0] == "h264_nvenc"
+    assert R.video_codec_args(s, 1080, 1920, False)[0] == "libx264"
+    assert R.video_codec_args(s, 2160, 3840, True)[0] == "libx264"
+    assert R.video_codec_args({**s, "encoder": "cpu"}, 2160, 3840, False)[0] == "libx264"
+
+
+def test_full_blur_is_reused_within_a_question():
+    from core.quiz.composer import QuizComposer
+    quiz = {"questions": [{"question": "Q?", "options": [{"id": "A", "text": "a"}, {"id": "B", "text": "b"}], "correctAnswer": "A", "explanation": "Because."}]}
+    c = QuizComposer(quiz, {"voice": {"enabled": False}}, size=(270, 480))
+    ex = c.timeline["segments"][1]["phases"]["explanation"]
+    c.render_frame(ex[0] + 1.0)
+    first = c._cache["blur"][1]
+    c.render_frame(ex[0] + 1.5)
+    assert c._cache["blur"][1] is first

@@ -34,7 +34,7 @@ def test_sample_parses_without_llm():
     assert [q["correctAnswer"] for q in quiz["questions"]] == ["B", "C"]
     assert quiz["questions"][0]["options"][1] == {"id": "B", "text": "Mars"}
     assert quiz["questions"][1]["explanation"].startswith("The Pacific Ocean")
-    assert quiz["stats"] == {"total": 2, "valid": 2, "needs_attention": 0, "three_option": 0, "four_option": 2}
+    assert quiz["stats"] == {"answer_skew": "", "total": 2, "valid": 2, "needs_attention": 0, "three_option": 0, "four_option": 2}
 
 
 def test_three_options_numbered_and_answer_formats():
@@ -217,3 +217,11 @@ def test_cleaner_keeps_plain_quiz_and_math_untouched():
     text, changes = clean_quiz_text("Q1. What is 5 * 3?\nA. 15\nB. 8 *\nAnswer: A\n")
     assert "5 * 3" in text and "B. 8 *" in text
     assert changes == {}
+
+
+def test_answer_skew_flagged():
+    from core.quiz.parser import validate_quiz
+    qs = [{"question": f"Q{i}", "options": [{"text": "x"}, {"text": "y"}, {"text": "z"}], "correctAnswer": "B" if i < 4 else "A"} for i in range(6)]
+    assert validate_quiz({"questions": qs})["stats"]["answer_skew"] == "B"
+    qs[0]["correctAnswer"] = qs[1]["correctAnswer"] = "C"
+    assert validate_quiz({"questions": qs})["stats"]["answer_skew"] == ""

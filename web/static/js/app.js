@@ -79,7 +79,7 @@ const I = {
   "menu": `<path d="M32 56h192v20H32zm0 62h192v20H32zm0 62h192v20H32z"/>`,
   "film": `<path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,88h80v80H40Zm96-16V56h32V72Zm-16,0H88V56h32Zm0,112v16H88V184Zm16,0h32v16H136Zm0-16V88h80v80Zm80-96H184V56h32ZM72,56V72H40V56ZM40,184H72v16H40Zm176,16H184V184h32v16Z"/>`,
   "film_f": `<path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM184,56h32V72H184ZM72,200H40V184H72ZM72,72H40V56H72Zm48,128H88V184h32Zm0-128H88V56h32Zm48,128H136V184h32Zm0-128H136V56h32Zm48,128H184V184h32v16Z"/>`,
-  "cog": `<path d="M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Z"/>`,
+  "cog": `<path d="M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm88-29.84q.06-2.16,0-4.32l14.92-18.64a8,8,0,0,0,1.48-7.06,107.21,107.21,0,0,0-10.88-26.25,8,8,0,0,0-6-3.93l-23.72-2.64q-1.48-1.56-3-3L186,40.54a8,8,0,0,0-3.94-6,107.71,107.71,0,0,0-26.25-10.87,8,8,0,0,0-7.06,1.49L130.16,40Q128,40,125.84,40L107.2,25.11a8,8,0,0,0-7.06-1.48A107.6,107.6,0,0,0,73.89,34.51a8,8,0,0,0-3.93,6L67.32,64.27q-1.56,1.49-3,3L40.54,70a8,8,0,0,0-6,3.94,107.71,107.71,0,0,0-10.87,26.25,8,8,0,0,0,1.49,7.06L40,125.84Q40,128,40,130.16L25.11,148.8a8,8,0,0,0-1.48,7.06,107.21,107.21,0,0,0,10.88,26.25,8,8,0,0,0,6,3.93l23.72,2.64q1.49,1.56,3,3L70,215.46a8,8,0,0,0,3.94,6,107.71,107.71,0,0,0,26.25,10.87,8,8,0,0,0,7.06-1.49L125.84,216q2.16.06,4.32,0l18.64,14.92a8,8,0,0,0,7.06,1.48,107.21,107.21,0,0,0,26.25-10.88,8,8,0,0,0,3.93-6l2.64-23.72q1.56-1.48,3-3L215.46,186a8,8,0,0,0,6-3.94,107.71,107.71,0,0,0,10.87-26.25,8,8,0,0,0-1.49-7.06Zm-16.1-6.5a73.93,73.93,0,0,1,0,8.68,8,8,0,0,0,1.74,5.48l14.19,17.73a91.57,91.57,0,0,1-6.23,15L187,173.11a8,8,0,0,0-5.1,2.64,74.11,74.11,0,0,1-6.14,6.14,8,8,0,0,0-2.64,5.1l-2.51,22.58a91.32,91.32,0,0,1-15,6.23l-17.74-14.19a8,8,0,0,0-5-1.75h-.48a73.93,73.93,0,0,1-8.68,0,8,8,0,0,0-5.48,1.74L100.45,215.8a91.57,91.57,0,0,1-15-6.23L82.89,187a8,8,0,0,0-2.64-5.1,74.11,74.11,0,0,1-6.14-6.14,8,8,0,0,0-5.1-2.64L46.43,170.6a91.32,91.32,0,0,1-6.23-15l14.19-17.74a8,8,0,0,0,1.74-5.48,73.93,73.93,0,0,1,0-8.68,8,8,0,0,0-1.74-5.48L40.2,100.45a91.57,91.57,0,0,1,6.23-15L69,82.89a8,8,0,0,0,5.1-2.64,74.11,74.11,0,0,1,6.14-6.14A8,8,0,0,0,82.89,69L85.4,46.43a91.32,91.32,0,0,1,15-6.23l17.74,14.19a8,8,0,0,0,5.48,1.74,73.93,73.93,0,0,1,8.68,0,8,8,0,0,0,5.48-1.74L155.55,40.2a91.57,91.57,0,0,1,15,6.23L173.11,69a8,8,0,0,0,2.64,5.1,74.11,74.11,0,0,1,6.14,6.14,8,8,0,0,0,5.1,2.64l22.58,2.51a91.32,91.32,0,0,1,6.23,15l-14.19,17.74A8,8,0,0,0,199.87,123.66Z"/>`,
   "plus": `<path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/>`,
   "plusc": `<path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm48,112H136v40a8,8,0,0,1-16,0V136H80a8,8,0,0,1,0-16h40V80a8,8,0,0,1,16,0v40h40a8,8,0,0,1,0,16Z"/>`,
   "scissors": `<path d="M157.73,113.13A8,8,0,0,1,159.82,102L227.48,55.7a8,8,0,0,1,9,13.21l-67.67,46.3a7.92,7.92,0,0,1-4.51,1.4A8,8,0,0,1,157.73,113.13Zm80.87,85.09a8,8,0,0,1-11.12,2.08L136,137.7,93.49,166.78a36,36,0,1,1-9-13.19L121.83,128,84.44,102.41a35.86,35.86,0,1,1,9-13.19l143,97.87A8,8,0,0,1,238.6,198.22ZM80,180a20,20,0,1,0-5.86,14.14A19.85,19.85,0,0,0,80,180ZM74.14,90.13a20,20,0,1,0-28.28,0A19.85,19.85,0,0,0,74.14,90.13Z"/>`,
@@ -117,6 +117,8 @@ const I = {
   "alert": `<path d="M128 24 8 232h240L128 24zm0 48 78 136H50l78-136zm-8 40v52h16v-52zm8 64a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"/>`,
   "sparkles": `<path d="M128 16 151 89l73 23-73 23-23 73-23-73-73-23 73-23zm80 144 10 32 32 10-32 10-10 32-10-32-32-10 32-10zm-144 8 8 24 24 8-24 8-8 24-8-24-24-8 24-8z"/>`,
   "quiz": `<path d="M208 32H48a16 16 0 0 0-16 16v160a16 16 0 0 0 16 16h160a16 16 0 0 0 16-16V48a16 16 0 0 0-16-16zm-80 160a12 12 0 1 1 0-24 12 12 0 0 1 0 24zm8-46v2a8 8 0 0 1-16 0v-8a8 8 0 0 1 8-8 20 20 0 1 0-20-20 8 8 0 0 1-16 0 36 36 0 1 1 44 34z"/>`,
+  "undo": `<path d="M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z"/>`,
+  "shuffle": `<path d="M237.66,178.34a8,8,0,0,1,0,11.32l-24,24a8,8,0,0,1-11.32-11.32L212.69,192H200.94a72.12,72.12,0,0,1-58.59-30.15l-41.72-58.4A56.1,56.1,0,0,0,55.06,80H32a8,8,0,0,1,0-16H55.06a72.12,72.12,0,0,1,58.59,30.15l41.72,58.4A56.1,56.1,0,0,0,200.94,176h11.75l-10.35-10.34a8,8,0,0,1,11.32-11.32ZM143,107a8,8,0,0,0,11.16-1.86l1.2-1.67A56.1,56.1,0,0,1,200.94,80h11.75L202.34,90.34a8,8,0,0,0,11.32,11.32l24-24a8,8,0,0,0,0-11.32l-24-24a8,8,0,0,0-11.32,11.32L212.69,64H200.94a72.12,72.12,0,0,0-58.59,30.15l-1.2,1.67A8,8,0,0,0,143,107Zm-30,42a8,8,0,0,0-11.16,1.86l-1.2,1.67A56.1,56.1,0,0,1,55.06,176H32a8,8,0,0,0,0,16H55.06a72.12,72.12,0,0,0,58.59-30.15l1.2-1.67A8,8,0,0,0,113,149Z"/>`,
   "share": `<path d="M208 32a32 32 0 1 0 31 40l-94 50a32 32 0 1 0 0 12l94 50a32 32 0 1 0 8-17l-94-50a32 32 0 0 0 0-8l94-50a32 32 0 0 0-39-27z"/>`
 };
 
@@ -150,9 +152,35 @@ const S = {
 
 const D = { jid: null, cid: null, sig: "" };
 
+const PITCH_OPTIONS = [
+  ["none", "Original voice"],
+  ["pace_up", "Original voice, 3% faster (most natural)"],
+  ["pace_calm", "Original voice, calmer pace"],
+  ["micro_up", "Barely higher (+1.5%)"],
+  ["micro_down", "Barely warmer (−1.5%)"],
+  ["shield_subtle_up", "Slightly higher (+3%)"],
+  ["shield_subtle_down", "Slightly deeper (−3%)"],
+  ["stealth_cloak", "Higher and faster (+4%)"],
+  ["deep_radio", "Radio deep (−6%)"],
+];
+const pitchOptionsHtml = (sel = "none") =>
+  PITCH_OPTIONS.map(([v, l]) => `<option value="${v}" ${v === sel ? "selected" : ""}>${l}</option>`).join("");
+const pitchPreviewBtns = (forId, src = "") =>
+  `<span class="pitch-preview-row" style="display:flex;gap:6px;margin-top:6px">
+    <button type="button" class="btn sm" data-act="pitchpreview" data-for="${forId}" data-src="${src}">▶ Preview</button>
+    <button type="button" class="btn sm ghost" data-act="pitchpreview" data-for="${forId}" data-src="${src}" data-orig="1">Original</button>
+  </span>`;
+let pitchAudio = null;
+
 /* ============================================================ API Helper */
 async function api(path, opt = {}) {
-  const r = await fetch(path, opt);
+  let r;
+  try {
+    r = await fetch(path, opt);
+  } catch (e) {
+    if (e?.name === "AbortError") throw e;
+    throw new Error("Can't reach the Hookline server. Check that it is still running.");
+  }
   if (!r.ok) {
     let d = r.statusText;
     try {
@@ -364,6 +392,7 @@ function drawShell() {
     act = S.view === "overview" ? gdPill : `${gdPill}
            <button class="btn primary" data-act="focusurl">${ic("plusc")}Create clips</button>`;
   }
+  if (S.view === "quiz") act = `<button class="btn primary" data-act="qz-new">${ic("plusc")}New quiz</button>`;
   put($("#actions"), act);
 }
 
@@ -867,14 +896,10 @@ function drawAdd(variant) {
 
           <section class="ob opt-panel" data-panel="sound">
             <label class="f">Voice pitch
-              <select id="o_pitch">
-                <option value="none" selected>Original</option>
-                <option value="shield_subtle_up">Slightly higher (+3%)</option>
-                <option value="shield_subtle_down">Slightly deeper (−3%)</option>
-                <option value="stealth_cloak">Higher and faster (+4%)</option>
-                <option value="deep_radio">Radio deep (−6%)</option>
-              </select>
+              <select id="o_pitch">${pitchOptionsHtml()}</select>
             </label>
+            ${pitchPreviewBtns("o_pitch")}
+            <small class="setting-help">Preview uses a sample voice. "Original voice" options keep your tone exactly.</small>
           </section>
 
           <section class="ob wide option-toggle-grid opt-panel" data-panel="sound">
@@ -2424,14 +2449,9 @@ function openClip(jid, cid) {
 
           <div style="margin-bottom:12px">
             <label class="f">Voice Pitch (Anti-Copyright Shield)
-              <select id="ed_pitch">
-                <option value="none" selected>Natural (Original Voice Pitch)</option>
-                <option value="shield_subtle_up">Subtle Shield (+3% Pitch) — Anti-Copyright</option>
-                <option value="shield_subtle_down">Deeper Voice (-3% Pitch) — Warm Authority</option>
-                <option value="stealth_cloak">Stealth Cloak (+4% Pitch & 1.02x Tempo) — Max Bypass</option>
-                <option value="deep_radio">Deep Radio Host (-6% Pitch)</option>
-              </select>
+              <select id="ed_pitch">${pitchOptionsHtml()}</select>
             </label>
+            ${pitchPreviewBtns("ed_pitch", jid)}
           </div>
 
           <div class="two">
@@ -3154,8 +3174,17 @@ async function tick() {
     const data = await api("/api/sync");
     if (data.jobs) S.jobs = data.jobs;
     if (data.ai) S.status.ai = data.ai;
+    if (S.offline) {
+      S.offline = false;
+      toast("Connection to the server is back.", "ok", "Reconnected");
+    }
     render();
-  } catch {}
+  } catch (e) {
+    if (!S.offline) {
+      S.offline = true;
+      toast(e.message, "bad", "Server unreachable");
+    }
+  }
 }
 
 function render() {
@@ -4267,13 +4296,8 @@ function renderSubInspector(tab) {
     </div>
     <div class="cc-insp-section">
       <div class="cc-insp-label">Voice pitch</div>
-      <select class="cc-select" id="ccVoicePitch">
-        <option value="none" ${TL_STATE.studioSettings.pitch_preset === "none" ? "selected" : ""}>Natural (Original Pitch)</option>
-        <option value="shield_subtle_up" ${TL_STATE.studioSettings.pitch_preset === "shield_subtle_up" ? "selected" : ""}>Subtle Shield (+3% Pitch)</option>
-        <option value="shield_subtle_down" ${TL_STATE.studioSettings.pitch_preset === "shield_subtle_down" ? "selected" : ""}>Deeper Voice (-3% Pitch)</option>
-        <option value="stealth_cloak" ${TL_STATE.studioSettings.pitch_preset === "stealth_cloak" ? "selected" : ""}>Stealth Cloak (+4% Pitch & 1.02x Tempo)</option>
-        <option value="deep_radio" ${TL_STATE.studioSettings.pitch_preset === "deep_radio" ? "selected" : ""}>Deep Radio Host (-6% Pitch)</option>
-      </select>
+      <select class="cc-select" id="ccVoicePitch">${pitchOptionsHtml(TL_STATE.studioSettings.pitch_preset)}</select>
+      ${pitchPreviewBtns("ccVoicePitch", TL_STATE.projectId || "")}
     </div>
     <div class="cc-insp-section">
       <div class="cc-insp-label">Background music</div>
@@ -5690,6 +5714,22 @@ document.addEventListener("click", async e => {
   }
   if (a === "captionpreviewstop") {
     stopCaptionPreview();
+    return;
+  }
+  if (a === "pitchpreview") {
+    if (pitchAudio) { pitchAudio.pause(); pitchAudio = null; }
+    const preset = d.orig ? "none" : ($("#" + d.for)?.value || "none");
+    const start = d.for === "ed_pitch" ? Number($("#ed_start")?.value || 0)
+      : d.for === "ccVoicePitch" ? Number(TL_STATE.clips[TL_STATE.activeClipIdx]?.start || 0) : 0;
+    const q = new URLSearchParams({ preset, start, source: d.src || "" });
+    const label = b.textContent;
+    b.disabled = true;
+    b.textContent = "Loading…";
+    pitchAudio = new Audio(`/api/voice/preview?${q}`);
+    const reset = () => { b.disabled = false; b.textContent = label; };
+    pitchAudio.addEventListener("playing", reset, { once: true });
+    pitchAudio.addEventListener("error", () => { reset(); toast("Voice preview failed.", "bad"); }, { once: true });
+    pitchAudio.play().catch(reset);
     return;
   }
   if (a === "rendercomposerframe") { refreshComposerPreview(0, true); return; }

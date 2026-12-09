@@ -1,4 +1,5 @@
 import logging
+import math
 import re
 import unicodedata
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -180,7 +181,25 @@ def resolve_answer(raw: Any, options: List[Dict[str, str]]) -> Optional[str]:
     return hits[0] if len(hits) == 1 else None
 
 
+TRUE_FALSE = {"true": "A", "t": "A", "false": "B", "f": "B"}
+
+
+def _short_form(block: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if block["options"] or not block["answer"] or not block["question"]:
+        return None
+    answer = _clean(block["answer"])
+    q = {"question": _clean(" ".join(block["question"])), "explanation": _clean(" ".join(block["explanation"])),
+         "difficulty": _clean(block["difficulty"]).lower(), "sourceAnswer": answer, "parsedBy": "rules"}
+    tf = TRUE_FALSE.get(answer.casefold().rstrip(". "))
+    if tf:
+        return {**q, "options": [{"id": "A", "text": "True"}, {"id": "B", "text": "False"}], "correctAnswer": tf}
+    return {**q, "type": "open", "answer": answer, "options": [], "correctAnswer": None}
+
+
 def _block_to_question(block: Dict[str, Any]) -> Dict[str, Any]:
+    short = _short_form(block)
+    if short:
+        return short
     options = [{"id": letter, "text": _clean(text)} for letter, text in block["options"][:MAX_OPTIONS]]
     answer = resolve_answer(block["answer"], options) if block["answer"] else block["marked"]
     q = {
@@ -198,7 +217,7 @@ def _block_to_question(block: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _needs_llm(block: Dict[str, Any]) -> bool:
-    return len(block["options"]) < 2 or not block["question"]
+    return (len(block["options"]) < 2 and _short_form(block) is None) or not block["question"]
 
 
 def _answer_evident(block_text: str, letter: str, text: str) -> bool:
@@ -283,6 +302,17 @@ def validate_quiz(quiz: Dict[str, Any]) -> Dict[str, Any]:
         q["difficulty"] = diff if diff in DIFFICULTIES else ""
         issues: List[str] = []
         status = "valid"
+        if q.get("type") == "open":
+            q["answer"] = _clean(q.get("answer"))[:120]
+            q["options"], q["correctAnswer"] = [], None
+            if not q["question"]:
+                issues.append("Question text is missing.")
+            if not q["answer"]:
+                issues.append("Type the answer.")
+            q["issues"] = issues
+            q["validationStatus"] = "invalid" if issues else "valid"
+            questions.append(q)
+            continue
         if "grid" in q:
             q["grid"] = clean_grid(q["grid"])
             q["options"], q["correctAnswer"] = [], None
@@ -334,6 +364,15 @@ def validate_quiz(quiz: Dict[str, Any]) -> Dict[str, Any]:
             seen[key] = q["id"]
         if q.get("parsedBy") == "llm" and status == "valid":
             issues.append("Read by the local AI. Check the wording.")
+        fc = q.get("factCheck")
+        if isinstance(fc, dict) and (fc.get("answer") != q["correctAnswer"] or fc.get("question") != q["question"]):
+            q.pop("factCheck")
+        elif isinstance(fc, dict) and fc.get("status") == "disagree":
+            ai = next((o["text"] for o in q["options"] if o["id"] == fc.get("aiAnswer")), "")
+            note = f" {fc['note']}" if fc.get("note") else ""
+            issues.append(f"AI fact-check picked {fc.get('aiAnswer')}{f' ({ai})' if ai else ''}, not {q['correctAnswer']}. Double-check it.{note}")
+        elif isinstance(fc, dict) and fc.get("status") == "unsure" and fc.get("note"):
+            issues.append(f"AI fact-check is unsure: {fc['note']}")
         q["issues"] = issues
         q["validationStatus"] = status
         questions.append(q)
@@ -343,8 +382,17 @@ def validate_quiz(quiz: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def quiz_stats(questions: List[Dict[str, Any]]) -> Dict[str, int]:
+def answer_skew(questions: List[Dict[str, Any]]) -> str:
+    answers = [q["correctAnswer"] for q in questions if q.get("correctAnswer") and not q.get("grid")]
+    if len(answers) < 5:
+        return ""
+    top = max(set(answers), key=answers.count)
+    return top if answers.count(top) >= max(3, math.ceil(len(answers) * 0.5)) else ""
+
+
+def quiz_stats(questions: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {
+        "answer_skew": answer_skew(questions),
         "total": len(questions),
         "valid": sum(q.get("validationStatus") == "valid" for q in questions),
         "needs_attention": sum(q.get("validationStatus") != "valid" for q in questions),

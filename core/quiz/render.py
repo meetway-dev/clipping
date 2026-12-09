@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -14,6 +15,12 @@ from core.quiz.oddone import clean_grid
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PREVIEW_SHORT_SIDE = 480
 CHUNK = 6
+
+GPU_ENCODERS = {
+    "h264_nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0"],
+    "h264_qsv": ["-c:v", "h264_qsv", "-preset", "faster", "-global_quality", "20"],
+    "h264_amf": ["-c:v", "h264_amf", "-quality", "balanced", "-rc", "cqp", "-qp_i", "19", "-qp_p", "21"],
+}
 
 _W: Dict[str, Any] = {}
 _SPLIT: Dict[str, Any] = {}
@@ -32,6 +39,8 @@ def _broken(q: Dict[str, Any]) -> bool:
         return True
     if "grid" in q:
         return clean_grid(q["grid"]) is None
+    if q.get("type") == "open":
+        return not (q.get("answer") or "").strip()
     return (not q.get("correctAnswer") or q.get("correctAnswer") not in [o.get("id") for o in q.get("options") or []]
             or len(q.get("options") or []) < 2)
 
@@ -44,6 +53,29 @@ def preview_size(w: int, h: int) -> tuple:
     k = PREVIEW_SHORT_SIDE / min(w, h)
     pw, ph = int(w * k), int(h * k)
     return pw - pw % 2, ph - ph % 2
+
+
+@lru_cache(maxsize=None)
+def gpu_encoder(w: int, h: int) -> Optional[str]:
+    for name, args in GPU_ENCODERS.items():
+        cmd = [FFMPEG_PATH, "-v", "error", "-f", "lavfi", "-i", f"testsrc=duration=0.2:size={w}x{h}:rate=30", *args,
+               "-pix_fmt", "yuv420p", "-f", "null", "-"]
+        try:
+            if subprocess.run(cmd, capture_output=True, timeout=15, creationflags=NO_WINDOW).returncode == 0:
+                return name
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return None
+
+
+def video_codec_args(settings: Dict[str, Any], w: int, h: int, preview: bool) -> tuple:
+    if preview:
+        return "libx264", ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28"]
+    # shortcut: below 1440p frame drawing is the bottleneck and GPU files come out larger; revisit if drawing gets faster
+    gpu = gpu_encoder(w, h) if settings.get("encoder", "auto") == "auto" and min(w, h) >= 1440 else None
+    if gpu:
+        return gpu, GPU_ENCODERS[gpu]
+    return "libx264", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19"]
 
 
 def _init_worker(quiz, settings, assets_dir, narration, size):
@@ -117,12 +149,13 @@ def run(job: Dict[str, Any]) -> Dict[str, Any]:
     part = out_path.with_name(out_path.stem + ".part.mp4")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     w, h = size
+    codec, codec_args = video_codec_args(settings, w, h, preview)
     cmd = [
         FFMPEG_PATH, "-y", "-v", "error",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
         "-i", str(mix_path),
         "-map", "0:v", "-map", "1:a",
-        "-c:v", "libx264", "-preset", "ultrafast" if preview else "veryfast", "-crf", "28" if preview else "19",
+        *codec_args,
         "-pix_fmt", "yuv420p", "-r", str(fps),
         "-c:a", "aac", "-b:a", "128k" if preview else "192k", "-ar", "48000",
         "-t", f"{frames / fps:.3f}", "-movflags", "+faststart", str(part),
@@ -157,6 +190,11 @@ def run(job: Dict[str, Any]) -> Dict[str, Any]:
         emit("progress", stage="Encoding video", progress=96, question=total_q, total=total_q)
         proc.stdin.close()
         code = proc.wait()
+    except OSError:
+        if proc.poll() in (None, 0):
+            proc.kill()
+            raise
+        code = proc.returncode
     except BaseException:
         proc.kill()
         raise
@@ -165,28 +203,51 @@ def run(job: Dict[str, Any]) -> Dict[str, Any]:
     if code != 0:
         tail = (temp / "ffmpeg.log").read_bytes()[-600:].decode("utf-8", "replace")
         part.unlink(missing_ok=True)
+        if codec != "libx264":
+            emit("progress", stage="GPU encoder failed, retrying on CPU", progress=12, question=0, total=total_q)
+            retry = run({**job, "settings": {**settings, "encoder": "cpu"}})
+            retry["warnings"] = [*warnings, f"{codec} failed, rendered on CPU instead.", *retry["warnings"]]
+            return retry
         raise RuntimeError(f"FFmpeg failed: {tail.strip() or code}")
     emit("progress", stage="Finalizing export", progress=99, question=total_q, total=total_q)
     os.replace(part, out_path)
-    return {"output": str(out_path), "duration": tl["duration"], "fps": fps, "width": w, "height": h,
-            "frames": frames, "warnings": warnings, "render_seconds": round(time.time() - started, 1)}
+    result = {"output": str(out_path), "duration": tl["duration"], "fps": fps, "width": w, "height": h,
+              "frames": frames, "warnings": warnings, "render_seconds": round(time.time() - started, 1), "encoder": codec}
+    if not preview:
+        from core.quiz import publish
+        meta = publish.metadata(quiz, settings, tl, job.get("part") or "")
+        out_path.with_suffix(".txt").write_text(publish.metadata_text(meta), encoding="utf-8")
+        result["metadata"] = meta
+        captions = publish.srt(audio.audio_events(tl, settings, narration_files), lines, durations)
+        if captions:
+            out_path.with_suffix(".srt").write_text(captions, encoding="utf-8")
+            result["captions"] = str(out_path.with_suffix(".srt"))
+    return result
 
 
 def run_split(job: Dict[str, Any]) -> Dict[str, Any]:
     questions = job["quiz"].get("questions") or []
     folder = Path(job["out_path"])
+    size = max(1, int(job.get("group") or 1))
+    groups = [questions[i:i + size] for i in range(0, len(questions), size)]
     results = []
     try:
-        for i, q in enumerate(questions):
-            _SPLIT.update(i=i, n=len(questions))
-            results.append(run({**job, "quiz": {**job["quiz"], "questions": [q]},
-                                "out_path": str(folder / f"Q{i + 1:02d}.mp4"), "temp_dir": str(Path(job["temp_dir"]) / f"q{i + 1}")}))
+        for i, qs in enumerate(groups):
+            _SPLIT.update(i=i, n=len(groups))
+            sub = {**job, "quiz": {**job["quiz"], "questions": qs}, "temp_dir": str(Path(job["temp_dir"]) / f"q{i + 1}"),
+                   "out_path": str(folder / (f"Part {i + 1:02d}.mp4" if size > 1 else f"Q{i + 1:02d}.mp4"))}
+            if size > 1:
+                base = job["settings"].get("intro_title") or job["quiz"].get("title") or "Quiz"
+                sub["settings"] = {**job["settings"], "intro_title": f"{base} · Part {i + 1}"}
+                sub["part"] = f"Part {i + 1} of {len(groups)}"
+            results.append(run(sub))
     finally:
         _SPLIT.clear()
     first = results[0]
     return {"output": str(folder), "files": [r["output"] for r in results], "duration": sum(r["duration"] for r in results),
             "fps": first["fps"], "width": first["width"], "height": first["height"],
-            "warnings": sorted({w for r in results for w in r["warnings"]})}
+            "warnings": sorted({w for r in results for w in r["warnings"]}),
+            "metadata": [r["metadata"] for r in results if r.get("metadata")], "captions": [r["captions"] for r in results if r.get("captions")]}
 
 
 def start_process(job_path: Path) -> subprocess.Popen:

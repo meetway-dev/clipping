@@ -1,12 +1,12 @@
 import math
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageOps
 
 from .templates import (
     GREEN, Ctx, clamp, contain, draw_check, ease_back, ease_in, ease_out, get_template, load_font, make_glow,
-    paste, particles, FONT_FILES, font_path_for,
+    paste, particles, FONT_FILES, OVERFLOW, font_path_for, fit_text,
 )
 from .oddone import grid_answer
 from .timeline import (
@@ -14,7 +14,7 @@ from .timeline import (
 )
 
 
-SAFE_PORTRAIT = (0.04, 0.11, 0.85, 0.75)
+SAFE_PORTRAIT = (0.08, 0.11, 0.92, 0.75)
 SAFE_LANDSCAPE = (0.05, 0.07, 0.95, 0.88)
 
 
@@ -140,7 +140,7 @@ class QuizComposer:
         if key in self._cache:
             return self._cache[key]
         q = self.questions[i]
-        opts = q.get("options") or []
+        opts, correct_id = self._choices(q)
         qimg = self.asset(q.get("image") or "")
         L = compute_layout(self.w, self.h, len(opts), qimg is not None, self.settings["timer_position"], self.settings["safe_area"])
         x0, y0, x1, y1 = L["question"]
@@ -152,24 +152,49 @@ class QuizComposer:
         for j, o in enumerate(opts):
             _, _, cw, ch = L["cards"][j]
             oimg = self.asset(o.get("image") or "")
-            normal = self.tpl.card(self.ctx, cw, ch, o["id"], o.get("text") or "", "normal", j, oimg)
-            correct = self.tpl.card(self.ctx, cw, ch, o["id"], o.get("text") or "", "correct", j, oimg) if o["id"] == q.get("correctAnswer") else None
+            hidden = "?" if q.get("type") == "open" else o.get("text") or ""
+            normal = self.tpl.card(self.ctx, cw, ch, o["id"], hidden, "normal", j, oimg)
+            correct = self.tpl.card(self.ctx, cw, ch, o["id"], o.get("text") or "", "correct", j, oimg) if o["id"] == correct_id else None
             cards.append({"normal": normal, "correct": correct})
         data["cards"] = cards
         fx0, fy0, fx1, fy1 = L["timer"]
-        answer = next((o for o in opts if o["id"] == q.get("correctAnswer")), None)
-        bw = int((fx1 - fx0) * (0.92 if L["portrait"] else 0.6))
+        answer = next((o for o in opts if o["id"] == correct_id), None)
+        ew, eh = L["explanation"]
+        bw = ew
         bh = int(min(fy1 - fy0, 190 * self.ctx.s))
-        label = f"{answer['id']}. {answer['text']}" if answer else ""
+        label = (answer["text"] if q.get("type") == "open" else f"{answer['id']}. {answer['text']}") if answer else ""
         if q.get("grid"):
             self._grid_data(data, q["grid"], L["options"])
             label = grid_answer(q["grid"])
         data["badge"] = self.tpl.badge(self.ctx, bw, bh, label)
         if (q.get("explanation") or "").strip():
-            data["explanation"] = self.tpl.explanation_panel(self.ctx, *L["explanation"], q["explanation"])
+            s = self.ctx.s
+            _, lines, line_h = fit_text(q["explanation"], self.tpl.text_font, ew - 60 * s, eh - 116 * s, 42 * s, 18 * s)
+            eh = int(min(eh, 116 * s + len(lines) * line_h))
+            data["explanation"] = self.tpl.explanation_panel(self.ctx, ew, eh, q["explanation"])
         self._cache = {k: v for k, v in self._cache.items() if not (isinstance(k, tuple) and k[0] == "q" and abs(k[1] - i) > 1)}
         self._cache[key] = data
         return data
+
+    @staticmethod
+    def _image_reveal(img: Image.Image, mode: str, p: float) -> Image.Image:
+        if p >= 1:
+            return img
+        hold = (1 - p) ** 0.7
+        if mode == "zoom":
+            z = 1 + 4 * hold
+            w, h = img.size
+            cw, ch = max(1, int(w / z)), max(1, int(h / z))
+            box = ((w - cw) // 2, (h - ch) // 2, (w + cw) // 2, (h + ch) // 2)
+            return img.resize((w, h), Image.BILINEAR, box=box)
+        radius = max(img.size) * 0.05 * hold
+        return img.filter(ImageFilter.GaussianBlur(radius)) if radius >= 0.5 else img
+
+    @staticmethod
+    def _choices(q: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        if q.get("type") == "open":
+            return [{"id": "?", "text": q.get("answer") or ""}], "?"
+        return q.get("options") or [], q.get("correctAnswer")
 
     def _grid_data(self, data: Dict[str, Any], g: Dict[str, Any], box):
         s = self.ctx.s
@@ -178,6 +203,9 @@ class QuizComposer:
         ch = min(cw * 1.3, (box[3] - box[1] - 2 * pad) / g["rows"])
         cw = min(cw, ch * 1.3)
         cell = min(cw, ch)
+        shades = str(g["base"]).startswith("#")
+        if shades:
+            cw = ch = cell
         pw, ph = int(cw * g["cols"] + 2 * pad), int(ch * g["rows"] + 2 * pad)
         font = load_font(FONT_FILES["poppins_xb"], max(8, int(cell * 0.78)))
 
@@ -190,6 +218,14 @@ class QuizComposer:
             for r in range(g["rows"]):
                 for c in range(g["cols"]):
                     odd = (r, c) == (g["row"], g["col"])
+                    if shades:
+                        gap = cell * 0.07
+                        box = (pad + c * cw + gap, pad + r * ch + gap, pad + (c + 1) * cw - gap, pad + (r + 1) * ch - gap)
+                        if not hit:
+                            d.rounded_rectangle(box, radius=int(cell * 0.18), fill=ImageColor.getrgb(g["odd"] if odd else g["base"]))
+                        elif not odd:
+                            d.rounded_rectangle(box, radius=int(cell * 0.18), fill=(255, 255, 255, 200))
+                        continue
                     if hit and not odd:
                         color = (255, 255, 255, 170)
                     else:
@@ -338,15 +374,18 @@ class QuizComposer:
 
         if "image" in data:
             ix0, iy0, ix1, iy1 = L["image"]
-            self._put(frame, data["image"], (ix0 + ix1) / 2 + enter_dx, (iy0 + iy1) / 2, enter_a, enter_s)
+            img = data["image"]
+            if q.get("imageReveal") in ("zoom", "blur"):
+                img = self._image_reveal(img, q["imageReveal"], clamp((t - es) / max(1e-6, P["reveal"][0] - es)))
+            self._put(frame, img, (ix0 + ix1) / 2 + enter_dx, (iy0 + iy1) / 2, enter_a, enter_s)
         qx0, qy0, qx1, qy1 = L["question"]
         self._put(frame, data["panel"], (qx0 + qx1) / 2 + enter_dx, (qy0 + qy1) / 2, enter_a, enter_s)
 
         rs = P["reveal"][0]
         revealed = t >= rs
         rp = t - rs
-        correct_id = q.get("correctAnswer")
-        for j, o in enumerate(q.get("options") or []):
+        opts, correct_id = self._choices(q)
+        for j, o in enumerate(opts):
             cx, cy, cw, ch = L["cards"][j]
             start = es + ed * 0.35 + j * 0.12
             cp = (t - start) / 0.45
@@ -421,7 +460,7 @@ class QuizComposer:
         if ex and "explanation" in data and t >= ex[0]:
             xp2 = ease_out((t - ex[0]) / 0.45)
             if self.settings["blur_explanation"]:
-                self._blur_into(frame, xp2 * (1 - xp))
+                self._blur_into(frame, xp2 * (1 - xp), seg["index"])
             sx0, sy0, sx1, sy1 = L["safe"]
             badge, panel = data["badge"], data["explanation"]
             gap = 24 * s
@@ -430,14 +469,45 @@ class QuizComposer:
             self._put(frame, badge, ccx, top + badge.height / 2, xp2)
             self._put(frame, panel, ccx, top + badge.height + gap + panel.height / 2, xp2)
 
-    def _blur_into(self, frame: Image.Image, amount: float):
+    def _blur_into(self, frame: Image.Image, amount: float, index: int = -1):
         if amount <= 0.01:
             return
-        small = frame.resize((max(1, self.w // 4), max(1, self.h // 4)), Image.BILINEAR)
-        small = small.filter(ImageFilter.GaussianBlur(max(2, 6 * self.ctx.s)))
-        soft = Image.blend(small.resize(frame.size, Image.BILINEAR), Image.new("RGB", frame.size, (0, 0, 0)), 0.35)
-        frame.paste(Image.blend(frame, soft, amount))
+        full = amount >= 0.999
+        cached = self._cache.get("blur")
+        if full and cached and cached[0] == index:
+            frame.paste(cached[1])
+            return
+        small = frame.reduce(4) if self.w >= 4 and self.h >= 4 else frame.copy()
+        small = small.filter(ImageFilter.GaussianBlur(max(2, 6 * self.ctx.s))).point(lambda v: v * 0.65)
+        soft = small.resize(frame.size, Image.BILINEAR)
+        if full:
+            self._cache["blur"] = (index, soft)
+            frame.paste(soft)
+        else:
+            frame.paste(Image.blend(frame, soft, amount))
 
     def question_at(self, t: float) -> Optional[int]:
         seg = segment_at(self.timeline, t)
         return seg["index"] if seg and seg["kind"] == "question" else None
+
+    def text_overflow(self) -> List[Dict[str, Any]]:
+        out = []
+        for i, q in enumerate(self.questions):
+            seen: List[str] = []
+            token = OVERFLOW.set(seen)
+            try:
+                self._cache.pop(("q", i), None)
+                self._qdata(i)
+            finally:
+                OVERFLOW.reset(token)
+            hits = {t.casefold().removeprefix("> ").strip() for t in seen}
+            named = [("Question", q.get("question"))] + [(f"Option {o['id']}", o.get("text")) for o in q.get("options") or []]
+            named.append(("Explanation", q.get("explanation")))
+            if q.get("type") == "open":
+                named.append(("Answer", q.get("answer")))
+            parts = [label for label, text in named if (text or "").strip() and text.casefold().strip() in hits]
+            if hits and not parts:
+                parts = ["Answer banner"]
+            if parts:
+                out.append({"index": i, "parts": parts})
+        return out
