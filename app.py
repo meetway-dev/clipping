@@ -70,7 +70,8 @@ from core.quiz.timeline import (
     FORMATS as QUIZ_FORMATS, SPLIT_COPY as QUIZ_SPLIT_COPY, RESOLUTIONS as QUIZ_RESOLUTIONS, FPS_CHOICES as QUIZ_FPS, TIMER_POSITIONS, THUMBNAIL_STYLES as QUIZ_THUMBNAIL_STYLES,
     build_timeline as build_quiz_timeline, frame_size as quiz_frame_size, normalize_settings as normalize_quiz_settings,
 )
-from core.quiz.templates import list_templates, COUNTDOWN_STYLES, REVEAL_STYLES, TRANSITION_STYLES
+from core.quiz.templates import list_templates, get_template as get_quiz_template, COUNTDOWN_STYLES, REVEAL_STYLES, TRANSITION_STYLES
+from core.quiz import publish as quiz_publish
 from core.quiz.riddles import RIDDLES, PACK_VERSION as RIDDLE_PACK_VERSION
 from core.quiz import creators as quiz_creators
 from core.quiz.composer import QuizComposer
@@ -4029,6 +4030,20 @@ async def get_quiz_export_captions(quiz_id: str, i: int = -1):
     return FileResponse(path, media_type="application/x-subrip", filename=path.name)
 
 
+@app.get("/api/quiz/projects/{quiz_id}/doc")
+async def get_quiz_export_doc(quiz_id: str, i: int = -1):
+    project = _quiz_project_or_404(quiz_id)
+    exports = project["exports"]
+    if not exports or not -len(exports) <= i < len(exports):
+        raise HTTPException(status_code=404, detail="Export not found")
+    export = exports[i]
+    settings = normalize_quiz_settings(export.get("settings") or project.get("settings"))
+    text = quiz_publish.quiz_doc(project.get("quiz") or {}, settings, export, get_quiz_template(settings["template"]).label)
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(export.get("path") or "quiz").stem).strip("_") or "quiz"
+    return Response(content=text.encode("utf-8-sig"), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}_youtube_brief.txt"'})
+
+
 def _watch_quiz_render(job_id: str, proc: subprocess.Popen, job_spec: Dict[str, Any], job_file: Path):
     result = None
     error = None
@@ -4185,6 +4200,10 @@ def _launch_quiz_render(job_id: str, project: Dict[str, Any], preview: bool):
     n = len(quiz.get("questions") or [])
     group = 1 if settings["split"] == "multiple" else settings["series_size"] if settings["split"] == "series" and settings["series_size"] < n else 0
     split = not preview and group > 0
+    if settings["split"] == "multiple":
+        for part in ("intro", "outro"):
+            if not settings[f"split_{part}"]:
+                settings["timing"][part] = 0.0
     if preview:
         out_path = QUIZ_DIR / quiz_id / "preview.mp4"
     else:

@@ -13,6 +13,8 @@ THUMBNAIL_STYLES = ("viral_yellow", "dark_cinematic", "yellow_black", "red_alert
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "format": "9:16",
     "split": "single",
+    "split_intro": False,
+    "split_outro": False,
     "series_size": 10,
     "resolution": 1080,
     "fps": 30,
@@ -69,6 +71,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "background_image": "",
     "thumbnail_image": "",
     "logo": "",
+    "channel_name": "QuizVerse",
     "intro_title": "",
     "intro_subtitle": "Can you answer them all?",
     "outro_title": "HOW MANY DID YOU GET RIGHT?",
@@ -131,7 +134,7 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     s["voice"]["volume"] = _num(s["voice"]["volume"], 1.0, 0.0, 1.0)
     s["audio"]["music_volume"] = _num(s["audio"]["music_volume"], 0.18, 0.0, 1.0)
     s["audio"]["sfx_volume"] = _num(s["audio"]["sfx_volume"], 0.6, 0.0, 1.0)
-    for flag in ("dim_incorrect", "show_explanation", "safe_area", "blur_explanation"):
+    for flag in ("dim_incorrect", "show_explanation", "safe_area", "blur_explanation", "split_intro", "split_outro"):
         s[flag] = bool(s[flag])
     if s["encoder"] not in ENCODERS:
         s["encoder"] = "auto"
@@ -144,7 +147,7 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         s["thumbnail"]["style"] = "viral_yellow"
     hc = str(s["thumbnail"]["headline_color"] or "").strip()
     s["thumbnail"]["headline_color"] = hc.upper() if re.fullmatch(r"#[0-9A-Fa-f]{6}", hc) else ""
-    for text_key in ("intro_title", "intro_subtitle", "outro_title", "outro_subtitle", "outro_cta", "background_image", "thumbnail_image", "logo", "template"):
+    for text_key in ("intro_title", "intro_subtitle", "outro_title", "outro_subtitle", "outro_cta", "background_image", "thumbnail_image", "logo", "template", "channel_name"):
         s[text_key] = str(s[text_key] or "")[:300]
     one = s["split"] == "multiple"
     for key, pair in SPLIT_COPY.items():

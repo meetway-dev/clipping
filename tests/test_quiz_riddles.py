@@ -13,8 +13,9 @@ QUIZ = {"title": "R", "questions": [
 ]}
 
 
-def test_pack_is_ten_separate_templates():
-    assert len(RIDDLES) == 10 and all(t.startswith("mz_") for t in RIDDLES)
+def test_pack_is_twelve_templates_and_retired_ids_redirect():
+    assert len(pack_templates()) == 12 and all(t.startswith("mz_") for t in RIDDLES)
+    assert get_template("mz_candle").id == "mz_noir" and "mz_candle" not in {t["id"] for t in pack_templates()}
     assert not set(RIDDLES) & set(TEMPLATES) and not set(RIDDLES) & {t["id"] for t in list_templates()}
     assert all(get_template(tid) is RIDDLES[tid] for tid in RIDDLES)
     assert get_template("mz_missing").id == "game_show"

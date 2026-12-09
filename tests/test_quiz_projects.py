@@ -74,7 +74,7 @@ def test_asset_upload_validated(client):
 
 def test_options_and_thumbnails(client):
     opts = client.get("/api/quiz/options").json()
-    assert len(opts["templates"]) == 20 and opts["defaults"]["template"] == "notebook" and opts["defaults"]["timing"]["countdown"] == 8
+    assert len(opts["templates"]) == 24 and opts["defaults"]["template"] == "notebook" and opts["defaults"]["timing"]["countdown"] == 8
     r = client.get("/api/quiz/templates/cartoon/thumb")
     assert r.status_code == 200 and Image.open(io.BytesIO(r.content)).size == (270, 480)
 

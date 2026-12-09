@@ -101,7 +101,7 @@ def narration_lines(quiz: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str,
         lines["intro"] = _sentences(settings["intro_title"] or quiz.get("title"), settings["intro_subtitle"])
     for i, q in enumerate(quiz.get("questions") or []):
         if v["read_question"]:
-            lines[f"q{i}"] = f"{ask.format(n=i + 1)} {q.get('question', '')}"
+            lines[f"q{i}"] = f"{'' if settings['split'] == 'multiple' else ask.format(n=i + 1)} {q.get('question', '')}".strip()
         ans = next((o for o in q.get("options") or [] if o["id"] == q.get("correctAnswer")), None)
         if v["read_answer"] and ans:
             lines[f"a{i}"] = reveals[i % len(reveals)].format(id=ans["id"], text=ans["text"])

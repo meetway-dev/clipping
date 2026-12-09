@@ -152,3 +152,11 @@ def test_narration_varies_and_follows_voice_language():
     assert lines["q0"].startswith("Pregunta 1.") and lines["a0"].startswith("La respuesta es B")
     en = narration_lines(QUIZ, normalize_settings({"voice": {"enabled": True}}))
     assert en["a0"] == "The answer is B. b." and en["a1"] == "It's D! d."
+
+
+
+def test_kid_timer_ships_all_five_faces():
+    from core.quiz.templates import _kid_portrait
+    faces = [_kid_portrait(i, 69, 100) for i in range(5)]
+    assert all(f is not None and f.size == (69, 100) for f in faces)
+    assert len({f.tobytes() for f in faces}) == 5

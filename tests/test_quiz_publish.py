@@ -1,6 +1,6 @@
 from core.quiz import render as R
 from core.quiz.audio import audio_events, narration_lines
-from core.quiz.publish import chapters, metadata, metadata_text, srt
+from core.quiz.publish import chapters, metadata, metadata_text, quiz_doc, srt
 from core.quiz.timeline import build_timeline, normalize_settings
 
 Q = {"question": "Which planet is red?", "options": [{"id": "A", "text": "Mars"}, {"id": "B", "text": "Venus"}], "correctAnswer": "A"}
@@ -59,3 +59,18 @@ def test_series_settings_and_grouping(monkeypatch, tmp_path):
     assert [j["part"] for j in seen] == ["Part 1 of 3", "Part 2 of 3", "Part 3 of 3"]
     assert seen[1]["settings"]["intro_title"] == "Space Quiz · Part 2" and res["files"][2].endswith("Part 03.mp4")
     assert [m["title"] for m in res["metadata"]] == ["Part 1 of 3", "Part 2 of 3", "Part 3 of 3"]
+
+
+def test_quiz_doc_lists_every_question_answer_and_skips_empty_fields():
+    qz = {"title": "Space Quiz", "questions": [
+        {**Q, "explanation": "Iron oxide.", "difficulty": "easy"},
+        {"type": "open", "question": "Closest star?", "answer": "The Sun"},
+        {"question": "Odd one out", "grid": {"row": 1, "col": 2}},
+    ]}
+    s = normalize_settings({"channel_name": ""})
+    tl = build_timeline(qz, s)
+    doc = quiz_doc(qz, s, {"duration": tl["duration"], "metadata": metadata(qz, s, tl)}, "Neon Trivia")
+    assert "\r\n" in doc and "Channel:" not in doc and "\r\n\r\n\r\n" not in doc
+    for part in ("1. Which planet is red?", "   A) Mars", "Answer: A) Mars", "Why: Iron oxide.", "Answer: The Sun", "Answer: Row 2, Column 3", "Visual style: Neon Trivia"):
+        assert part in doc
+    assert "QuizVerse" in quiz_doc(qz, normalize_settings({}), {"duration": 30})

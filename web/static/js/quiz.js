@@ -39,6 +39,9 @@ const QZ_TIMING = [
 const QZ_LABELS = {
   template: "Template default", ring: "Circular ring", number: "Big number", bar: "Progress bar",
   digital: "Digital clock", segments: "Segment ring", bubble: "Bubble", sketch: "Hand-drawn", terminal: "Terminal bar",
+  bomb: "Funny · Ticking bomb", face: "Funny · Worried face", jelly: "Funny · Jelly bounce",
+  bulb: "Thinking · Light bulb", thought: "Thinking · Thought bubble", hourglass: "Thinking · Hourglass", gears: "Thinking · Gears", thinkfast: "Thinking · Think Fast ring", kidtimer: "Kid · Think Fast ring", kidring: "Kid · Face ring", kidbubble: "Kid · Talking bubble",
+  rocket: "Funny · Rocket launch", stopwatch: "Thinking · Stopwatch", race: "Funny · Race to finish",
   glow: "Glow", pulse: "Pulse", stamp: "Check stamp", confetti: "Confetti burst", slide: "Slide", fade: "Fade", zoom: "Zoom",
   middle: "Between question & answers", top: "Above the question", bottom: "Below the answers",
   viral_yellow: "Viral Yellow Challenge", dark_cinematic: "Dark Cinematic", yellow_black: "Yellow vs Black", red_alert: "Red Alert", premium: "Premium Knowledge"
@@ -801,6 +804,7 @@ function qzDesignHtml() {
           <div class="seg qz-seg">${formats}</div>
           <div class="seg qz-seg" role="group" aria-label="Videos">${splits}</div>
           ${s.split === "series" ? `<label class="qz-field"><span>Questions per part</span><input type="number" min="2" max="100" data-num="1" data-qf="settings.series_size" value="${s.series_size || 10}"></label>` : ""}
+          ${s.split === "multiple" ? `${qzCheck("settings.split_intro", "Add intro to each video")}${qzCheck("settings.split_outro", "Add outro (subscribe, \"did you get it right?\")")}` : ""}
         </section>
         <section class="qz-card" ${show("format")}><h3>Timing</h3>
           ${qzRange("settings.timing.countdown", "Countdown", 3, 30, 1, "s")}
@@ -834,11 +838,11 @@ function qzDesignHtml() {
         </section>
         <section class="qz-card" ${show("brand")}><h3>Branding</h3>
           <div class="qz-grid">${qzAssetField("logo", "Logo")}${qzAssetField("background_image", "Background image")}</div>
-          ${qzText("settings.intro_title", "Intro title", QZ.project.quiz?.title || "")}
-          ${qzText("settings.intro_subtitle", "Intro subtitle")}
-          ${qzText("settings.outro_title", "Final screen title")}
+          ${s.split !== "multiple" || s.split_intro ? `${qzText("settings.intro_title", "Intro title", QZ.project.quiz?.title || "")}
+          ${qzText("settings.intro_subtitle", "Intro subtitle")}` : ""}
+          ${s.split !== "multiple" || s.split_outro ? `${qzText("settings.outro_title", "Final screen title")}
           ${qzText("settings.outro_subtitle", "Final screen message")}
-          ${qzText("settings.outro_cta", "Call to action")}
+          ${qzText("settings.outro_cta", "Call to action")}` : ""}
         </section>
         <section class="qz-card" ${show("brand")}><div class="qz-card-head"><h3>Thumbnail</h3>
           <button class="btn sm" data-act="qz-thumb-ai" ${QZ.design.ai || !t.enabled ? "disabled" : ""}>${ic("sparkles")}${QZ.design.ai ? "Writing…" : "Regenerate with AI"}</button></div>
@@ -1427,9 +1431,11 @@ function qzExportHtml() {
         ${latest.files ? "" : `<div class="qz-stage ar-${String(latest.settings?.format || s.format).replace(":", "x")}"><video controls src="/api/quiz/projects/${P.id}/video?kind=export&i=${latest.i}#t=1"></video></div>`}
         <code class="qz-path">${esc(latest.path)}</code>
         <div class="qz-export-actions">
+          <button class="btn primary" data-act="qz-dlbundle" data-i="${latest.i}" data-zip="${latest.files ? 1 : ""}" data-thumb="${latest.thumbnail ? 1 : ""}">${ic("down")}Export video, thumbnail &amp; doc</button>
+          <a class="btn" href="/api/quiz/projects/${P.id}/doc?i=${latest.i}" download>${ic("down")}YouTube doc (TXT)</a>
           <button class="btn" data-act="qz-openfolder" data-i="${latest.i}">${ic("folder")}Open folder</button>
           ${latest.files
-            ? `<button class="btn primary" data-act="qz-dlall" data-i="${latest.i}" data-n="${latest.files.length}">${ic("down")}Download all ${latest.files.length} videos</button>
+            ? `<button class="btn" data-act="qz-dlall" data-i="${latest.i}" data-n="${latest.files.length}">${ic("down")}Download all ${latest.files.length} videos</button>
                <a class="btn" href="/api/quiz/projects/${P.id}/zip?i=${latest.i}" download>${ic("down")}ZIP</a>`
             : `<a class="btn" href="/api/quiz/projects/${P.id}/video?kind=export&i=${latest.i}" download>${ic("down")}Download MP4</a>`}
           ${latest.thumbnail ? `<a class="btn" href="/api/quiz/projects/${P.id}/thumbnail?i=${latest.i}" download>${ic("down")}Download thumbnail</a>` : ""}
@@ -1703,6 +1709,7 @@ async function quizAction(a, d, b, e) {
     case "qz-set":
       qzSetPath(P, d.k, d.v);
       if (d.k === "settings.format" && d.v !== "9:16" && P.settings.split === "multiple") P.settings.split = "single";
+      if (d.k === "settings.split" && d.v === "multiple") (P.settings.timing ||= {}).countdown = 6;
       if (["settings.split", "settings.format"].includes(d.k)) qzSplitCopy(P.settings);
       qzDirty(true); drawQuiz(); return;
     case "qz-pv-mode": QZ.pv.playing = false; QZ.pv.mode = d.v; drawQuiz(); return;
@@ -1740,6 +1747,17 @@ async function quizAction(a, d, b, e) {
         await qzSleep(400);
       }
       return;
+    case "qz-dlbundle": {
+      const base = `/api/quiz/projects/${P.id}`;
+      const urls = [d.zip ? `${base}/zip?i=${d.i}` : `${base}/video?kind=export&i=${d.i}`, d.thumb && `${base}/thumbnail?i=${d.i}`, `${base}/doc?i=${d.i}`].filter(Boolean);
+      for (const href of urls) {
+        const a = Object.assign(document.createElement("a"), { href, download: "" });
+        document.body.append(a); a.click(); a.remove();
+        await qzSleep(400);
+      }
+      toast(`${urls.length} files downloading.`, "ok");
+      return;
+    }
     case "qz-openfolder":
       try { await send(`/api/quiz/projects/${P.id}/open-folder?i=${d.i}`, {}); } catch (err) { toast(err.message, "bad"); }
       return;
@@ -1774,7 +1792,7 @@ document.addEventListener("input", e => {
     if (path === "raw_input") { const c = $("#qzCount"); if (c) c.textContent = `${v.length.toLocaleString()} characters · ${v ? v.split("\n").length : 0} lines`; }
     qzDirty(path.startsWith("settings"));
     if (el.type === "checkbox" || el.tagName === "SELECT") {
-      if (["settings.voice.enabled", "settings.audio.music", "settings.audio.sfx", "settings.thumbnail.enabled", "settings.thumbnail.style"].includes(path)) drawQuiz();
+      if (["settings.voice.enabled", "settings.audio.music", "settings.audio.sfx", "settings.thumbnail.enabled", "settings.thumbnail.style", "settings.split_intro", "settings.split_outro"].includes(path)) drawQuiz();
     }
     return;
   }

@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from core.config import QUIZ_ART_DIR, QUIZ_DIR
 from .templates import (
-    COUNTDOWN_STYLES, FONT_FILES, GREEN, GREEN_DEEP, Ctx, Template, draw_check, draw_text, load_font, particles,
+    COUNTDOWN_STYLES, FONT_FILES, FUN_COUNTDOWNS, GREEN, GREEN_DEEP, Ctx, Template, draw_check, draw_text, load_font, particles,
     radial_gradient, supersample, vertical_gradient,
 )
 from .timeline import TIMING_LIMITS
@@ -29,7 +29,7 @@ ART_SIZE = (1440, 1440)
 _ART_CACHE: Dict[Tuple[str, int, int], Image.Image] = {}
 
 FONTS = tuple(FONT_FILES)
-COUNTDOWNS = tuple(c for c in COUNTDOWN_STYLES if c != "template")
+COUNTDOWNS = tuple(c for c in COUNTDOWN_STYLES if c != "template" and c not in FUN_COUNTDOWNS)
 ENTRANCES = ("slide", "pop", "fade", "wipe")
 HEADERS = ("pill", "text")
 BG_STYLES = ("solid", "vertical", "radial", "diagonal")

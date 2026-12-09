@@ -14,7 +14,7 @@ from .timeline import (
 )
 
 
-SAFE_PORTRAIT = (0.08, 0.11, 0.92, 0.75)
+SAFE_PORTRAIT = (0.08, 0.055, 0.92, 0.75)
 SAFE_LANDSCAPE = (0.05, 0.07, 0.95, 0.88)
 
 
@@ -30,9 +30,9 @@ def compute_layout(w: int, h: int, n_opts: int, has_image: bool, timer_pos: str 
     sx0, sy0, sx1, sy1 = safe
     sh = sy1 - sy0
     header = (sx0, sy0, sx1, sy0 + (90 if portrait else 80) * s)
-    sizes = {"q": 0.27, "t": 0.1, "o": 0.57} if portrait else {"q": 0.29, "t": 0.14, "o": 0.43}
+    sizes = {"q": 0.22, "t": 0.2, "o": 0.54} if portrait else {"q": 0.24, "t": 0.23, "o": 0.39}
     order = {"top": "tqo", "bottom": "qot"}.get(timer_pos, "qto")
-    bands, y = {}, max(0.085 if portrait else 0.11, (header[3] - sy0) / sh + 0.01)
+    bands, y = {}, max(0.09 if portrait else 0.13, (header[3] - sy0) / sh + 0.025)
     fit = min(1.0, (1 - y - 0.03) / sum(sizes.values()))
     for key in order:
         bands[key] = (sx0, sy0 + sh * y, sx1, sy0 + sh * (y + sizes[key] * fit))
@@ -119,9 +119,30 @@ class QuizComposer:
             else:
                 bg = self.tpl.background(self.ctx)
             self._bg = bg.convert("RGB")
+            self._watermark(self._bg)
         frame = self._bg.copy()
         self.tpl.animate(frame, self.ctx, t)
         return frame
+
+    def _watermark(self, bg: Image.Image):
+        name = self.settings["channel_name"].strip()
+        sy1 = compute_layout(self.w, self.h, 4, False, safe_area=self.settings["safe_area"])["safe"][3]
+        room = self.h - sy1
+        s = self.ctx.s
+        if not name or room < 40 * s:
+            return
+        size = min(96 * s, room * 0.55)
+        font = load_font(font_path_for(name, "poppins_black"), int(size))
+        track = size * 0.08
+        widths = [font.getlength(ch) for ch in name]
+        tw = sum(widths) + track * (len(name) - 1)
+        layer = Image.new("RGBA", bg.size, (0, 0, 0, 0))
+        d = ImageDraw.Draw(layer)
+        x, cy = (self.w - tw) / 2, sy1 + room * 0.42
+        for ch, cw in zip(name, widths):
+            d.text((x, cy), ch, font=font, fill=self.tpl.text_color[:3] + (46,), anchor="lm")
+            x += cw + track
+        bg.paste(Image.alpha_composite(bg.convert("RGBA"), layer).convert("RGB"))
 
     def _put(self, frame: Image.Image, img: Image.Image, cx: float, cy: float, alpha: float = 1.0, scale: float = 1.0):
         dx, ga, gs = self._g
@@ -169,8 +190,8 @@ class QuizComposer:
         data["badge"] = self.tpl.badge(self.ctx, bw, bh, label)
         if (q.get("explanation") or "").strip():
             s = self.ctx.s
-            _, lines, line_h = fit_text(q["explanation"], self.tpl.text_font, ew - 60 * s, eh - 116 * s, 42 * s, 18 * s)
-            eh = int(min(eh, 116 * s + len(lines) * line_h))
+            _, lines, line_h = fit_text(q["explanation"], self.tpl.expl_font, ew - 80 * s, eh - 140 * s, self.tpl.expl_size * s, 30 * s)
+            eh = int(min(eh, 140 * s + len(lines) * line_h))
             data["explanation"] = self.tpl.explanation_panel(self.ctx, ew, eh, q["explanation"])
         self._cache = {k: v for k, v in self._cache.items() if not (isinstance(k, tuple) and k[0] == "q" and abs(k[1] - i) > 1)}
         self._cache[key] = data
@@ -370,7 +391,7 @@ class QuizComposer:
 
         hx0, hy0, hx1, hy1 = L["header"]
         dx, ga, gs = self._g
-        self.tpl.header(frame, self.ctx, (hx0 + dx, hy0 - (1 - ease_out(ep / 0.6)) * 60 * s, hx1 + dx, hy1), i + 1, len(self.questions), clamp(ep / 0.5) * ga)
+        self.tpl.header(frame, self.ctx, (hx0 + dx, hy0 - (1 - ease_out(ep / 0.6)) * 60 * s, hx1 + dx, hy1), i + 1, len(self.questions), clamp(ep / 0.5) * ga * 0.7)
 
         if "image" in data:
             ix0, iy0, ix1, iy1 = L["image"]
