@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 import shutil
 import time
@@ -33,6 +34,27 @@ def sanitize_topic_filename(raw_topic: str) -> str:
         prefix_length = MAX_TOPIC_FILENAME_LENGTH - len(suffix) - 1
         safe = f"{safe[:prefix_length].rstrip('_')}_{suffix}"
     return safe or "Video_Clip"
+
+
+def cached_transcribe(transcriber: Any, video_path: str, language: Optional[str] = None) -> Dict[str, Any]:
+    """Transcribes once per file, model and language; later calls read the saved transcript."""
+    stat = Path(video_path).stat()
+    model = getattr(transcriber, "model_size", "")
+    key = f"{Path(video_path).resolve()}|{stat.st_size}|{int(stat.st_mtime)}|{language or 'auto'}|{model}"
+    cache_file = TEMP_DIR / "transcripts" / f"{hashlib.sha1(key.encode('utf-8')).hexdigest()}.json"
+    if cache_file.is_file():
+        try:
+            return json.loads(cache_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    result = transcriber.transcribe(str(video_path), language=language)
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(json.dumps(result), encoding="utf-8")
+    except OSError as exc:
+        print(f"[Pipeline] Could not cache transcript: {exc}")
+    return result
+
 
 class ClipForgePipeline:
     """
@@ -91,6 +113,7 @@ class ClipForgePipeline:
         top_caption_style: str = "editorial_glass",
         language: Optional[str] = "en",
         ai_processing_mode: Optional[str] = None,
+        selected_clips: Optional[List[Dict[str, Any]]] = None,
         progress_cb: Optional[Callable[[str, float], None]] = None
     ) -> Dict[str, Any]:
         """
@@ -124,7 +147,7 @@ class ClipForgePipeline:
             detail="Whisper AI extracting audio waveforms & word timings"
         )
         transcribe_lang = None if (not language or language.lower() in ["auto", "none"]) else language
-        transcription_result = self.transcriber.transcribe(str(video_p), language=transcribe_lang)
+        transcription_result = cached_transcribe(self.transcriber, str(video_p), transcribe_lang)
         segments = transcription_result["segments"]
         words = transcription_result["words"]
 
@@ -148,7 +171,7 @@ class ClipForgePipeline:
         def viral_sub_progress(sub_msg: str, sub_pct: float):
             update_progress(sub_msg, sub_pct, step=2, step_name="AI Research", detail=sub_msg)
 
-        viral_clips = self.viral_detector.find_viral_clips(
+        viral_clips = [dict(c) for c in selected_clips] if selected_clips else self.viral_detector.find_viral_clips(
             segments=segments,
             min_seconds=min_clip_seconds,
             max_seconds=max_clip_seconds,
@@ -166,7 +189,7 @@ class ClipForgePipeline:
             detail=f"AI verified {len(viral_clips)} complete-thought clips with 90%+ viral scores"
         )
 
-        if not viral_clips:
+        if not viral_clips and not selected_clips:
             # Last-resort extraction must still be a complete sentence, never a blind 0-to-45 second cut.
             relax_min = max(8.0, min_clip_seconds * 0.5)
             relax_max = max(max_clip_seconds, 75.0)
@@ -197,7 +220,7 @@ class ClipForgePipeline:
 
         # Guarantee requested clip count if video duration permits
         total_vid_dur = float(transcription_result.get("duration", 0.0))
-        if len(viral_clips) < max_clips and total_vid_dur >= min_clip_seconds * 1.5 and segments:
+        if not selected_clips and len(viral_clips) < max_clips and total_vid_dur >= min_clip_seconds * 1.5 and segments:
             relax_min = max(15.0, min_clip_seconds * 0.75)
             relax_max = max(max_clip_seconds, 75.0)
             more_clips = self.viral_detector.find_viral_clips(

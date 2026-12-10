@@ -506,7 +506,8 @@ const TIKTOK_SAFE_SVG = `<svg class="tk-safe" viewBox="0 0 1080 1920" preserveAs
 const DRAFT = {
   link: null, file: null, busy: false, activeTab: "youtube", workflowMode: "auto",
   sourceProject: null, fetchingSource: false, fetchProgress: 0,
-  fetchMessage: "", fetchError: ""
+  fetchMessage: "", fetchError: "",
+  scan: null, scanKey: "", scanSel: [], scanning: false, scanProgress: 0, scanMessage: "", scanError: "", hints: ""
 };
 
 function drawAdd(variant) {
@@ -595,6 +596,12 @@ function drawAdd(variant) {
       <!-- Interactive File / Link Preview Card (Attachment) -->
       <div class="att" id="att"><div><div class="att-in" id="attIn"></div></div></div>
 
+      <details class="scan-notes workflow-auto-setting" ${DRAFT.hints ? "open" : ""} ${DRAFT.workflowMode === "custom" ? "hidden" : ""}>
+        <summary>Paste timestamps or chapters <small>optional · helps AI pick meaningful clips</small></summary>
+        <textarea id="clipHints" rows="5" aria-label="Pasted timestamps or chapters"
+                  placeholder="Paste a clip list like “Topic (0:15:12-0:15:48)” or chapters like “Topic [A: 2:30, V: 0:11]”">${esc(DRAFT.hints)}</textarea>
+      </details>
+
       <!-- Enhanced Composer Bottom Action Bar -->
       <div class="composer-bar">
         <div class="composer-quick-actions">
@@ -606,6 +613,10 @@ function drawAdd(variant) {
         </div>
 
         <div class="composer-source-actions">
+          <button class="btn source-fetch-btn workflow-auto-setting" id="scanBtn" type="button" data-act="viral_scan"
+                  ${DRAFT.workflowMode === "custom" ? "hidden" : ""}>
+            ${ic("search")} <span>Scan for viral clips</span>
+          </button>
           <button class="btn primary make-clips-btn" id="goBtn" type="submit" ${DRAFT.workflowMode === "custom" ? "hidden" : ""}>
             <span class="btn-shine"></span>
             ${ic("sparkles")}
@@ -630,6 +641,7 @@ function drawAdd(variant) {
           <span id="sourceFetchProgressFill"></span>
         </div>
       </div>
+      <div class="scan-panel workflow-auto-setting" id="scanPanel" ${DRAFT.workflowMode === "custom" ? "hidden" : ""}></div>
 
       <!-- Settings, one job at a time -->
       <div class="composer-opts" inert data-panel="${DRAFT.workflowMode === "custom" ? "style" : "ai"}">
@@ -1061,8 +1073,16 @@ function updateSourceActions() {
   }
   if (makeButton) {
     makeButton.hidden = isCustom;
-    if (!DRAFT.busy) makeButton.disabled = DRAFT.fetchingSource;
+    if (!DRAFT.busy) makeButton.disabled = DRAFT.fetchingSource || DRAFT.scanning;
   }
+  const scanButton = $("#scanBtn");
+  if (scanButton) {
+    scanButton.disabled = DRAFT.scanning;
+    scanButton.innerHTML = DRAFT.scanning
+      ? `<span class="source-fetch-spinner" aria-hidden="true"></span><span>Scanning…</span>`
+      : `${ic("search")} <span>${scanReady() ? "Scan again" : "Scan for viral clips"}</span>`;
+  }
+  drawScanPanel();
   if (customButton) customButton.hidden = !isCustom || !DRAFT.sourceProject;
   const showProgress = DRAFT.fetchingSource || DRAFT.fetchError || (isCustom && DRAFT.sourceProject);
   if (progress) progress.hidden = !showProgress;
@@ -1078,6 +1098,137 @@ function updateSourceActions() {
   if (track) track.setAttribute("aria-valuenow", String(Math.round(DRAFT.fetchProgress)));
   progress?.classList.toggle("is-error", Boolean(DRAFT.fetchError));
   progress?.classList.toggle("is-ready", Boolean(DRAFT.sourceProject));
+}
+
+function scanSourceKey() {
+  if (DRAFT.file) return `f:${DRAFT.file.name}:${DRAFT.file.size}`;
+  return `u:${DRAFT.link?.url || $("#url")?.value.trim() || ""}`;
+}
+
+function scanReady() {
+  return Boolean(DRAFT.scan) && DRAFT.scanKey === scanSourceKey();
+}
+
+function fmtClock(sec) {
+  const t = Math.max(0, Math.round(Number(sec) || 0));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+  const ss = String(s).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+const SCAN_ORIGIN = {
+  both: ["Your notes + AI", "both"],
+  notes_range: ["Your timestamps", "notes"],
+  notes_chapter: ["Your chapter", "notes"],
+  ai: ["AI pick", "ai"],
+  auto: ["Backup", "auto"]
+};
+
+function drawScanPanel() {
+  const box = $("#scanPanel");
+  if (!box) return;
+  if (DRAFT.scanning || DRAFT.scanError) {
+    box.innerHTML = `
+      <div class="source-fetch-progress ${DRAFT.scanError ? "is-error" : ""}" role="status" aria-live="polite">
+        <div class="source-fetch-progress-copy">
+          <span>${esc(DRAFT.scanError ? `Scan failed: ${DRAFT.scanError}` : DRAFT.scanMessage)}</span>
+          <span>${DRAFT.scanning ? `${Math.round(DRAFT.scanProgress)}%` : ""}</span>
+        </div>
+        <div class="source-fetch-progress-track" role="progressbar" aria-label="Viral scan progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(DRAFT.scanProgress)}">
+          <span style="width:${DRAFT.scanProgress}%"></span>
+        </div>
+      </div>`;
+    return;
+  }
+  if (!scanReady()) { box.innerHTML = ""; return; }
+  const r = DRAFT.scan;
+  const strong = r.clips.filter(c => c.origin !== "auto").length;
+  const backup = r.clips.length - strong;
+  const sel = new Set(DRAFT.scanSel);
+  box.innerHTML = `
+    <section class="scan-overview" aria-label="Viral clip overview">
+      <header class="scan-head">
+        <div>
+          <strong>${strong} strong clip${strong === 1 ? "" : "s"} found${backup ? ` <small>+ ${backup} backup</small>` : ""}</strong>
+          <span>${esc(r.title)} · ${fmtClock(r.duration)}${r.hint_count ? ` · ${r.hint_count} timestamps from your notes` : ""} · transcript saved</span>
+        </div>
+        <div class="scan-head-actions">
+          <button type="button" class="chip" data-act="scan_pick" data-v="strong">Select strong</button>
+          <button type="button" class="chip" data-act="scan_pick" data-v="none">Clear</button>
+        </div>
+      </header>
+      ${r.overview ? `<p class="scan-summary">${esc(r.overview)}</p>` : ""}
+      <ol class="scan-list">
+        ${r.clips.map((c, i) => {
+          const [label, tone] = SCAN_ORIGIN[c.origin] || SCAN_ORIGIN.ai;
+          return `
+          <li>
+            <label class="scan-item ${sel.has(i) ? "on" : ""}">
+              <input type="checkbox" data-act="scan_toggle" data-i="${i}" ${sel.has(i) ? "checked" : ""}>
+              <span class="scan-item-body">
+                <span class="scan-item-meta">
+                  <span class="scan-badge ${tone}">${label}</span>
+                  <span>${fmtClock(c.start)}–${fmtClock(c.end)} · ${Math.round(c.duration || (c.end - c.start))}s</span>
+                  <span class="scan-score">${Math.round(c.virality_score || 0)}</span>
+                </span>
+                <strong>${esc(c.title || c.hook || "Untitled moment")}</strong>
+                ${c.hook && c.hook !== c.title ? `<span class="scan-hook">“${esc(c.hook)}”</span>` : ""}
+                ${c.full_transcript ? `<span class="scan-quote">${esc(String(c.full_transcript).slice(0, 220))}${String(c.full_transcript).length > 220 ? "…" : ""}</span>` : ""}
+              </span>
+            </label>
+          </li>`;
+        }).join("")}
+      </ol>
+      <footer class="scan-foot">
+        <span>Your Customize settings (captions, frame, sound) apply to every clip.</span>
+        <button type="button" class="btn primary" data-act="scan_create" ${sel.size ? "" : "disabled"}>
+          ${ic("sparkles")} <span>Create ${sel.size} selected clip${sel.size === 1 ? "" : "s"}</span>
+        </button>
+      </footer>
+    </section>`;
+}
+
+async function runViralScan() {
+  if (DRAFT.scanning) return;
+  const url = DRAFT.link?.url || $("#url")?.value.trim();
+  if (!DRAFT.file && !url) { toast("Paste a YouTube link or upload a file first", "bad"); return; }
+  const fd = new FormData();
+  if (DRAFT.file) fd.append("file", DRAFT.file);
+  else fd.append("youtube_url", url);
+  DRAFT.hints = $("#clipHints")?.value.trim() || "";
+  fd.append("hints", DRAFT.hints);
+  fd.append("language", $("#o_lang")?.value || "en");
+  fd.append("min_clip_seconds", $("#o_min")?.value || "25");
+  fd.append("max_clip_seconds", $("#o_maxlen")?.value || "65");
+  fd.append("ai_processing_mode", $("#o_ai_mode")?.value || S.status.ai.processing_mode || "maximum_quality");
+  const key = scanSourceKey();
+  Object.assign(DRAFT, { scanning: true, scanProgress: 0, scanError: "", scan: null, scanSel: [],
+    scanMessage: DRAFT.file ? "Uploading video…" : "Downloading video…" });
+  updateSourceActions();
+  try {
+    const resp = await fetch("/api/viral-scan/start", { method: "POST", body: fd });
+    const accepted = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(accepted.detail || resp.statusText);
+    let job;
+    do {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      job = await api(`/api/viral-scan/${accepted.job_id}`);
+      DRAFT.scanProgress = Math.max(DRAFT.scanProgress, Number(job.progress) || 0);
+      DRAFT.scanMessage = `${job.stage || "Scanning"} · ${job.detail || ""}`;
+      drawScanPanel();
+      if (job.status === "failed") throw new Error(job.error || "Scan failed.");
+    } while (job.status !== "completed");
+    DRAFT.scan = { ...job.result, id: accepted.job_id };
+    DRAFT.scanKey = key;
+    DRAFT.scanSel = DRAFT.scan.clips.map((c, i) => c.origin !== "auto" ? i : -1).filter(i => i >= 0);
+    toast(`Scan done: ${DRAFT.scanSel.length} strong clips found.`, "ok");
+  } catch (err) {
+    DRAFT.scanError = err.message || String(err);
+    toast(DRAFT.scanError, "bad");
+  } finally {
+    DRAFT.scanning = false;
+    updateSourceActions();
+  }
 }
 
 function drawAtt() {
@@ -5466,6 +5617,19 @@ document.addEventListener("click", async e => {
     drawAtt(); updateSourceActions(); return;
   }
   if (a === "fetch_source") { fetchSourceForCustomEditing(); return; }
+  if (a === "viral_scan") { runViralScan(); return; }
+  if (a === "scan_toggle") {
+    const i = Number(d.i);
+    DRAFT.scanSel = b.checked ? [...new Set([...DRAFT.scanSel, i])] : DRAFT.scanSel.filter(x => x !== i);
+    drawScanPanel();
+    return;
+  }
+  if (a === "scan_pick") {
+    DRAFT.scanSel = d.v === "none" ? [] : DRAFT.scan.clips.map((c, i) => c.origin !== "auto" ? i : -1).filter(i => i >= 0);
+    drawScanPanel();
+    return;
+  }
+  if (a === "scan_create") { submitClipJob(b, true); return; }
   if (a === "selectworkflow") {
     DRAFT.workflowMode = d.workflow === "custom" ? "custom" : "auto";
     updateSourceActions();
@@ -7229,11 +7393,18 @@ document.addEventListener("submit", async e => {
       fetchSourceForCustomEditing();
       return;
     }
-    const btn = $("#goBtn");
+    submitClipJob($("#goBtn"), false);
+  }
+});
+
+async function submitClipJob(btn, onlySelected) {
     btn.disabled = true;
     try {
       const fd = new FormData();
-      if (DRAFT.file) {
+      if (scanReady()) {
+        fd.append("scan_id", DRAFT.scan.id);
+        if (onlySelected) fd.append("selected_clips", JSON.stringify(DRAFT.scanSel));
+      } else if (DRAFT.file) {
         fd.append("file", DRAFT.file);
       } else if (DRAFT.link) {
         fd.append("youtube_url", DRAFT.link.url);
@@ -7302,7 +7473,11 @@ document.addEventListener("submit", async e => {
       DRAFT.file = null;
       DRAFT.sourceProject = null;
       DRAFT.fetchError = "";
+      DRAFT.scan = null;
+      DRAFT.scanSel = [];
+      DRAFT.hints = "";
       if ($("#url")) $("#url").value = "";
+      if ($("#clipHints")) $("#clipHints").value = "";
       drawAtt();
       updateSourceActions();
       go("library");
@@ -7312,8 +7487,7 @@ document.addEventListener("submit", async e => {
     } finally {
       btn.disabled = false;
     }
-  }
-});
+}
 
 // Handle source tabs (YouTube vs Upload)
 document.addEventListener("click", e => {
@@ -7429,6 +7603,7 @@ $("#file")?.addEventListener("change", e => {
 });
 
 document.addEventListener("input", e => {
+  if (e.target?.id === "clipHints") DRAFT.hints = e.target.value;
   if (e.target?.id !== "url") return;
   DRAFT.sourceProject = null;
   DRAFT.fetchError = "";

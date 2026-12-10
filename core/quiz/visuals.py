@@ -22,6 +22,19 @@ def clean_prompt(prompt: Any) -> str:
     text = " ".join(kept).strip()
     return "" if len(text) < 12 or BANNED.search(text) else text
 
+
+def user_prompt(prompt: Any) -> str:
+    text = re.sub(r"\s+", " ", str(prompt or "")).strip()[:600]
+    text = " ".join(p for p in re.split(r"(?<=[.!?])\s+", text) if p and not (NEGATION.search(p) and BANNED.search(p))).strip()
+    if len(text.split()) > 4:
+        return text
+    return f"{text.rstrip('.')}, as a detailed photographic background scene with a clear empty area in the center." if text else ""
+
+
+def _question_digest(questions: List[Dict[str, Any]], limit: int = 40) -> str:
+    return "\n".join(f"- {re.sub(r'\s+', ' ', str(q.get('question') or q.get('category') or '')).strip()[:140]}"
+                     for q in questions[:limit] if q.get("question") or q.get("category"))
+
 SYSTEM_PROMPT = (
     "You are the art director of a viral quiz channel. You write prompts for a photorealistic text-to-image model "
     "that cannot draw text, flags, maps, logos or real famous people accurately. Reply with JSON only."
@@ -102,6 +115,9 @@ def plan(quiz: Dict[str, Any], settings: Dict[str, Any], wanted: Dict[str, Any],
     base = fallback_plan(quiz, s)
     result = {"background": base["background"], "thumbnail": base["thumbnail"], "questions": {}, "source": "fallback"}
     questions = quiz.get("questions") or []
+    own = user_prompt(s["ai_visuals"]["background_prompt"])
+    if own and not wanted.get("thumbnail") and not wanted.get("questions"):
+        return {**result, "background": own, "source": "user"}
     subject, empty = _orientation(s)
     idxs = list(wanted.get("questions") or [])
     chunks = [idxs[i:i + PLAN_CHUNK] for i in range(0, len(idxs), PLAN_CHUNK)] or [[]]
@@ -150,18 +166,49 @@ def plan(quiz: Dict[str, Any], settings: Dict[str, Any], wanted: Dict[str, Any],
             if i not in chunk:
                 continue
             result["questions"][i] = safe_question_prompt(item.get("prompt"), questions[i]) if item.get("image") else ""
+    if own:
+        result["background"] = own
     return result
+
+
+def background_prompt(quiz: Dict[str, Any], settings: Dict[str, Any], avoid: str = "",
+                      llm: Optional[Callable[[str], Any]] = None) -> Dict[str, Any]:
+    s = normalize_settings(settings)
+    questions = (quiz or {}).get("questions") or []
+    prompt = (
+        f"Quiz title: {(quiz or {}).get('title') or ''}\nVideo format: {s['format']}\n"
+        + f"All {len(questions)} questions:\n{_question_digest(questions)}\n"
+        + (f"\nThe last idea was: {avoid[:600]}\nWrite a clearly different scene for the same subject: new setting, mood and colors.\n" if avoid else "")
+        + '\nReturn JSON: {"theme": "...", "background": "..."}\n\nSteps:\n'
+        "1. theme: read every question and name, in 2 to 6 words, the subject they share (for example \"human body and medicine\", "
+        "\"world geography\", \"90s movies\"). If they are mixed, name the strongest common thread.\n"
+        "2. background: a scene that clearly belongs to that theme, built from objects, places or materials the questions are about.\n\nRules:\n"
+        "- English, 1 to 3 full descriptive sentences, photorealistic photography.\n"
+        "- Calm and atmospheric, softly blurred, large empty area in the center for quiz cards, no people."
+    )
+    theme = ""
+    try:
+        data = (llm or _default_llm)(prompt)
+        text = clean_prompt(data.get("background")) if isinstance(data, dict) else ""
+        theme = re.sub(r"\s+", " ", str(data.get("theme") or "")).strip()[:80] if isinstance(data, dict) else ""
+    except Exception as exc:
+        logger.warning("Background prompt fell back to default: %s", exc)
+        text = ""
+    return {"prompt": text or fallback_plan(quiz or {}, s)["background"], "theme": theme if text else "", "source": "ai" if text else "fallback"}
 
 
 def fill(quiz: Dict[str, Any], settings: Dict[str, Any], assets_dir: Path, studio=None,
          llm: Optional[Callable[[str], Any]] = None, progress: Optional[Callable[[str, int, int], None]] = None,
-         cancelled: Optional[Callable[[], bool]] = None, release_llm: Optional[Callable[[], Any]] = None) -> Dict[str, Any]:
+         cancelled: Optional[Callable[[], bool]] = None, release_llm: Optional[Callable[[], Any]] = None,
+         only: Optional[str] = None) -> Dict[str, Any]:
     from core.image_studio import ImageStudio, ImageStudioError
     studio = studio or ImageStudio.get()
     s = normalize_settings(settings)
     quiz = {**quiz, "questions": [dict(q) for q in quiz.get("questions") or []]}
     report: Dict[str, Any] = {"generated": [], "skipped": [], "errors": [], "models": [], "changed": False}
     wanted = needs(quiz, s)
+    if only:
+        wanted = {k: (v if k == only else ([] if k == "questions" else False)) for k, v in wanted.items()}
     if not any_needed(wanted):
         return {"quiz": quiz, "settings": s, "report": report}
     if not studio.models() or not studio.ensure_running():

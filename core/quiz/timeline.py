@@ -3,6 +3,8 @@ import math
 import re
 from typing import Any, Dict, List, Optional
 
+from . import stickman
+
 FORMATS = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1)}
 RESOLUTIONS = (720, 1080, 1440, 2160)
 FPS_CHOICES = (24, 25, 30, 60)
@@ -63,11 +65,13 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "headline_color": "",
     },
     "ai_visuals": {
-        "background": True,
+        "background": False,
+        "background_prompt": "",
         "questions": True,
         "thumbnail": True,
         "generated": {},
     },
+    "stickman": dict(stickman.DEFAULTS),
     "background_image": "",
     "thumbnail_image": "",
     "logo": "",
@@ -118,6 +122,8 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             s[group].update({k: v for k, v in raw[group].items() if k in s[group]})
     for flag in ("background", "questions", "thumbnail"):
         s["ai_visuals"][flag] = bool(s["ai_visuals"][flag])
+    s["stickman"] = stickman.normalize(raw.get("stickman"))
+    s["ai_visuals"]["background_prompt"] = re.sub(r"\s+", " ", str(s["ai_visuals"]["background_prompt"] or "")).strip()[:600]
     gen = s["ai_visuals"]["generated"]
     s["ai_visuals"]["generated"] = {k: str(gen[k] or "")[:300] for k in ("background_image", "thumbnail_image")
                                     if isinstance(gen, dict) and k in gen}
@@ -169,6 +175,7 @@ def frame_size(settings: Dict[str, Any]) -> tuple:
 def build_timeline(quiz: Dict[str, Any], settings: Dict[str, Any], narration: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
     narration = narration or {}
     tm = settings["timing"]
+    st = stickman.normalize(settings.get("stickman"))
     segments: List[Dict[str, Any]] = []
     t = 0.0
     if tm["intro"] > 0:
@@ -181,7 +188,8 @@ def build_timeline(quiz: Dict[str, Any], settings: Dict[str, Any], narration: Op
         entrance = tm["entrance"]
         read = max(tm["read"], narration.get(f"q{i}", 0) + 0.3 - entrance)
         countdown = tm["countdown"]
-        reveal = max(tm["reveal"], narration.get(f"a{i}", 0) + 0.4)
+        mascot = st["enabled"] and not q.get("grid") and bool(q.get("options") or q.get("type") == "open")
+        reveal = max(tm["reveal"], narration.get(f"a{i}", 0) + 0.4, st["duration"] if mascot else 0.0)
         has_expl = bool(settings["show_explanation"] and (q.get("explanation") or "").strip())
         explanation = max(tm["explanation"], narration.get(f"e{i}", 0) + 0.4) if has_expl else 0.0
         transition = tm["transition"]
@@ -190,6 +198,8 @@ def build_timeline(quiz: Dict[str, Any], settings: Dict[str, Any], narration: Op
             phases[name] = [round(t, 4), round(t + dur, 4)] if dur > 0 else None
             t += dur
         segments.append({"kind": "question", "index": i, "start": round(start, 4), "end": round(t, 4), "phases": phases})
+        if st["enabled"]:
+            segments[-1]["stickman"] = mascot
     if tm["outro"] > 0:
         outro = max(tm["outro"], narration.get("outro", 0) + 0.8)
         segments.append({"kind": "outro", "start": round(t, 4), "end": round(t + outro, 4)})

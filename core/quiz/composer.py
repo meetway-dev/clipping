@@ -1,3 +1,4 @@
+import copy
 import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -6,8 +7,9 @@ from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageOps
 
 from .templates import (
     GREEN, Ctx, clamp, contain, draw_check, ease_back, ease_in, ease_out, get_template, load_font, make_glow,
-    paste, particles, FONT_FILES, OVERFLOW, font_path_for, fit_text,
+    paste, particles, FONT_FILES, OVERFLOW, TEMPLATES, font_path_for, fit_text,
 )
+from . import stickman
 from .oddone import grid_answer
 from .timeline import (
     build_timeline, countdown_fraction, countdown_value, frame_size, normalize_settings, segment_at,
@@ -64,8 +66,8 @@ def compute_layout(w: int, h: int, n_opts: int, has_image: bool, timer_pos: str 
         x = ox0 + (ox1 - ox0 - row_w) / 2 + c * (card_w + gap)
         y = top + r * (card_h + gap)
         cards.append((x + card_w / 2, y + card_h / 2, int(card_w), int(card_h)))
-    ew = (sx1 - sx0) * (1.0 if portrait else 0.7)
-    eh = sh * (0.32 if portrait else 0.42)
+    ew = (sx1 - sx0) * (1.0 if portrait else 0.78)
+    eh = sh * (0.4 if portrait else 0.46)
     return {"header": header, "question": qr, "image": image_box, "cards": cards, "timer": timer, "safe": safe, "options": orr,
             "explanation": (int(ew), int(eh)), "portrait": portrait, "s": s}
 
@@ -129,7 +131,7 @@ class QuizComposer:
         sy1 = compute_layout(self.w, self.h, 4, False, safe_area=self.settings["safe_area"])["safe"][3]
         room = self.h - sy1
         s = self.ctx.s
-        if not name or room < 40 * s:
+        if not name or room < 40 * s or self.tpl.id not in TEMPLATES:
             return
         size = min(96 * s, room * 0.55)
         font = load_font(font_path_for(name, "poppins_black"), int(size))
@@ -163,10 +165,11 @@ class QuizComposer:
         q = self.questions[i]
         opts, correct_id = self._choices(q)
         qimg = self.asset(q.get("image") or "")
-        L = compute_layout(self.w, self.h, len(opts), qimg is not None, self.settings["timer_position"], self.settings["safe_area"])
+        after = q.get("visual") == "ai"
+        L = compute_layout(self.w, self.h, len(opts), qimg is not None and not after, self.settings["timer_position"], self.settings["safe_area"])
         x0, y0, x1, y1 = L["question"]
         data = {"layout": L, "panel": self.tpl.question_panel(self.ctx, int(x1 - x0), int(y1 - y0), q.get("question") or "")}
-        if qimg is not None:
+        if qimg is not None and not after:
             ix0, iy0, ix1, iy1 = L["image"]
             data["image"] = contain(qimg, int(ix1 - ix0), int(iy1 - iy0))
         cards = []
@@ -182,17 +185,20 @@ class QuizComposer:
         answer = next((o for o in opts if o["id"] == correct_id), None)
         ew, eh = L["explanation"]
         bw = ew
-        bh = int(min(fy1 - fy0, 190 * self.ctx.s))
+        ec = copy.copy(self.ctx)
+        ec.s *= 1.3 if L["portrait"] else 1.15
+        bh = int(min(fy1 - fy0, 190 * ec.s))
         label = (answer["text"] if q.get("type") == "open" else f"{answer['id']}. {answer['text']}") if answer else ""
         if q.get("grid"):
             self._grid_data(data, q["grid"], L["options"])
             label = grid_answer(q["grid"])
         data["badge"] = self.tpl.badge(self.ctx, bw, bh, label)
         if (q.get("explanation") or "").strip():
-            s = self.ctx.s
+            s = ec.s
             _, lines, line_h = fit_text(q["explanation"], self.tpl.expl_font, ew - 80 * s, eh - 140 * s, self.tpl.expl_size * s, 30 * s)
             eh = int(min(eh, 140 * s + len(lines) * line_h))
-            data["explanation"] = self.tpl.explanation_panel(self.ctx, ew, eh, q["explanation"])
+            data["explanation"] = self.tpl.explanation_panel(ec, ew, eh, q["explanation"])
+            data["stack"] = self._stack(L, data["badge"], data["explanation"], qimg if after else None)
         self._cache = {k: v for k, v in self._cache.items() if not (isinstance(k, tuple) and k[0] == "q" and abs(k[1] - i) > 1)}
         self._cache[key] = data
         return data
@@ -406,6 +412,7 @@ class QuizComposer:
         revealed = t >= rs
         rp = t - rs
         opts, correct_id = self._choices(q)
+        mascot = seg.get("stickman") and "grid" not in data
         for j, o in enumerate(opts):
             cx, cy, cw, ch = L["cards"][j]
             start = es + ed * 0.35 + j * 0.12
@@ -441,6 +448,8 @@ class QuizComposer:
                     glow = self._glow(i, j, img)
                     self._put(frame, glow, cx + ox, cy + oy, alpha * (0.6 + 0.4 * math.sin(rp * 4) ** 2), scale)
                 self._put(frame, img, cx + ox, cy + oy, alpha, scale)
+                if mascot:
+                    self._border(frame, cx + ox, cy + oy, cw * scale, ch * scale, alpha * ease_out(rp / 0.25))
                 if rstyle == "confetti" and rp < 1.8:
                     self._confetti(frame, cx + ox + dx, cy + oy, cw, ch, rp, i * 10 + j)
                 if rstyle == "stamp":
@@ -477,18 +486,152 @@ class QuizComposer:
             box = (fx0 + dx, fy0, fx1 + dx, fy1)
             self.tpl.draw_countdown(frame, self.ctx, box, value, frac, t - cs, self.settings["countdown_style"], a_in * a_out * ga)
 
+        if mascot:
+            cj = next((j for j, o in enumerate(opts) if o["id"] == correct_id), None)
+            if cj is not None:
+                self._stickman(frame, seg, t, L, cj)
+
         ex = P["explanation"]
         if ex and "explanation" in data and t >= ex[0]:
             xp2 = ease_out((t - ex[0]) / 0.45)
             if self.settings["blur_explanation"]:
                 self._blur_into(frame, xp2 * (1 - xp), seg["index"])
             sx0, sy0, sx1, sy1 = L["safe"]
-            badge, panel = data["badge"], data["explanation"]
-            gap = 24 * s
-            top = (sy0 + sy1) / 2 - (badge.height + gap + panel.height) / 2 + (1 - xp2) * 70 * s
-            ccx = (sx0 + sx1) / 2
-            self._put(frame, badge, ccx, top + badge.height / 2, xp2)
-            self._put(frame, panel, ccx, top + badge.height + gap + panel.height / 2, xp2)
+            badge, panel, stack = data["badge"], data["explanation"], data["stack"]
+            slide = (1 - xp2) * 70 * s
+            cx = stack["cx"]
+            if stack["fig"] and not stack["beside"]:
+                self._explainer(frame, stack, t - ex[0], panel, slide, xp2, L["safe"])
+            if stack["pic"] is not None:
+                self._put(frame, stack["pic"], cx, stack["pic_y"] + slide, xp2)
+            self._put(frame, badge, cx, stack["badge_y"] + slide, xp2)
+            self._put(frame, panel, cx, stack["panel_y"] + slide, xp2)
+            if stack["fig"] and stack["beside"]:
+                self._explainer(frame, stack, t - ex[0], panel, slide, xp2, L["safe"])
+
+    def _stack(self, L: Dict[str, Any], badge: Image.Image, panel: Image.Image, pic: Optional[Image.Image]) -> Dict[str, Any]:
+        sx0, sy0, sx1, sy1 = L["safe"]
+        s, sh = self.ctx.s, sy1 - sy0
+        gap = 24 * s
+        st = self.settings["stickman"]
+        mode = st["explain"] if st["explain"] in stickman.EXPLAIN_MODES else ""
+        used = badge.height + gap + panel.height
+        H, beside, col = 0.0, False, 0.0
+        if mode and not L["portrait"] and mode != "hold":
+            H = min(0.5 * sh, 380 * s, (sx1 - sx0 - panel.width) / 1.05, used * 0.92)
+            bw = self._host_bubble(H).width if st["explain_bubble"] != "none" and H > 0 else 0
+            if panel.width + bw + 10 * s > sx1 - sx0:
+                H = 0.0
+            beside = H >= 90 * s
+            col = max(1.05 * H, bw + 10 * s)
+        if mode and not beside:
+            drop = 1.0 if mode == "hold" else 1.08
+            H = min(0.3 * sh, 420 * s, (sh - used - gap) / drop)
+            H = H if H >= 90 * s else 0.0
+            used += H * drop
+        img = None
+        if pic is not None:
+            room = min(sh - used - gap, 0.32 * sh)
+            if room >= 120 * s:
+                img = contain(pic, panel.width, int(room))
+                used += img.height + gap
+        shift = (col / 2 if st["explain_side"] == "left" else -col / 2) if beside else 0.0
+        top = sy0 + (sh - used) / 2
+        out = {"fig": mode if H else "", "H": H, "beside": beside, "col": col if beside else 0.0, "pic": img, "cx": (sx0 + sx1) / 2 + shift}
+        if img is not None:
+            out["pic_y"] = top + img.height / 2
+            top += img.height + gap
+        out["badge_y"] = top + badge.height / 2
+        top += badge.height + gap
+        out["panel_y"] = top + panel.height / 2
+        out["panel_bottom"] = top + panel.height
+        return out
+
+    def _host_bubble(self, H: float, facing: int = 1) -> Image.Image:
+        st = self.settings["stickman"]
+        key = ("exb", st["explain_bubble"], int(H), facing, st["character"])
+        if key not in self._cache:
+            self._cache[key] = stickman.bubble(st["explain_bubble"], 0.26 * H, 1, facing, 1.8 * H, character=st["character"])
+        return self._cache[key]
+
+    def _explainer(self, frame: Image.Image, stack: Dict[str, Any], since: float, panel: Image.Image, slide: float, alpha: float, safe):
+        st = self.settings["stickman"]
+        H, mode = stack["H"], stack["fig"]
+        px0 = stack["cx"] - panel.width / 2
+        box = (px0, stack["panel_bottom"] + slide - panel.height, px0 + panel.width, stack["panel_bottom"] + slide)
+        place = stickman.explain_place(mode, st["explain_side"], box, H, stack["beside"], stack["col"])
+        x, enter = place["x"], 1.0
+        if mode != "hold":
+            enter = ease_out(clamp(since / 0.6))
+            start = -0.6 * H if place["facing"] > 0 else self.w + 0.6 * H
+            x = start + (x - start) * enter
+        img = stickman.explain_figure(mode, st["character"], since, place, H, enter)
+        ax, ay = stickman.anchor(H)
+        sx, sy = self._screen(x, place["feet"])
+        paste(frame, img, sx - ax, sy - ay, alpha * self._g[1])
+        text = st["explain_bubble"]
+        if text == "none" or since < 0.6:
+            return
+        bub = self._host_bubble(H, place["facing"])
+        bx, by = stickman.bubble_spot(place, x, H, bub.size)
+        bx = min(safe[2] - bub.width / 2, max(safe[0] + bub.width / 2, bx))
+        by = max(safe[1] + bub.height / 2, by)
+        ba, bs = stickman.pop(since - 0.6)
+        self._put(frame, bub, bx, by, alpha * ba, bs)
+
+    def _screen(self, x: float, y: float) -> Tuple[float, float]:
+        dx, _, gs = self._g
+        return self.w / 2 + (x - self.w / 2) * gs + dx, self.h / 2 + (y - self.h / 2) * gs
+
+    def _border(self, frame: Image.Image, cx: float, cy: float, cw: float, ch: float, alpha: float):
+        if alpha <= 0.01:
+            return
+        gs = self._g[2]
+        x, y = self._screen(cx, cy)
+        hw, hh = cw * gs / 2, ch * gs / 2
+        pad, width = 6 * self.ctx.s, max(3, int(8 * self.ctx.s * gs))
+        a = int(255 * alpha * self._g[1])
+        ImageDraw.Draw(frame, "RGBA").rounded_rectangle((x - hw - pad, y - hh - pad, x + hw + pad, y + hh + pad),
+                                                       radius=min(hh, 34 * self.ctx.s) + pad, outline=GREEN + (a,), width=width)
+
+    def _stickman(self, frame: Image.Image, seg: Dict[str, Any], t: float, L: Dict[str, Any], cj: int):
+        st = self.settings["stickman"]
+        P = seg["phases"]
+        b = stickman.beats(P, st, self.settings["countdown_style"])
+        state = stickman.state_at(t, b, st)
+        if state is None:
+            return
+        ex = P["explanation"]
+        fade = 1 - ease_out((t - ex[0]) / 0.3) if ex and t >= ex[0] else 1.0
+        if fade * self._g[1] <= 0.01:
+            return
+        fx0, fy0, fx1, fy1 = L["timer"]
+        H = min((fy1 - fy0) * 1.05, 340 * self.ctx.s)
+        u = H / 100
+        left = cj % 2 == 0
+        facing = 1 if left else -1
+        stand = fx0 + 0.36 * H if left else fx1 - 0.36 * H
+        start = -0.7 * H if left else self.w + 0.7 * H
+        x = start + (stand - start) * state["enter"]
+        feet = fy1 - 0.02 * H
+        ccx, ccy, cw, _ = L["cards"][cj]
+        aim = stickman.aim((x, feet), (ccx - facing * 0.38 * cw, ccy), u, facing)
+        img = stickman.draw(stickman.params_at(state, aim, st["character"]), H, facing)
+        ax, ay = stickman.anchor(H)
+        sx, sy = self._screen(x, feet)
+        paste(frame, img, sx - ax, sy - ay, fade * self._g[1])
+        hit = stickman.bubble_at(t, b)
+        if hit is None:
+            return
+        kind, since = hit
+        text = st["phrase1"] if kind == 1 else stickman.praise(st, seg["index"])
+        key = ("smb", kind, text, int(H), facing, st["character"])
+        if key not in self._cache:
+            self._cache[key] = stickman.bubble(text, 0.3 * H, kind, facing, max(H, fx1 - fx0 - 1.0 * H), character=st["character"])
+        bub = self._cache[key]
+        ba, bs = stickman.pop(since)
+        bx = x + facing * (0.42 * H + bub.width / 2)
+        self._put(frame, bub, bx, feet - 0.78 * H, fade * ba, bs)
 
     def _blur_into(self, frame: Image.Image, amount: float, index: int = -1):
         if amount <= 0.01:

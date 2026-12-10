@@ -37,7 +37,9 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from core.config import BASE_DIR, UPLOADS_DIR, OUTPUTS_DIR, TEMP_DIR, FFMPEG_PATH, DEFAULT_CONFIG
-from core.pipeline import ClipForgePipeline, sanitize_topic_filename
+from core.pipeline import ClipForgePipeline, sanitize_topic_filename, cached_transcribe
+from core.clip_hints import parse_clip_hints, hint_requests, merge_scan_clips
+from core.sentence_aligner import SemanticSentenceAligner
 from core.transcriber import AudioTranscriber
 from core.viral_detector import ViralDetector
 from core.youtube_downloader import YouTubeDownloader
@@ -66,6 +68,9 @@ from core.quiz.parser import parse_quiz_text, validate_quiz
 from core.quiz.cleaner import clean_quiz_text
 from core.quiz.generator import generate_quiz, fact_check as quiz_fact_check, LEVELS as QUIZ_GEN_LEVELS, MAX_COUNT as QUIZ_GEN_MAX
 from core.quiz.oddone import generate as generate_odd_one_out, CHARSETS as ODD_ONE_SETS, SIZES as ODD_ONE_SIZES, MAX_PUZZLES as ODD_ONE_MAX
+from core.quiz import stickman as quiz_stickman
+from core.quiz import used as quiz_used
+from core.quiz import defaults as quiz_defaults
 from core.quiz.timeline import (
     FORMATS as QUIZ_FORMATS, SPLIT_COPY as QUIZ_SPLIT_COPY, RESOLUTIONS as QUIZ_RESOLUTIONS, FPS_CHOICES as QUIZ_FPS, TIMER_POSITIONS, THUMBNAIL_STYLES as QUIZ_THUMBNAIL_STYLES,
     build_timeline as build_quiz_timeline, frame_size as quiz_frame_size, normalize_settings as normalize_quiz_settings,
@@ -135,6 +140,8 @@ EDITOR_RENDER_JOBS: Dict[str, Dict[str, Any]] = {}
 EDITOR_RENDER_JOBS_LOCK = threading.Lock()
 SOURCE_FETCH_JOBS: Dict[str, Dict[str, Any]] = {}
 SOURCE_FETCH_JOBS_LOCK = threading.Lock()
+SCAN_JOBS: Dict[str, Dict[str, Any]] = {}
+SCAN_JOBS_LOCK = threading.Lock()
 
 
 def _set_source_fetch_job(job_id: str, **updates):
@@ -2348,6 +2355,7 @@ def run_pipeline_task(job_id: str, video_path: Optional[str], youtube_url: Optio
             top_caption_style=options.get("top_caption_style", "editorial_glass"),
             language=options.get("language", "en"),
             ai_processing_mode=options.get("ai_processing_mode"),
+            selected_clips=options.get("selected_clips"),
             progress_cb=on_progress
         )
 
@@ -2359,8 +2367,9 @@ def run_pipeline_task(job_id: str, video_path: Optional[str], youtube_url: Optio
         # Determine Project Title & Metadata for History
         project_title = options.get("original_title") or "Podcast Session"
         thumbnail_url = options.get("thumbnail_url", "")
-        source_type = "youtube" if youtube_url else "upload"
-        source_identifier = youtube_url or project_title
+        source_url = youtube_url or options.get("source_url")
+        source_type = "youtube" if source_url else "upload"
+        source_identifier = source_url or project_title
 
         if youtube_url:
             try:
@@ -2369,7 +2378,7 @@ def run_pipeline_task(job_id: str, video_path: Optional[str], youtube_url: Optio
                 thumbnail_url = yt_info.get("thumbnail") or thumbnail_url
             except Exception:
                 pass
-        else:
+        elif not source_url:
             clean_name = Path(project_title).stem.replace("_", " ").replace("-", " ").title()
             project_title = clean_name
 
@@ -2397,6 +2406,159 @@ def run_pipeline_task(job_id: str, video_path: Optional[str], youtube_url: Optio
         JOBS[job_id]["status"] = "failed"
         JOBS[job_id]["error"] = str(e)
         JOBS[job_id]["status_message"] = f"Error: {e}"
+
+def _set_scan_job(job_id: str, **updates):
+    with SCAN_JOBS_LOCK:
+        job = SCAN_JOBS.get(job_id)
+        if job:
+            job.update(updates)
+
+
+def _run_viral_scan(job_id: str, youtube_url: Optional[str], video_path: Optional[str], options: Dict[str, Any]):
+    try:
+        title = options.get("title") or ""
+        thumbnail = ""
+        if youtube_url:
+            _set_scan_job(job_id, status="running", progress=2, stage="Download", detail="Reading the video details.")
+            try:
+                info = YouTubeDownloader.get_info(youtube_url)
+                title = info.get("title") or title
+                thumbnail = info.get("thumbnail") or ""
+            except Exception as exc:
+                print(f"[ViralScan] Metadata lookup failed: {exc}")
+
+            def on_download(detail: str, pct: float):
+                _set_scan_job(job_id, progress=round(2 + max(0, min(100, pct)) * 0.28, 1), stage="Download", detail=detail)
+
+            video_path = str(YouTubeDownloader.download(url=youtube_url, output_dir=UPLOADS_DIR, progress_cb=on_download))
+        if not video_path or not Path(video_path).is_file():
+            raise FileNotFoundError("The downloaded video could not be found.")
+
+        _set_scan_job(job_id, status="running", progress=32, stage="Transcribe",
+                      detail="Transcribing speech. This is saved, so clipping later skips this step.")
+        language = options.get("language")
+        transcriber = AudioTranscriber(model_size="base", device="auto")
+        transcript = cached_transcribe(transcriber, video_path, None if not language or language == "auto" else language)
+        segments = transcript.get("segments") or []
+        duration = float(transcript.get("duration") or 0.0)
+        if not segments:
+            raise ValueError("No speech was found in this video, so there is nothing to clip.")
+
+        min_s = float(options["min_clip_seconds"])
+        max_s = float(options["max_clip_seconds"])
+        detector = ViralDetector()
+        note_clips: List[Dict[str, Any]] = []
+        hints = parse_clip_hints(options.get("hints"))
+        if hints:
+            _set_scan_job(job_id, progress=62, stage="Your notes", detail=f"Matching {len(hints)} pasted timestamps to complete sentences.")
+            sentences = SemanticSentenceAligner.reconstruct_sentences(segments)
+            requests = hint_requests(hints, duration, min_s, max_s)
+            if sentences and requests:
+                snapped = detector._snap_llm_clips(sentences, requests, min_s * 0.5, max_s)
+                note_clips = detector._finalize_clip_edges(sentences, snapped, max_overlap_ratio=0.6)
+
+        def on_ai(msg: str, pct: float):
+            _set_scan_job(job_id, progress=round(65 + max(0.0, pct - 30.0) * 2.0, 1), stage="AI analysis", detail=msg)
+
+        _set_scan_job(job_id, progress=65, stage="AI analysis", detail="AI is reading the whole transcript for complete, standalone moments.")
+        ai_clips = detector.find_viral_clips(
+            segments=segments, min_seconds=min_s, max_seconds=max_s, top_k=20,
+            clip_mode="highlights", progress_cb=on_ai, processing_mode=options.get("ai_processing_mode"),
+        )
+        for clip in ai_clips:
+            if (clip.get("model_provenance") or {}).get("source") == "heuristic":
+                clip["origin"] = "auto"
+        clips = merge_scan_clips(note_clips, ai_clips)
+
+        _set_scan_job(job_id, progress=92, stage="Overview", detail="Writing a short overview of the video.")
+        try:
+            summary = detector.generate_podcast_summary(segments=segments, total_duration=duration) or {}
+        except Exception as exc:
+            print(f"[ViralScan] Summary failed: {exc}")
+            summary = {}
+
+        keep = ("start", "end", "duration", "title", "hook", "virality_score", "reason", "origin", "full_transcript",
+                "narrative_breakdown", "part_info", "series_id", "type", "question")
+        result = {
+            "title": title or Path(video_path).stem,
+            "thumbnail": thumbnail,
+            "source_url": youtube_url or "",
+            "source_video": video_path,
+            "duration": duration,
+            "language": transcript.get("language"),
+            "main_topic": summary.get("main_topic") or "",
+            "overview": summary.get("overview") or "",
+            "hint_count": len(hints),
+            "clips": [{k: c[k] for k in keep if k in c} for c in clips],
+        }
+        _set_scan_job(job_id, status="completed", progress=100, stage="Done",
+                      detail=f"Found {len(clips)} clip-worthy moments.", result=result)
+    except Exception as exc:
+        import traceback
+        traceback.print_exc()
+        _set_scan_job(job_id, status="failed", error=str(exc), detail=str(exc))
+
+
+@app.post("/api/viral-scan/start", status_code=202)
+async def start_viral_scan(
+    file: Optional[UploadFile] = File(None),
+    youtube_url: Optional[str] = Form(None),
+    hints: Optional[str] = Form(None),
+    language: Optional[str] = Form("en"),
+    min_clip_seconds: float = Form(25.0),
+    max_clip_seconds: float = Form(65.0),
+    ai_processing_mode: Optional[str] = Form(None)
+):
+    """Downloads the source, transcribes it once, and lists every clip-worthy moment for the user to pick."""
+    has_file = file is not None and bool(file.filename)
+    yt_url = youtube_url.strip() if youtube_url else ""
+    if has_file == bool(yt_url):
+        raise HTTPException(status_code=400, detail="Provide either a video file or a YouTube link.")
+    if yt_url and not YouTubeDownloader.is_valid_url(yt_url):
+        raise HTTPException(status_code=400, detail="Please provide a valid YouTube video link.")
+    if ai_processing_mode and ai_processing_mode not in PROCESSING_MODES:
+        raise HTTPException(status_code=422, detail="AI processing mode must be fast, balanced, or maximum_quality.")
+    if hints and len(hints) > 50000:
+        raise HTTPException(status_code=400, detail="Pasted notes are too long (50,000 characters max).")
+    min_s = min(180.0, max(5.0, float(min_clip_seconds)))
+    max_s = min(240.0, max(min_s + 5.0, float(max_clip_seconds)))
+
+    job_id = str(uuid.uuid4())
+    upload_dest = None
+    title = ""
+    if has_file:
+        suffix = Path(file.filename).suffix.lower()
+        if suffix not in {".mp4", ".mov", ".mkv", ".webm", ".avi", ".mp3", ".wav", ".m4a"}:
+            raise HTTPException(status_code=400, detail=f"Unsupported format {suffix or '(none)'}. Use MP4, MOV, or MKV.")
+        title = Path(file.filename).stem
+        upload_dest = str(UPLOADS_DIR / f"{job_id}_{Path(file.filename).name}")
+        with open(upload_dest, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+
+    with SCAN_JOBS_LOCK:
+        SCAN_JOBS[job_id] = {
+            "job_id": job_id, "status": "queued", "progress": 0, "stage": "Queued",
+            "detail": "Waiting for the scan worker.", "error": None, "result": None,
+        }
+    options = {
+        "title": title, "hints": hints or "", "language": language,
+        "min_clip_seconds": min_s, "max_clip_seconds": max_s, "ai_processing_mode": ai_processing_mode,
+    }
+    threading.Thread(target=_run_viral_scan, args=(job_id, yt_url or None, upload_dest, options), daemon=True).start()
+    return {"job_id": job_id, "status": "queued"}
+
+
+@app.get("/api/viral-scan/{job_id}")
+async def get_viral_scan(job_id: str):
+    with SCAN_JOBS_LOCK:
+        job = SCAN_JOBS.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Scan not found. It may have expired after a restart.")
+        job = dict(job)
+    if job.get("result"):
+        job["result"] = {k: v for k, v in job["result"].items() if k != "source_video"}
+    return job
+
 
 @app.post("/api/clips/create")
 async def create_clips(
@@ -2437,7 +2599,9 @@ async def create_clips(
     caption_bottom_margin: Optional[int] = Form(None),
     headline_top_margin: Optional[int] = Form(None),
     top_caption_style: str = Form("editorial_glass"),
-    ai_processing_mode: Optional[str] = Form(None)
+    ai_processing_mode: Optional[str] = Form(None),
+    scan_id: Optional[str] = Form(None),
+    selected_clips: Optional[str] = Form(None)
 ):
     """
     Accepts either a local video file OR a direct YouTube video link
@@ -2447,10 +2611,31 @@ async def create_clips(
     retention progress bar, and smart auto-ducked background music.
     """
     # Validation: Must provide either file or youtube_url
+    scan_result = None
+    picked_clips = None
+    if scan_id:
+        with SCAN_JOBS_LOCK:
+            scan_job = SCAN_JOBS.get(scan_id)
+            scan_result = dict(scan_job["result"]) if scan_job and scan_job.get("result") else None
+        if not scan_result or not Path(scan_result["source_video"]).is_file():
+            raise HTTPException(status_code=404, detail="That scan is no longer available. Scan the video again.")
+        if selected_clips:
+            try:
+                indexes = json.loads(selected_clips)
+            except json.JSONDecodeError as exc:
+                raise HTTPException(status_code=400, detail="selected_clips must be a JSON list of clip numbers.") from exc
+            pool = scan_result.get("clips") or []
+            if not isinstance(indexes, list) or not indexes or not all(isinstance(i, int) and 0 <= i < len(pool) for i in indexes):
+                raise HTTPException(status_code=400, detail="Pick at least one clip from the scan.")
+            picked_clips = [pool[i] for i in dict.fromkeys(indexes)][:20]
+            max_clips = len(picked_clips)
+        file = None
+        youtube_url = None
+
     has_file = file is not None and file.filename
     has_yt = bool(youtube_url and youtube_url.strip())
 
-    if not has_file and not has_yt:
+    if not has_file and not has_yt and not scan_result:
         raise HTTPException(status_code=400, detail="Please upload a video file or provide a YouTube link.")
     if ai_processing_mode and ai_processing_mode not in PROCESSING_MODES:
         raise HTTPException(
@@ -2478,8 +2663,14 @@ async def create_clips(
     final_top_pad = float(pad_top) if pad_top is not None else float(top_padding)
     final_bot_pad = float(pad_bottom) if pad_bottom is not None else float(bottom_padding)
 
+    if scan_result:
+        upload_dest = scan_result["source_video"]
+
     options = {
-        "original_title": file.filename if has_file else "YouTube Podcast",
+        "original_title": scan_result["title"] if scan_result else file.filename if has_file else "YouTube Podcast",
+        "thumbnail_url": scan_result.get("thumbnail", "") if scan_result else "",
+        "source_url": scan_result.get("source_url", "") if scan_result else "",
+        "selected_clips": picked_clips,
         "custom_headline": custom_headline,
         "language": language,
         "subtitle_style": subtitle_style,
@@ -3432,7 +3623,7 @@ def _run_quiz_parse(job_id: str, text: str):
                 job_id, progress=10 + 85 * done / max(1, total), stage="Local AI reading unclear questions", detail=f"Block {done} of {total}"
             )
         )
-        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result=quiz)
+        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result=quiz_used.mark(quiz))
     except Exception as exc:
         _set_quiz_job(job_id, status="failed", stage="Parse failed", error=str(exc)[:500])
 
@@ -3464,7 +3655,7 @@ def _run_quiz_generate(job_id: str, spec: Dict[str, Any]):
     try:
         quiz = generate_quiz(**spec, progress=lambda done, total: _set_quiz_job(
             job_id, progress=5 + 90 * done / max(1, total), stage="AI is writing questions", detail=f"{done} of {total}"))
-        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result=quiz)
+        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result=quiz_used.mark(quiz))
     except Exception as exc:
         _set_quiz_job(job_id, status="failed", stage="Generation failed", error=str(exc)[:500])
 
@@ -3548,7 +3739,7 @@ async def validate_quiz_route(payload: Dict[str, Any] = Body(...)):
     quiz = payload.get("quiz")
     if not isinstance(quiz, dict) or not isinstance(quiz.get("questions"), list):
         raise HTTPException(status_code=400, detail="quiz.questions must be a list")
-    return validate_quiz(quiz)
+    return quiz_used.mark(validate_quiz(quiz))
 
 
 @app.get("/api/quiz/options")
@@ -3559,15 +3750,34 @@ async def quiz_options():
         "reveal_styles": list(REVEAL_STYLES),
         "transition_styles": list(TRANSITION_STYLES),
         "timer_positions": list(TIMER_POSITIONS),
+        "stickman": {"gestures": list(quiz_stickman.GESTURES), "celebrations": list(quiz_stickman.CELEBRATIONS),
+                     "phrases": list(quiz_stickman.PHRASES), "duration": list(quiz_stickman.DURATION), "explain": list(quiz_stickman.EXPLAIN),
+                     "explain_modes": [{"id": k, "label": v["label"], "about": v["about"]} for k, v in quiz_stickman.EXPLAIN_MODES.items()],
+                     "explain_sides": list(quiz_stickman.EXPLAIN_SIDES), "explain_bubbles": list(quiz_stickman.EXPLAIN_BUBBLES),
+                     "characters": [{"id": k, "label": v["label"], "about": v["about"]} for k, v in quiz_stickman.CHARACTERS.items()]},
         "thumbnail_styles": list(QUIZ_THUMBNAIL_STYLES),
         "formats": list(QUIZ_FORMATS),
         "resolutions": list(QUIZ_RESOLUTIONS),
         "fps": list(QUIZ_FPS),
-        "defaults": normalize_quiz_settings({}),
+        "defaults": quiz_defaults.load(),
+        "custom_defaults": quiz_defaults.is_custom(),
         "split_copy": QUIZ_SPLIT_COPY,
         "thumb_rev": QUIZ_THUMB_REV,
         "music": [{"id": t["id"], "name": t["name"]} for t in BGMManager.get_tracks()],
     }
+
+
+@app.put("/api/quiz/defaults")
+def quiz_save_defaults(payload: Dict[str, Any] = Body(...)):
+    settings = payload.get("settings")
+    if not isinstance(settings, dict):
+        raise HTTPException(status_code=400, detail="settings must be an object")
+    return {"defaults": quiz_defaults.save(settings), "custom": True}
+
+
+@app.delete("/api/quiz/defaults")
+def quiz_reset_defaults():
+    return {"defaults": quiz_defaults.reset(), "custom": False}
 
 
 @app.get("/api/quiz/voices")
@@ -3950,6 +4160,26 @@ async def quiz_timeline(quiz_id: str, payload: Dict[str, Any] = Body(...)):
     return {"timeline": build_quiz_timeline(quiz, norm), "width": w, "height": h}
 
 
+@app.get("/api/quiz/stickman/preview")
+def quiz_stickman_preview(character: str = "classic", gesture: str = "", celebration: str = "", phrase1: str = "", phrase2: str = "",
+                          still: bool = False):
+    if character not in quiz_stickman.CHARACTERS:
+        raise HTTPException(status_code=400, detail="Unknown stickman character")
+    st = quiz_stickman.normalize({"character": character, "gesture": gesture[:40], "celebration": celebration[:40],
+                                  "phrase1": phrase1[:60], "phrase2": phrase2[:60]})
+    data = quiz_stickman.preview(st["character"], st["gesture"], st["celebration"], st["phrase1"], st["phrase2"], still)
+    return Response(content=data, media_type="image/webp", headers={"Cache-Control": "max-age=3600"})
+
+
+@app.get("/api/quiz/stickman/explain-preview")
+def quiz_stickman_explain_preview(character: str = "classic", mode: str = "teacher", side: str = "left", bubble: str = "none"):
+    if character not in quiz_stickman.CHARACTERS or mode not in quiz_stickman.EXPLAIN_MODES:
+        raise HTTPException(status_code=400, detail="Unknown stickman character or pose")
+    st = quiz_stickman.normalize({"character": character, "explain": mode, "explain_side": side[:10], "explain_bubble": bubble[:40]})
+    data = quiz_stickman.explain_preview(st["character"], st["explain"], st["explain_side"], st["explain_bubble"])
+    return Response(content=data, media_type="image/webp", headers={"Cache-Control": "max-age=3600"})
+
+
 @app.post("/api/quiz/projects/{quiz_id}/frame")
 def quiz_frame(quiz_id: str, payload: Dict[str, Any] = Body(...)):
     quiz, settings = _quiz_preview_input(quiz_id, payload)
@@ -3960,7 +4190,11 @@ def quiz_frame(quiz_id: str, payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail="t and width must be numbers")
     composer = _quiz_composer(quiz_id, quiz, settings, width)
     at = payload.get("at")
-    if isinstance(at, dict):
+    if isinstance(at, dict) and at.get("segment") in ("intro", "outro"):
+        seg = next((s for s in composer.timeline["segments"] if s["kind"] == at["segment"]), None)
+        if seg:
+            t = min(seg["end"] - 0.05, seg["start"] + float(at.get("offset") or 0))
+    elif isinstance(at, dict):
         seg = next((s for s in composer.timeline["segments"] if s.get("index") == at.get("question")), None)
         span = (seg or {}).get("phases", {}).get(at.get("phase") or "")
         if span:
@@ -4091,6 +4325,10 @@ def _watch_quiz_render(job_id: str, proc: subprocess.Popen, job_spec: Dict[str, 
                 export["warnings"] = export["warnings"] + [f"Thumbnail failed: {exc}"[:200]]
         if not job_spec["preview"]:
             HistoryManager.add_quiz_export(job_spec["quiz_id"], export)
+            try:
+                quiz_used.record(job_spec["quiz"].get("questions") or [])
+            except OSError as exc:
+                export["warnings"] = export["warnings"] + [f"Question history not saved: {exc}"[:200]]
         _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result=export)
     else:
         quiz_render_cleanup(job_spec)
@@ -4128,16 +4366,25 @@ def _quiz_job_cancelled(job_id: str) -> bool:
         return (QUIZ_JOBS.get(job_id) or {}).get("status") == "cancelled"
 
 
-def _run_quiz_visuals(job_id: str, quiz_id: str) -> Dict[str, Any]:
+def _run_quiz_visuals(job_id: str, quiz_id: str, only: Optional[str] = None, redo: bool = False) -> Dict[str, Any]:
     project = HistoryManager.get_quiz_project(quiz_id)
     if not project or not project.get("quiz"):
         return {"errors": ["Quiz project not found"], "generated": []}
+    if redo and only in ("background", "thumbnail"):
+        key = f"{only}_image"
+        settings = normalize_quiz_settings(project["settings"])
+        gen = settings["ai_visuals"]["generated"]
+        if gen.get(key) and settings.get(key) == gen[key]:
+            settings[key] = ""
+        gen.pop(key, None)
+        project = HistoryManager.save_quiz_project({**project, "settings": settings})
     _set_quiz_job(job_id, status="running", stage="Starting AI image studio", detail="")
     out = quiz_visuals.fill(
         project["quiz"], project["settings"], QUIZ_DIR / quiz_id,
         progress=lambda stage, done, total: _set_quiz_job(job_id, status="running", stage=stage, detail=f"{done} of {total}" if total > 1 else ""),
         cancelled=lambda: _quiz_job_cancelled(job_id),
         release_llm=lambda: MultiModelAIEngine.get_instance().release_gpu(),
+        only=only,
     )
     report = out["report"]
     if report["changed"]:
@@ -4176,6 +4423,9 @@ async def start_quiz_visuals(quiz_id: str, payload: Dict[str, Any] = Body(defaul
         raise HTTPException(status_code=400, detail="Save a quiz with questions first")
     if not ImageStudio.get().models():
         raise HTTPException(status_code=503, detail="No local image model is installed")
+    only = payload.get("only")
+    if only not in (None, "background", "thumbnail", "questions"):
+        raise HTTPException(status_code=400, detail="only must be background, thumbnail or questions")
     with QUIZ_JOBS_LOCK:
         if any(j.get("quiz_id") == quiz_id and j["status"] in ("queued", "running") for j in QUIZ_JOBS.values()):
             raise HTTPException(status_code=409, detail="This quiz is already busy")
@@ -4185,13 +4435,21 @@ async def start_quiz_visuals(quiz_id: str, payload: Dict[str, Any] = Body(defaul
 
     def work():
         try:
-            report = _run_quiz_visuals(job_id, quiz_id)
+            report = _run_quiz_visuals(job_id, quiz_id, only, bool(payload.get("redo")))
             _set_quiz_job(job_id, status="completed", stage="Done", progress=100,
                           result={k: report.get(k) for k in ("generated", "skipped", "errors", "models", "planner")})
         except Exception as exc:
             _set_quiz_job(job_id, status="failed", stage="AI images failed", error=str(exc)[:500])
     threading.Thread(target=work, daemon=True).start()
     return {"job_id": job_id, "status": "running"}
+
+
+@app.post("/api/quiz/projects/{quiz_id}/background-prompt")
+def write_quiz_background_prompt(quiz_id: str, payload: Dict[str, Any] = Body(default={})):
+    project = _quiz_project_or_404(quiz_id)
+    quiz = payload.get("quiz") if isinstance(payload.get("quiz"), dict) else project.get("quiz") or {}
+    settings = payload.get("settings") if isinstance(payload.get("settings"), dict) else project.get("settings")
+    return quiz_visuals.background_prompt(quiz, settings, str(payload.get("avoid") or "")[:600])
 
 
 def _launch_quiz_render(job_id: str, project: Dict[str, Any], preview: bool):

@@ -37,6 +37,9 @@ class FakeStudio:
         self.freed += 1
 
 
+BG_ON = {"ai_visuals": {"background": True}}
+
+
 def good_llm(prompt):
     return {"background": "A softly blurred eucalyptus forest at dawn. No text or logos anywhere.",
             "thumbnail": "A shocked young man pointing left, placed in the lower half, bright yellow background.",
@@ -47,12 +50,14 @@ def good_llm(prompt):
 
 def test_settings_defaults_and_normalization():
     s = normalize_settings({"ai_visuals": {"questions": 0, "generated": {"background_image": "a.png", "evil": "x"}}})
-    assert s["ai_visuals"] == {"background": True, "questions": False, "thumbnail": True, "generated": {"background_image": "a.png"}}
+    assert s["ai_visuals"] == {"background": False, "background_prompt": "", "questions": False, "thumbnail": True,
+                               "generated": {"background_image": "a.png"}}
     assert s["thumbnail_image"] == ""
 
 
 def test_needs_respects_existing_and_removed_images():
-    n = visuals.needs(QUIZ, {})
+    assert not visuals.needs(QUIZ, {})["background"]
+    n = visuals.needs(QUIZ, BG_ON)
     assert n["background"] and n["thumbnail"] and n["questions"] == [0, 1, 2]
     quiz = {"questions": [dict(QUIZ["questions"][0], image="mine.png"), dict(QUIZ["questions"][1], visual="skip")]}
     s = {"background_image": "mine.png", "ai_visuals": {"generated": {"thumbnail_image": "old.png"}}}
@@ -89,7 +94,7 @@ def test_fill_generates_saves_and_marks(tmp_path):
         return data
     studio = FakeStudio()
     released = []
-    out = visuals.fill(QUIZ, {"format": "9:16"}, tmp_path, studio=studio, llm=llm, release_llm=lambda: released.append(1))
+    out = visuals.fill(QUIZ, {"format": "9:16", **BG_ON}, tmp_path, studio=studio, llm=llm, release_llm=lambda: released.append(1))
     s, q, r = out["settings"], out["quiz"]["questions"], out["report"]
     assert released == [1] and studio.freed == 1
     assert [c[0] for c in studio.calls] == ["background", "hero", "question"]
@@ -104,9 +109,51 @@ def test_fill_generates_saves_and_marks(tmp_path):
 
 def test_fill_reports_errors_and_keeps_going(tmp_path):
     studio = FakeStudio(fail={"background"})
-    out = visuals.fill(QUIZ, {}, tmp_path, studio=studio, llm=good_llm)
+    out = visuals.fill(QUIZ, BG_ON, tmp_path, studio=studio, llm=good_llm)
     assert out["settings"]["background_image"] == "" and out["settings"]["thumbnail_image"]
     assert out["report"]["errors"] and studio.freed == 1
+
+
+def test_user_background_prompt_wins_and_only_limits_fill(tmp_path):
+    s = {"ai_visuals": {"background": True, "background_prompt": "  A misty mountain lake at sunrise.  "}}
+    p = visuals.plan(QUIZ, s, visuals.needs(QUIZ, s), llm=good_llm)
+    assert p["background"] == "A misty mountain lake at sunrise."
+    studio = FakeStudio()
+    out = visuals.fill(QUIZ, s, tmp_path, studio=studio, llm=good_llm, only="background")
+    assert [c[0] for c in studio.calls] == ["background"] and studio.calls[0][1] == "A misty mountain lake at sunrise."
+    assert out["settings"]["background_image"] and not out["settings"]["thumbnail_image"]
+
+
+def test_background_prompt_tries_a_different_idea():
+    seen = []
+    def llm(prompt):
+        seen.append(prompt)
+        return {"background": "A cozy library with warm lamps, softly blurred."}
+    r = visuals.background_prompt(QUIZ, {}, avoid="A forest at dawn.", llm=llm)
+    assert r == {"prompt": "A cozy library with warm lamps, softly blurred.", "theme": "", "source": "ai"} and "A forest at dawn." in seen[0]
+    def broken(prompt):
+        raise RuntimeError("offline")
+    r = visuals.background_prompt(QUIZ, {}, llm=broken)
+    assert r["source"] == "fallback" and "Animals" in r["prompt"]
+
+
+def test_user_prompt_keeps_custom_words_and_expands_short_ideas():
+    assert visuals.user_prompt("An old pirate map on a wooden desk with candles.") == "An old pirate map on a wooden desk with candles."
+    assert visuals.user_prompt("Deep space nebula. No text or letters.") .startswith("Deep space nebula, as a detailed photographic background")
+    assert visuals.user_prompt("   ") == ""
+    s = {"ai_visuals": {"background": True, "background_prompt": "jungle"}}
+    p = visuals.plan(QUIZ, s, {"background": True, "thumbnail": False, "questions": []}, llm=lambda _: 1 / 0)
+    assert p["source"] == "user" and p["background"].startswith("jungle, as a detailed")
+
+
+def test_background_idea_reads_every_question_and_returns_theme():
+    quiz = {"title": "Quiz", "questions": [{"question": f"Which organ number {i}?"} for i in range(12)]}
+    seen = []
+    def llm(prompt):
+        seen.append(prompt)
+        return {"theme": "human body", "background": "A softly lit anatomy lab with glass cabinets."}
+    r = visuals.background_prompt(quiz, {}, llm=llm)
+    assert r["theme"] == "human body" and "Which organ number 11?" in seen[0]
 
 
 def test_merge_keeps_server_images_until_client_knows():
@@ -141,3 +188,28 @@ def test_ai_background_keeps_template_contrast(tmp_path):
     ai = QuizComposer(quiz, dict(base, ai_visuals={"generated": {"background_image": "bg.png"}}), tmp_path,
                       size=(270, 480))._background(0).getpixel((135, 400))
     assert sum(ai) > sum(upload) + 300
+
+
+def test_channel_watermark_only_on_default_templates(tmp_path):
+    from core.quiz.composer import QuizComposer
+    from PIL import ImageChops
+    quiz = {"title": "Animals", "questions": [QUIZ["questions"][0]]}
+
+    def marked(tpl):
+        a, b = (QuizComposer(quiz, {"format": "9:16", "template": tpl, "channel_name": n}, tmp_path, size=(270, 480))._background(0)
+                for n in ("QuizVerse", ""))
+        return ImageChops.difference(a, b).getbbox() is not None
+    assert marked("notebook")
+    assert not marked("mz_moon")
+
+
+def test_thumbnail_channel_name_only_on_default_templates(tmp_path):
+    from PIL import ImageChops
+    quiz = {"title": "Animals", "questions": [QUIZ["questions"][0]]}
+
+    def marked(tpl):
+        a, b = (render_thumbnail(quiz, {"format": "16:9", "template": tpl, "channel_name": n, "thumbnail": {"headline": "HI"}}, tmp_path)
+                for n in ("QuizVerse", ""))
+        return ImageChops.difference(a, b).getbbox() is not None
+    assert marked("notebook")
+    assert not marked("mz_moon")

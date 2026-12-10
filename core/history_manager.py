@@ -670,7 +670,8 @@ class HistoryManager:
             item = cls._quiz_row(row)
             questions = (item["quiz"] or {}).get("questions") or []
             out.append({k: item[k] for k in ("id", "title", "created_at", "updated_at")} | {
-                "question_count": len(questions), "export_count": len(item["exports"])
+                "question_count": len(questions), "export_count": len(item["exports"]),
+                "template": (item["settings"] or {}).get("template")
             })
         return out
 

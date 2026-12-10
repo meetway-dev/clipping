@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from core.config import FFMPEG_PATH
+from core.quiz import stickman
 from core.quiz.oddone import grid_answer
 
 SR = 32000
@@ -36,12 +37,16 @@ def sfx_bank() -> Dict[str, np.ndarray]:
     smooth = np.convolve(noise, np.ones(24) / 24, mode="same")
     whoosh = (smooth * np.sin(np.linspace(0, np.pi, n)) ** 2 * 2.2).astype(np.float32)
     intro = sum(_tone(f, 1.6, 0.7, (1.0, 0.2)) for f in (261.63, 329.63, 392.0)) * 0.3
+    n = int(SR * 0.16)
+    t = np.arange(n) / SR
+    pop = (np.sin(2 * np.pi * (380 * t + 2600 * t * t)) * _env(n, 0.002, 0.045)).astype(np.float32) * 0.8
     return {
         "tick": _tone(1300, 0.06, 0.012, (1.0, 0.2)) * 0.6,
         "tick_urgent": _tone(1900, 0.09, 0.02, (1.0, 0.4)) * 0.8,
         "reveal": reveal,
         "whoosh": whoosh,
         "intro": intro.astype(np.float32),
+        "pop": pop,
     }
 
 
@@ -143,6 +148,12 @@ def audio_events(timeline: Dict[str, Any], settings: Dict[str, Any], narration: 
                     at = cs if remaining == n else round(ce - remaining, 4)
                     events.append((at, "sfx:tick_urgent" if remaining <= 3 else "sfx:tick", sfx_gain))
             events.append((P["reveal"][0], "sfx:reveal", sfx_gain))
+            st = settings.get("stickman") or {}
+            if seg.get("stickman") and st.get("sfx"):
+                b = stickman.beats(P, stickman.normalize(st), settings.get("countdown_style", "template"))
+                events.append((b["enter"], "sfx:whoosh", sfx_gain * 0.35))
+                events.append((b["bubble1"], "sfx:pop", sfx_gain * 0.9))
+                events.append((b["bubble2"], "sfx:pop", sfx_gain * 0.9))
             if f"a{i}" in narration:
                 events.append((P["reveal"][0] + 0.25, f"voice:a{i}", 1.0))
             if P["explanation"] and f"e{i}" in narration:

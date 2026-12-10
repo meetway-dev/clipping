@@ -7,7 +7,7 @@ from typing import Any, Callable, Dict, Optional
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from .composer import QuizComposer
-from .templates import FONT_FILES, draw_text, fit_text, font_path_for, load_font, make_glow, radial_gradient, supersample
+from .templates import FONT_FILES, TEMPLATES, draw_text, fit_text, font_path_for, load_font, make_glow, radial_gradient, supersample
 from core.visual_style import DARK, MUTED, RED, WHITE, YELLOW, legible_fill, readable_ink
 from .timeline import frame_size, normalize_settings
 
@@ -251,7 +251,7 @@ def render_thumbnail(quiz: Dict[str, Any], settings: Dict[str, Any], assets_dir:
         draw_text(ImageDraw.Draw(canvas), px(L["sub"]), copy["subline"], st["font"], 74 * s, 28 * s, WHITE, align=align,
                   stroke=max(2, int(6 * s)), stroke_fill=(0, 0, 0))
     name = (norm.get("channel_name") or "").strip()
-    if name:
+    if name and norm.get("template") in TEMPLATES:
         pill = _pill(name, "poppins_black", (56 if wide else 64) * s, (0, 0, 0), WHITE, s, play=True)
         x = L["brand"][0] * w if wide else L["brand"][0] * w - pill.width / 2
         _shadowed(canvas, pill, x, L["brand"][1] * h - pill.height / 2, s)
