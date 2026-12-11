@@ -1,7 +1,7 @@
-import os
 import subprocess
 import wave
 import ctypes
+import threading
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import numpy as np
@@ -26,6 +26,9 @@ class AudioTranscriber:
     Uses direct FFmpeg PCM extraction + NumPy decoding for maximum stability.
     Features bulletproof hardware detection and automatic CPU fallback if CUDA libraries are missing.
     """
+
+    _shared_models: Dict[tuple, Any] = {}
+    _shared_lock = threading.Lock()
 
     def __init__(
         self,
@@ -67,32 +70,38 @@ class AudioTranscriber:
     def _get_model(self):
         """Lazy load the Whisper model with hardware auto-detection."""
         if self._model is None:
-            from faster_whisper import WhisperModel
+            key = (self.model_size, self.device, self.compute_type)
+            with AudioTranscriber._shared_lock:
+                self._model = AudioTranscriber._shared_models.get(key)
+                if self._model is None:
+                    from faster_whisper import WhisperModel
 
-            target_device = self.device
-            if target_device == "auto":
-                target_device = "cuda" if self._is_cuda_ready() else "cpu"
+                    target_device = self.device
+                    if target_device == "auto":
+                        target_device = "cuda" if self._is_cuda_ready() else "cpu"
 
-            comp_type = self.compute_type
-            if comp_type == "default":
-                comp_type = "float16" if target_device == "cuda" else "int8"
+                    comp_type = self.compute_type
+                    if comp_type == "default":
+                        comp_type = "float16" if target_device == "cuda" else "int8"
 
-            print(f"[Transcriber] Loading faster-whisper '{self.model_size}' on {target_device} ({comp_type})...")
-            try:
-                self._model = WhisperModel(
-                    self.model_size,
-                    device=target_device,
-                    compute_type=comp_type,
-                    download_root=str(TEMP_DIR / "whisper_cache")
-                )
-            except Exception as e:
-                print(f"[Transcriber Warning] Initialization on {target_device} failed ({e}). Falling back to CPU int8...")
-                self._model = WhisperModel(
-                    self.model_size,
-                    device="cpu",
-                    compute_type="int8",
-                    download_root=str(TEMP_DIR / "whisper_cache")
-                )
+                    print(f"[Transcriber] Loading faster-whisper '{self.model_size}' on {target_device} ({comp_type})...")
+                    try:
+                        self._model = WhisperModel(
+                            self.model_size,
+                            device=target_device,
+                            compute_type=comp_type,
+                            download_root=str(TEMP_DIR / "whisper_cache")
+                        )
+                    except Exception as e:
+                        print(f"[Transcriber Warning] Initialization on {target_device} failed ({e}). Falling back to CPU int8...")
+                        self._model = WhisperModel(
+                            self.model_size,
+                            device="cpu",
+                            compute_type="int8",
+                            download_root=str(TEMP_DIR / "whisper_cache")
+                        )
+                    AudioTranscriber._shared_models.clear()
+                    AudioTranscriber._shared_models[key] = self._model
         return self._model
 
     def extract_audio(self, video_path: str, output_audio_path: Optional[str] = None) -> Path:
@@ -196,6 +205,9 @@ class AudioTranscriber:
                     compute_type="int8",
                     download_root=str(TEMP_DIR / "whisper_cache")
                 )
+                with AudioTranscriber._shared_lock:
+                    AudioTranscriber._shared_models.clear()
+                    AudioTranscriber._shared_models[(self.model_size, self.device, self.compute_type)] = self._model
                 segments_gen, info = self._model.transcribe(
                     audio_input,
                     language=language,

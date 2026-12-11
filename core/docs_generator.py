@@ -3,7 +3,7 @@ import re
 import json
 import zipfile
 import xml.sax.saxutils
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 
 def escape_xml(text: Any) -> str:
     """Escapes string for safe XML inclusion."""

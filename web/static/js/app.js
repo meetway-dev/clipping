@@ -147,7 +147,8 @@ const S = {
   },
   gdrive: { connected: false, email: "", folder_name: "ClipForge Clips", has_credentials: false },
   sel: new Set(),
-  expandedBriefs: new Set()
+  expandedBriefs: new Set(),
+  jobOpen: new Map()
 };
 
 const D = { jid: null, cid: null, sig: "" };
@@ -399,15 +400,19 @@ function drawShell() {
 const ROUTES = { overview: "", library: "videos", chat: "chat", settings: "settings", quiz: "quiz" };
 function pathFor(v, tab) {
   if (v === "settings") return "/app/settings" + (tab ? "/" + tab : "");
+  if (v === "quiz") return "/app/quiz" + (tab ? "/" + tab : "");
+  if (v === "library") return "/app/videos" + (tab ? "/" + tab : "");
   return "/app" + (ROUTES[v] ? "/" + ROUTES[v] : "");
 }
 
 function routeFromPath(pathname) {
   const path = String(pathname || "/").replace(/\/+$/, "") || "/";
   if (path === "/" || path === "/app") return { view: "overview" };
-  if (path === "/app/videos") return { view: "library" };
+  const videosMatch = path.match(/^\/app\/videos(?:\/([^/]+(?:\/clip\/[^/]+|\/timeline)?))?$/);
+  if (videosMatch) return { view: "library", tab: videosMatch[1] || "" };
   if (path === "/app/chat") return { view: "chat" };
-  if (path === "/app/quiz") return { view: "quiz" };
+  const quizMatch = path.match(/^\/app\/quiz(?:\/(.+))?$/);
+  if (quizMatch) return { view: "quiz", tab: quizMatch[1] || "" };
 
   const settingsMatch = path.match(/^\/app\/settings(?:\/([^/]+))?$/);
   if (settingsMatch) {
@@ -459,13 +464,41 @@ function go(v, tab, { historyMode = "push" } = {}) {
   $("#main").scrollTo(0, 0);
 }
 
+let ROUTED_DLG = null;
+function routeDialog(dlg, path) {
+  if (!dlg || (ROUTED_DLG?.dlg === dlg && ROUTED_DLG.path === path)) return;
+  const base = location.pathname === path ? path.replace(/\/(clip\/[^/]+|timeline)$/, "") : location.pathname;
+  if (location.pathname !== path) history.pushState({ v: S.view, dlg: true }, "", path);
+  const entry = ROUTED_DLG = { dlg, path };
+  dlg.addEventListener("close", () => {
+    if (ROUTED_DLG === entry) ROUTED_DLG = null;
+    if (location.pathname !== path) return;
+    if (history.state?.dlg) history.back();
+    else history.replaceState({ v: S.view }, "", base);
+  }, { once: true });
+}
+
+async function applyVideosRoute(tab) {
+  const [jid, kind, cid] = String(tab || "").split("/");
+  if (!jid) return;
+  if (!S.jobs.length) await tick();
+  S.jobOpen.set(jid, true);
+  if (S.view === "library") drawJobs();
+  if (kind === "clip" && cid) openClip(jid, decodeURIComponent(cid));
+  else if (kind === "timeline") openTimelineEditor(jid);
+  else requestAnimationFrame(() => $(`.job[data-job="${CSS.escape(jid)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+}
+
 function navigateToCurrentLocation() {
   const route = routeFromPath(location.pathname);
+  if (ROUTED_DLG && ROUTED_DLG.path !== location.pathname && ROUTED_DLG.dlg.open) ROUTED_DLG.dlg.close();
   if (!route) {
     go("library", undefined, { historyMode: "replace" });
     return;
   }
+  if (route.view === "library" && S.view === "library" && $("#jobs")) { applyVideosRoute(route.tab); return; }
   go(route.view, route.tab, { historyMode: "none" });
+  if (route.view === "library") applyVideosRoute(route.tab);
 }
 
 window.addEventListener("popstate", navigateToCurrentLocation);
@@ -1355,12 +1388,18 @@ function jobTitle(j) {
   return raw;
 }
 
-function jobHtml(j) {
+function latestDoneJobId() {
+  const done = S.jobs.filter(j => !["queued", "running", "failed"].includes(j.status));
+  return done.reduce((best, j) => !best || Number(j.created_at || 0) > Number(best.created_at || 0) ? j : best, null)?.id;
+}
+
+function jobHtml(j, latestId) {
   const isFailed = j.status === "failed";
   const busy = j.status === "queued" || j.status === "running";
+  const open = busy || (S.jobOpen.has(j.id) ? S.jobOpen.get(j.id) : j.id === latestId);
   const progressPct = j.progress <= 1.0 ? Math.round((j.progress || 0) * 100) : Math.round(j.progress || 0);
   const clips = j.clips || [];
-  const hasBrief = (j.podcast_summary && j.podcast_summary.overview) || (j.transcript_segments && j.transcript_segments.length);
+  const hasBrief = (j.podcast_summary && j.podcast_summary.overview) || j.has_transcript || (j.transcript_segments && j.transcript_segments.length);
   const briefExpanded = S.expandedBriefs.has(j.id);
 
   if (isFailed) {
@@ -1382,7 +1421,7 @@ function jobHtml(j) {
   }
 
   return `
-    <section class="job" data-job="${j.id}">
+    <section class="job${open ? "" : " collapsed"}" data-job="${j.id}">
       <div class="job-head">
         <div class="jt">
           <span class="jthumb">
@@ -1395,6 +1434,7 @@ function jobHtml(j) {
           </div>
         </div>
         <div class="row" style="gap:6px">
+          ${!busy ? `<button class="btn sm" data-act="togglejob" data-j="${j.id}" aria-expanded="${open}" title="${open ? "Collapse" : "Expand"} this project">${open ? "▾ Hide clips" : "▸ Show clips"}</button>` : ""}
           ${!busy ? `<button class="btn sm highlight-editor-btn" data-act="openeditor" data-j="${j.id}" title="Open the timeline editor">${ic("scissors")}Open editor</button>` : ""}
           ${hasBrief ? `<button class="btn sm" data-act="togglebrief" data-j="${j.id}" title="Episode brief and virality heatmap">${briefExpanded ? "Hide brief" : "Brief"}</button>` : ""}
           ${clips.length ? `<a class="btn sm job-dl" href="/api/projects/${j.id}/download-docs" download title="Download session docs (.docx)">${ic("folder")}Docs</a>` : ""}
@@ -1407,10 +1447,10 @@ function jobHtml(j) {
       ${busy ? pipelineTrackerHtml(j, progressPct) : ""}
 
       <!-- Expandable Executive Podcast Brief & Heatmap -->
-      ${hasBrief && briefExpanded ? briefHtml(j) : ""}
+      ${open && hasBrief && briefExpanded ? briefHtml(j) : ""}
 
       <!-- 9:16 Vertical Clip Cards -->
-      ${clips.length ? `<div class="grid">${clips.map(c => clipHtml(j, c)).join("")}</div>` : ""}
+      ${open && clips.length ? `<div class="grid">${clips.map(c => clipHtml(j, c)).join("")}</div>` : ""}
     </section>`;
 }
 
@@ -1579,7 +1619,8 @@ function drawJobs() {
     `<button type="button" role="tab" class="job-tab ${f === k ? "on" : ""}" aria-selected="${f === k}" data-act="jobfilter" data-f="${k}">${label} <span>${S.jobs.filter(groups[k]).length}</span></button>`).join(""));
   const q = (S.jq || "").trim().toLowerCase();
   const list = S.jobs.filter(groups[f]).filter(j => !q || jobTitle(j).toLowerCase().includes(q));
-  root.innerHTML = list.length ? list.map(j => jobHtml(j)).join("") : `<div class="empty"><b>No matching projects</b>Try another filter or search.</div>`;
+  const latestId = latestDoneJobId();
+  root.innerHTML = list.length ? list.map(j => jobHtml(j, latestId)).join("") : `<div class="empty"><b>No matching projects</b>Try another filter or search.</div>`;
 }
 
 function drawSelBar() {
@@ -2280,7 +2321,17 @@ function openClipPreview(jid, cid) {
   if (videoSrc) startClipPreviewPlayback(video);
 }
 
-function openClip(jid, cid) {
+async function openClip(jid, cid) {
+  const listed = S.jobs.find(x => x.id === jid)?.clips?.find(x => x.id === cid);
+  if (listed && !Array.isArray(listed.words)) {
+    try {
+      const proj = await api(`/api/projects/${jid}`);
+      const full = (proj.clips || []).find(x => x.id === cid);
+      listed.words = Array.isArray(full?.words) ? full.words : [];
+    } catch (e) {
+      listed.words = [];
+    }
+  }
   D.jid = jid;
   D.cid = cid;
   const j = S.jobs.find(x => x.id === jid);
@@ -2294,7 +2345,7 @@ function openClip(jid, cid) {
   const filename = c.filename || c.output_file;
   const videoSrc = filename ? `/media/${j.id}/${encodeURIComponent(filename)}` : "";
   const thumbSrc = c.cover ? `/media/${j.id}/${encodeURIComponent(c.cover)}` : (c.filename ? `/media/${j.id}/${encodeURIComponent(c.filename.replace(/\.[^.]+$/, '.jpg'))}` : "");
-  const words = c.words || [];
+  const words = c.words || listed?.words || [];
   D.activeWords = JSON.parse(JSON.stringify(words));
   D.selectedWordIdx = null;
 
@@ -2818,6 +2869,7 @@ function openClip(jid, cid) {
     </div>`;
 
   dlg.showModal();
+  routeDialog(dlg, `/app/videos/${jid}/clip/${encodeURIComponent(cid)}`);
 }
 
 /* ============================================================ Settings Views */
@@ -2855,10 +2907,17 @@ function drawSettings() {
 const fmtBytes = n => n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : `${(n / 1048576).toFixed(1)} MB`;
 
 async function refreshTempSize() {
-  const el = $("#temp_size");
-  if (!el) return;
-  try { el.textContent = fmtBytes((await api("/api/storage/temp")).bytes); }
-  catch { el.textContent = "unknown"; }
+  if (!$("#temp_size")) return;
+  const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+  try {
+    const u = await api("/api/storage/usage");
+    set("#st_uploads", fmtBytes(u.uploads));
+    set("#st_outputs", fmtBytes(u.outputs));
+    set("#temp_size", fmtBytes(u.temp));
+    set("#st_unused", `${fmtBytes(u.unused)} in ${u.unused_count} item${u.unused_count === 1 ? "" : "s"}`);
+  } catch {
+    ["#st_uploads", "#st_outputs", "#temp_size", "#st_unused"].forEach(id => set(id, "unknown"));
+  }
 }
 
 const GEMINI_MODEL_LABELS = {
@@ -3242,12 +3301,15 @@ function storageSettingsHtml() {
   return `
     <section class="set-sec">
       <h2>Storage & Cache</h2>
-      <p class="help">Where videos, rendered clips, and .ass subtitle files are stored.</p>
+      <p class="help">Disk space used by each folder. Deleting a project from the library also deletes its clips and uploaded source video from disk.</p>
       <div class="ai-form">
-        <label class="f">Rendered Outputs Directory
+        <label class="f">Uploaded source videos · <b id="st_uploads">…</b>
+          <input value="storage/uploads" disabled>
+        </label>
+        <label class="f">Rendered clips & covers · <b id="st_outputs">…</b>
           <input value="storage/outputs" disabled>
         </label>
-        <label class="f">Temporary Cache
+        <label class="f">Temporary cache · <b id="temp_size">…</b>
           <input value="storage/temp" disabled>
         </label>
       </div>
@@ -3255,8 +3317,13 @@ function storageSettingsHtml() {
     <section class="set-sec">
       <h2>Clear temporary files</h2>
       <p class="help">Removes leftover audio, subtitles, frames, drafts and zips from storage/temp. Your clips, uploads and the speech model are kept. Files used in the last hour are skipped.</p>
-      <p class="help">Temp size: <b id="temp_size">…</b></p>
       <button type="button" class="btn sm danger" data-act="cleartemp">${ic("x")}Clear temp files</button>
+    </section>
+    <section class="set-sec">
+      <h2>Delete unused files</h2>
+      <p class="help">Removes uploads, clips, covers, sequence exports and quiz renders that no project in your library uses anymore, for example leftovers from deleted or failed projects. Everything shown in your library is kept. Files used in the last hour are skipped.</p>
+      <p class="help">Unused: <b id="st_unused">…</b></p>
+      <button type="button" class="btn sm danger" data-act="clearunused">${ic("x")}Delete unused files</button>
     </section>`;
 }
 
@@ -3320,9 +3387,14 @@ function drawOverview() {
 }
 
 /* ============================================================ Synchronization & Polling */
-async function tick() {
+let SYNC_SIG = "";
+async function tick(fromPoll = false) {
   try {
     const data = await api("/api/sync");
+    const sig = JSON.stringify([data.jobs, S.view === "settings" ? data.ai : { ...data.ai, hardware: null }]);
+    const unchanged = sig === SYNC_SIG && !S.offline;
+    SYNC_SIG = sig;
+    if (fromPoll && unchanged) return;
     if (data.jobs) S.jobs = data.jobs;
     if (data.ai) S.status.ai = data.ai;
     if (S.offline) {
@@ -3385,7 +3457,7 @@ function loop() {
   const hasBusyJobs = (S.jobs || []).some(j => j.status === "queued" || j.status === "running");
   const pollInterval = document.hidden ? 10000 : (hasBusyJobs ? 1000 : 3000);
   setTimeout(async () => {
-    await tick();
+    await tick(true);
     loop();
   }, pollInterval);
 }
@@ -3547,36 +3619,6 @@ function ccCompactTimeline(clips) {
     });
 }
 
-function ccTimelineToSource(time) {
-  if (!TL_STATE.clips.length) {
-    return { clipIdx: -1, sourceTime: Math.max(0, Math.min(TL_STATE.duration, time)) };
-  }
-  const position = Math.max(0, Number(time) || 0);
-  const containing = TL_STATE.clips.findIndex(clip =>
-    position >= ccTimelineStart(clip) &&
-    position <= ccTimelineStart(clip) + ccClipDuration(clip)
-  );
-  if (containing >= 0) {
-    const clip = TL_STATE.clips[containing];
-    return {
-      clipIdx: containing,
-      sourceTime: ccSourceStart(clip) + position - ccTimelineStart(clip)
-    };
-  }
-  let nearest = null;
-  TL_STATE.clips.forEach((clip, clipIdx) => {
-    const start = ccTimelineStart(clip);
-    const end = start + ccClipDuration(clip);
-    const candidate = position < start
-      ? { clipIdx, timelineTime: start, sourceTime: ccSourceStart(clip) }
-      : { clipIdx, timelineTime: end, sourceTime: ccSourceEnd(clip) };
-    if (!nearest || Math.abs(candidate.timelineTime - position) < Math.abs(nearest.timelineTime - position)) {
-      nearest = candidate;
-    }
-  });
-  return nearest;
-}
-
 function ccSeekTimeline(time, updateSelection = true) {
   if (TL_STATE.outputPreviewUrl || document.getElementById("ccExactPreviewBtn")?.disabled) {
     ccClearOutputPreview();
@@ -3650,19 +3692,6 @@ function ccCreateClipId() {
 function ccCurrentTimelineTime() {
   const video = document.getElementById("ccVideo");
   return video ? Math.max(0, Math.min(TL_STATE.duration, video.currentTime || 0)) : TL_STATE.playheadSourceTime;
-}
-
-function ccSnapTimelineTime(value, excludedClipId) {
-  const snapDistance = Math.max(0.08, 8 / (60 * TL_STATE.zoom));
-  const anchors = [0];
-  TL_STATE.clips.forEach(clip => {
-    if (clip.id === excludedClipId) return;
-    anchors.push(ccTimelineStart(clip));
-    anchors.push(ccTimelineStart(clip) + ccClipDuration(clip));
-  });
-  const nearest = anchors.reduce((best, anchor) =>
-    Math.abs(anchor - value) < Math.abs(best - value) ? anchor : best, value);
-  return Math.abs(nearest - value) <= snapDistance ? nearest : value;
 }
 
 function fmtFrameTimecode(frames) {
@@ -4308,7 +4337,7 @@ async function openTimelineEditor(projectId) {
     renderCapCutStudio();
 
     const dlg = $("#timelinedlg");
-    if (dlg) dlg.showModal();
+    if (dlg) { dlg.showModal(); routeDialog(dlg, `/app/videos/${projectId}/timeline`); }
     requestAnimationFrame(ccZoomToClips);
   } catch (err) {
     console.error("Timeline Editor Error:", err);
@@ -5805,6 +5834,11 @@ document.addEventListener("click", async e => {
     ccRedo();
     return;
   }
+  if (a === "togglejob") {
+    S.jobOpen.set(d.j, b.getAttribute("aria-expanded") !== "true");
+    drawJobs();
+    return;
+  }
   if (a === "togglebrief") {
     if (S.expandedBriefs.has(d.j)) S.expandedBriefs.delete(d.j);
     else S.expandedBriefs.add(d.j);
@@ -6983,6 +7017,20 @@ document.addEventListener("click", async e => {
       toast(`Freed ${fmtBytes(r.freed_bytes)} (${r.removed} removed${r.skipped ? `, ${r.skipped} in use skipped` : ""}).`, "info");
     } catch (err) {
       toast(`Could not clear temp: ${err.message}`, "bad");
+    } finally {
+      b.disabled = false;
+      refreshTempSize();
+    }
+    return;
+  }
+  if (a === "clearunused") {
+    if (!await ask("Delete unused files?", "Uploads, clips and exports that no project in your library uses will be permanently deleted from disk. Everything in your library is kept.", "Delete", true)) return;
+    b.disabled = true;
+    try {
+      const r = await send("/api/storage/unused/clear");
+      toast(`Freed ${fmtBytes(r.freed_bytes)} (${r.removed} removed${r.skipped ? `, ${r.skipped} recent skipped` : ""}).`, "info");
+    } catch (err) {
+      toast(`Could not delete unused files: ${err.message}`, "bad");
     } finally {
       b.disabled = false;
       refreshTempSize();

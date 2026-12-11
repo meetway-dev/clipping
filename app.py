@@ -31,10 +31,10 @@ from typing import Dict, Any, Optional, List
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, BackgroundTasks, Body
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, Response, RedirectResponse
+from fastapi.responses import HTMLResponse, FileResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
+from starlette.background import BackgroundTask
 
 from core.config import BASE_DIR, UPLOADS_DIR, OUTPUTS_DIR, TEMP_DIR, FFMPEG_PATH, DEFAULT_CONFIG
 from core.pipeline import ClipForgePipeline, sanitize_topic_filename, cached_transcribe
@@ -44,6 +44,7 @@ from core.transcriber import AudioTranscriber
 from core.viral_detector import ViralDetector
 from core.youtube_downloader import YouTubeDownloader
 from core.history_manager import HistoryManager
+from core import storage_cleanup
 from core.editor_project import normalize_editor_project
 from core.bgm_manager import BGMManager
 from core.subtitles import SubtitleGenerator
@@ -55,9 +56,7 @@ from core.gdrive_manager import GoogleDriveManager
 from core.docs_generator import (
     generate_session_docx,
     generate_session_text,
-    generate_session_markdown,
     generate_clip_docx,
-    generate_clip_markdown,
     create_clip_docs_files
 )
 from core.thumbnail_designer import TikTokThumbnailDesigner
@@ -431,13 +430,10 @@ def _concat_editor_sequence(rendered_clips: List[Dict[str, Any]], progress_job_i
             if temporary_path.exists():
                 temporary_path.unlink()
 
-class YouTubeInfoRequest(BaseModel):
-    url: str
-
 @app.get("/", response_class=HTMLResponse)
 @app.get("/app", response_class=HTMLResponse)
 @app.get("/app/{rest:path}", response_class=HTMLResponse)
-async def serve_index(rest: Optional[str] = None):
+def serve_index(rest: Optional[str] = None):
     index_file = TEMPLATES_DIR / "index.html"
     if not index_file.exists():
         raise HTTPException(status_code=404, detail="Template not found")
@@ -456,22 +452,22 @@ def _safe_child(base: Path, name: str) -> Optional[Path]:
     return p if p.is_relative_to(root) else None
 
 @app.get("/brand/{name}")
-async def serve_brand_asset(name: str):
+def serve_brand_asset(name: str):
     p = _safe_child(STATIC_DIR / "brand", name)
     if p and p.is_file():
         return FileResponse(p)
     raise HTTPException(status_code=404, detail="Brand asset not found")
 
 @app.get("/assets/{name}")
-async def serve_static_asset(name: str):
+def serve_static_asset(name: str):
     p = _safe_child(STATIC_DIR, name)
     if p and p.is_file():
         return FileResponse(p)
     raise HTTPException(status_code=404, detail="Asset not found")
 
 @app.get("/api/status")
-async def get_peakcut_status():
-    ai_payload = await get_ai_config()
+def get_peakcut_status():
+    ai_payload = get_ai_config()
     return {
         "user": {"name": "Studio Director", "role": "admin", "is_admin": True},
         "ai": ai_payload,
@@ -494,10 +490,8 @@ async def get_peakcut_status():
     }
 
 @app.get("/api/sync")
-async def sync_peakcut_data():
-    ollama = OllamaManager.get_instance()
-    st = ollama.get_status()
-    projects = HistoryManager.get_all_projects()
+def sync_peakcut_data():
+    projects = HistoryManager.get_all_projects(light=True)
 
     formatted_jobs = []
     # Add active in-memory running or failed jobs first
@@ -559,7 +553,6 @@ async def sync_peakcut_data():
                 "layout_mode": c.get("layout_mode", "speaker_focus"),
                 "top_padding": float(c.get("top_padding") or 0.0),
                 "bottom_padding": float(c.get("bottom_padding") or 0.0),
-                "words": c.get("words", []),
                 "model_provenance": c.get("model_provenance"),
                 "social_kit": c.get("social_kit", {}),
                 "output_file": str(OUTPUTS_DIR / fn) if fn else ""
@@ -575,10 +568,10 @@ async def sync_peakcut_data():
             "progress": 1.0,
             "clips": clips_formatted,
             "podcast_summary": p.get("podcast_summary"),
-            "transcript_segments": p.get("transcript_segments")
+            "has_transcript": p.get("has_transcript", False)
         })
 
-    ai_payload = await get_ai_config()
+    ai_payload = get_ai_config()
     return {
         "v": str(int(time.time())),
         "jobs": formatted_jobs,
@@ -642,7 +635,7 @@ def _resolve_video_source(source: Optional[str]) -> Optional[Path]:
     return None
 
 @app.post("/api/preview/upload_draft")
-async def upload_draft_video(file: UploadFile = File(...)):
+def upload_draft_video(file: UploadFile = File(...)):
     """Uploads a draft video file or snippet to generate instant server layout previews."""
     try:
         suffix = Path(file.filename).suffix or ".mp4"
@@ -672,7 +665,7 @@ async def upload_draft_video(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/custom-sources/fetch", status_code=202)
-async def fetch_custom_source(
+def fetch_custom_source(
     file: Optional[UploadFile] = File(None),
     youtube_url: Optional[str] = Form(None),
     source_title: Optional[str] = Form(None),
@@ -741,7 +734,7 @@ async def fetch_custom_source(
     return {"job_id": job_id, "status": "queued"}
 
 @app.get("/api/source-fetch-jobs/{job_id}")
-async def get_source_fetch_job(job_id: str):
+def get_source_fetch_job(job_id: str):
     with SOURCE_FETCH_JOBS_LOCK:
         job = SOURCE_FETCH_JOBS.get(job_id)
         if not job:
@@ -777,15 +770,6 @@ def preview_layout_frame(
 
     top_padding = max(0.0, min(45.0, float(top_padding)))
     bottom_padding = max(0.0, min(45.0, float(bottom_padding)))
-    top_pct = top_padding / 100.0
-    bottom_pct = bottom_padding / 100.0
-    if top_pct + bottom_pct > 0.80:
-        scale_pad = 0.80 / (top_pct + bottom_pct)
-        top_pct *= scale_pad
-        bottom_pct *= scale_pad
-    top_pad_px = int(round(1920 * top_pct))
-    bottom_pad_px = int(round(1920 * bottom_pct))
-    available_h = max(100, 1920 - top_pad_px - bottom_pad_px)
 
     lead = min(0.5, max(0.0, time_sec))
     seek_start = time_sec - lead
@@ -844,7 +828,6 @@ def preview_layout_frame(
             caption_overrides=caption_overrides
         )
 
-        safe_ass = Path(ass_path).resolve().as_posix().replace(":", r"\:")
         if "[outv]" in crop_filter:
             full_filter = crop_filter.replace("[outv]", f"[base];[base]{SubtitleGenerator.ass_filter(ass_path)}[outv]")
             filter_args = ["-filter_complex", full_filter, "-map", "[outv]"]
@@ -887,104 +870,8 @@ def preview_layout_frame(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.get("/api/preview/layout_info")
-async def preview_layout_info(
-    source: Optional[str] = None,
-    time_sec: float = 5.0,
-    layout: str = "speaker_focus",
-    top_padding: float = 0.0,
-    bottom_padding: float = 0.0
-):
-    """
-    Returns layout telemetry: active dimensions, crop size, zoom factor,
-    percentage of 16:9 view preserved, and detected faces from YuNet DNN.
-    """
-    v_path = _resolve_video_source(source)
-    orig_w, orig_h = 1920, 1080
-    duration = 60.0
-    detected_faces = []
-    if v_path and v_path.exists():
-        try:
-            cap = cv2.VideoCapture(str(v_path))
-            orig_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 1920
-            orig_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1080
-            fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-            total_f = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0
-            duration = round(total_f / fps, 2) if fps > 0 else 60.0
-
-            target_frame_idx = int(max(0, time_sec * fps))
-            cap.set(cv2.CAP_PROP_POS_FRAMES, target_frame_idx)
-            ret, frame = cap.read()
-            if ret and frame is not None:
-                tracker = SmartFaceTracker()
-                faces = tracker.detect_faces(frame)
-                detected_faces = faces
-            cap.release()
-        except Exception:
-            pass
-
-    top_padding = max(0.0, min(45.0, float(top_padding)))
-    bottom_padding = max(0.0, min(45.0, float(bottom_padding)))
-    top_pct = top_padding / 100.0
-    bottom_pct = bottom_padding / 100.0
-    if top_pct + bottom_pct > 0.80:
-        scale_pad = 0.80 / (top_pct + bottom_pct)
-        top_pct *= scale_pad
-        bottom_pct *= scale_pad
-    top_pad_px = int(round(1920 * top_pct))
-    bottom_pad_px = int(round(1920 * bottom_pct))
-    available_h = max(100, 1920 - top_pad_px - bottom_pad_px)
-    active_area_pct = round((available_h / 1920.0) * 100, 1)
-
-    center_ar = 1080 / float(available_h)
-    if (orig_w / float(orig_h)) >= center_ar:
-        crop_h = orig_h if orig_h % 2 == 0 else orig_h - 1
-        crop_w = int(round(crop_h * center_ar))
-        if crop_w % 2 != 0: crop_w -= 1
-        if crop_w > orig_w: crop_w = orig_w if orig_w % 2 == 0 else orig_w - 1
-    else:
-        crop_w = orig_w if orig_w % 2 == 0 else orig_w - 1
-        crop_h = int(round(crop_w / center_ar))
-        if crop_h % 2 != 0: crop_h -= 1
-        if crop_h > orig_h: crop_h = orig_h if orig_h % 2 == 0 else orig_h - 1
-
-    fov_preserved_pct = round((crop_w / float(orig_w)) * 100, 1) if orig_w > 0 else 50.0
-    std_9_16_w = int(round(orig_h * (9.0 / 16.0)))
-    std_fov_pct = round((std_9_16_w / float(orig_w)) * 100, 1) if orig_w > 0 else 31.6
-    zoom_gain_pct = round(((crop_w - std_9_16_w) / float(std_9_16_w)) * 100, 1) if std_9_16_w > 0 else 0.0
-
-    return {
-        "status": "success",
-        "video": {
-            "source": str(v_path) if v_path else "",
-            "width": orig_w,
-            "height": orig_h,
-            "duration": duration
-        },
-        "canvas": {
-            "target_w": 1080,
-            "target_h": 1920,
-            "top_pad_px": top_pad_px,
-            "bottom_pad_px": bottom_pad_px,
-            "available_h": available_h,
-            "active_area_pct": active_area_pct,
-            "top_padding_pct": round(top_pct * 100, 1),
-            "bottom_padding_pct": round(bottom_pct * 100, 1)
-        },
-        "crop": {
-            "crop_w": crop_w,
-            "crop_h": crop_h,
-            "aspect_ratio": round(crop_w / float(max(1, crop_h)), 3),
-            "fov_preserved_pct": fov_preserved_pct,
-            "std_9_16_fov_pct": std_fov_pct,
-            "more_content_pct": zoom_gain_pct
-        },
-        "faces": detected_faces,
-        "layout_mode": layout
-    }
-
 @app.get("/media/{name}")
-async def serve_flat_media(name: str):
+def serve_flat_media(name: str):
     """Serve a file directly from a flat output/temporary directory."""
     if "/" in name or "\\" in name:
         raise HTTPException(status_code=400, detail="Invalid media filename")
@@ -1002,7 +889,7 @@ async def serve_flat_media(name: str):
 
 
 @app.get("/media/{jid}/{name:path}")
-async def serve_media(jid: str, name: str):
+def serve_media(jid: str, name: str):
     # Resolve file inside OUTPUTS_DIR or topic subfolder
     clean_name = name.lstrip("/")
     if not all(_safe_child(d, clean_name) for d in (OUTPUTS_DIR, UPLOADS_DIR, TEMP_DIR)):
@@ -1243,32 +1130,14 @@ def remake_clip(jid: str, cid: str, payload: Dict[str, Any] = Body(...)):
     return {"status": "success", "file": out_filename, "clip": updated_clip, "output_file": str(rendered_path)}
 
 @app.delete("/api/jobs/{jid}")
-async def delete_job(jid: str):
-    HistoryManager.delete_project(jid)
+def delete_job(jid: str):
+    HistoryManager.delete_project(jid, delete_source=True)
     return {"status": "deleted"}
 
 @app.delete("/api/jobs/{jid}/clips/{cid}")
 async def delete_clip(jid: str, cid: str):
-    HistoryManager.delete_clip(cid)
+    HistoryManager.delete_single_clip(cid)
     return {"status": "deleted"}
-
-@app.post("/api/bulk/delete")
-async def bulk_delete(payload: Dict[str, Any] = Body(...)):
-    vids = payload.get("videos", [])
-    clips = payload.get("clips", [])
-    deleted_vids = 0
-    deleted_clips = 0
-    for v in vids:
-        HistoryManager.delete_project(v)
-        deleted_vids += 1
-    for c in clips:
-        if isinstance(c, list) and len(c) == 2:
-            HistoryManager.delete_clip(c[1])
-            deleted_clips += 1
-        elif isinstance(c, str):
-            HistoryManager.delete_clip(c)
-            deleted_clips += 1
-    return {"videos": deleted_vids, "clips": deleted_clips}
 
 def package_clips_into_zip(zf: zipfile.ZipFile, clips: List[Dict[str, Any]], session_title: str = "Hookline Session"):
     """
@@ -1368,7 +1237,7 @@ def package_clips_into_zip(zf: zipfile.ZipFile, clips: List[Dict[str, Any]], ses
                 print(f"[ZIP Packaging] Single clip doc error: {d_err}")
 
 @app.get("/api/clips/{clip_id}/download-zip")
-async def download_single_clip_zip(clip_id: str):
+def download_single_clip_zip(clip_id: str):
     """
     Downloads a single clip's complete production package as a ZIP:
     - 1 Topic-named video file (.mp4)
@@ -1403,7 +1272,7 @@ async def download_single_clip_zip(clip_id: str):
     )
 
 @app.get("/api/clips.zip")
-async def get_clips_zip(ids: Optional[str] = None):
+def get_clips_zip(ids: Optional[str] = None):
     projects = HistoryManager.get_all_projects()
     target_clips = []
     
@@ -1436,7 +1305,7 @@ async def get_clips_zip(ids: Optional[str] = None):
     )
 
 @app.get("/api/overview")
-async def get_overview():
+def get_overview():
     projects = HistoryManager.get_all_projects()
     total_clips = sum(len(p.get("clips", [])) for p in projects)
     return {
@@ -1448,7 +1317,7 @@ async def get_overview():
     }
 
 @app.get("/api/ai")
-async def get_ai_config():
+def get_ai_config():
     st = MultiModelAIEngine.get_instance().get_status()
     ollama_ready = st.get("connected", False) and st.get("configured_primary_available", False)
     decision = st.get("decision") or {}
@@ -1478,7 +1347,7 @@ async def get_ai_config():
     }
 
 @app.post("/api/ai/models")
-async def get_ai_models():
+def get_ai_models():
     try:
         models = MultiModelAIEngine.get_instance().discover_models(force=True)
     except AIEngineError as exc:
@@ -1486,7 +1355,7 @@ async def get_ai_models():
     return {"models": models, "names": [model["name"] for model in models]}
 
 @app.post("/api/ai/save")
-async def save_ai_config(payload: Dict[str, Any] = Body(...)):
+def save_ai_config(payload: Dict[str, Any] = Body(...)):
     engine = MultiModelAIEngine.get_instance()
     try:
         engine.update_settings(payload)
@@ -1504,7 +1373,7 @@ async def save_ai_config(payload: Dict[str, Any] = Body(...)):
     }
 
 @app.post("/api/ai/provider/models")
-async def list_cloud_provider_models_endpoint(payload: Dict[str, Any] = Body(default={})):
+def list_cloud_provider_models_endpoint(payload: Dict[str, Any] = Body(default={})):
     engine = MultiModelAIEngine.get_instance()
     provider_id = str(payload.get("provider") or "gemini").strip().lower()
     provider = engine.cloud_registry.get(provider_id)
@@ -1525,7 +1394,7 @@ async def list_cloud_provider_models_endpoint(payload: Dict[str, Any] = Body(def
     return {"status": "ok", "provider": provider_id, "models": models}
 
 @app.post("/api/ai/provider/test")
-async def test_cloud_provider_endpoint(payload: Dict[str, Any] = Body(default={})):
+def test_cloud_provider_endpoint(payload: Dict[str, Any] = Body(default={})):
     engine = MultiModelAIEngine.get_instance()
     provider_id = str(payload.get("provider") or "gemini").strip().lower()
     api_key = payload.get("api_key")
@@ -1550,7 +1419,7 @@ async def test_cloud_provider_endpoint(payload: Dict[str, Any] = Body(default={}
     }
 
 @app.post("/api/ai/test")
-async def test_ai(payload: Dict[str, Any] = Body(default={})):
+def test_ai(payload: Dict[str, Any] = Body(default={})):
     engine = MultiModelAIEngine.get_instance()
     try:
         result = engine.generate_text(
@@ -1574,7 +1443,7 @@ async def test_ai(payload: Dict[str, Any] = Body(default={})):
     }
 
 @app.post("/api/ai/chat")
-async def ai_chat_endpoint(payload: Dict[str, Any] = Body(...)):
+def ai_chat_endpoint(payload: Dict[str, Any] = Body(...)):
     """
     In-app AI Chat powered by the Free-API Decision Engine.
     Uses Gemini (or other enabled Free API) when working, and automatically
@@ -1657,7 +1526,7 @@ async def ai_chat_endpoint(payload: Dict[str, Any] = Body(...)):
     }
 
 @app.post("/api/ai/youtube-research")
-async def ai_youtube_research_endpoint(payload: Dict[str, Any] = Body(...)):
+def ai_youtube_research_endpoint(payload: Dict[str, Any] = Body(...)):
     """
     Deep YouTube Viral Clip Research using Gemini Free API (or automatic offline Ollama fallback).
     Extracts YouTube metadata, chapters, and captions without downloading the full video,
@@ -1801,7 +1670,7 @@ async def ai_youtube_research_endpoint(payload: Dict[str, Any] = Body(...)):
     }
 
 @app.post("/api/ai/generate-hooks")
-async def generate_viral_hooks_endpoint(payload: Dict[str, Any] = Body(...)):
+def generate_viral_hooks_endpoint(payload: Dict[str, Any] = Body(...)):
     """Generates 95+ scored, humanized top-of-video caption ideas grounded in clip + full-video context."""
     transcript = payload.get("transcript", "")
     topic = payload.get("topic", "")
@@ -1867,7 +1736,7 @@ async def generate_viral_hooks_endpoint(payload: Dict[str, Any] = Body(...)):
     }
 
 @app.post("/api/ai/translate")
-async def translate_transcript_endpoint(payload: Dict[str, Any] = Body(...)):
+def translate_transcript_endpoint(payload: Dict[str, Any] = Body(...)):
     """Translates clip transcript into foreign languages for global reach shorts."""
     transcript = payload.get("transcript", "")
     target_lang = payload.get("target_lang", "es")
@@ -1891,7 +1760,7 @@ async def translate_transcript_endpoint(payload: Dict[str, Any] = Body(...)):
     }
 
 @app.post("/api/ai/b-roll")
-async def suggest_b_roll_endpoint(payload: Dict[str, Any] = Body(...)):
+def suggest_b_roll_endpoint(payload: Dict[str, Any] = Body(...)):
     """Analyzes transcript and returns B-roll suggestions & sound effect cues."""
     transcript = payload.get("transcript", "")
     detector = ViralDetector()
@@ -1899,7 +1768,7 @@ async def suggest_b_roll_endpoint(payload: Dict[str, Any] = Body(...)):
     return {"status": "success", "suggestions": suggestions, "source": "heuristic"}
 
 @app.post("/api/ai/research-clips")
-async def research_viral_clips_endpoint(payload: Dict[str, Any] = Body(...)):
+def research_viral_clips_endpoint(payload: Dict[str, Any] = Body(...)):
     """
     AI Viral Clip Research Engine.
     Searches an episode/video transcript using semantic natural language query
@@ -1969,7 +1838,7 @@ async def research_viral_clips_endpoint(payload: Dict[str, Any] = Body(...)):
     }
 
 @app.post("/api/ai/edit-copilot")
-async def ai_edit_copilot_endpoint(payload: Dict[str, Any] = Body(...)):
+def ai_edit_copilot_endpoint(payload: Dict[str, Any] = Body(...)):
     """
     AI Natural Language Video Edit Copilot.
     Takes clip state and creator instruction to suggest optimal hooks, titles, styles, and pacing.
@@ -1996,7 +1865,7 @@ async def ai_edit_copilot_endpoint(payload: Dict[str, Any] = Body(...)):
     }
 
 @app.post("/api/ai/social-kit")
-async def generate_social_kit_endpoint(payload: Dict[str, Any] = Body(...)):
+def generate_social_kit_endpoint(payload: Dict[str, Any] = Body(...)):
     """
     Generates multi-platform publishing copy for TikTok, Instagram Reels, and YouTube Shorts.
     """
@@ -2025,7 +1894,7 @@ async def generate_social_kit_endpoint(payload: Dict[str, Any] = Body(...)):
     }
 
 @app.get("/api/system/status")
-async def get_system_status():
+def get_system_status():
     """Detect local GPU, FFmpeg, and Ollama status."""
     import ctranslate2
 
@@ -2052,63 +1921,46 @@ async def get_system_status():
         "whisper_model": DEFAULT_CONFIG["whisper_model"]
     }
 
-TEMP_KEEP = {"whisper_cache"}
-TEMP_MIN_AGE_SEC = 3600
+def clear_temp_files(min_age_sec: int = storage_cleanup.MIN_AGE_SEC):
+    return storage_cleanup.remove_entries(storage_cleanup.temp_entries(), min_age_sec)
 
-def _temp_entries():
-    if not TEMP_DIR.is_dir():
-        return []
-    return [p for p in TEMP_DIR.iterdir() if p.name not in TEMP_KEEP]
-
-def _entry_stats(p: Path):
-    files = [f for f in p.rglob("*") if f.is_file()] if p.is_dir() else [p]
-    size, newest = 0, 0.0
-    for f in files:
-        try:
-            st = f.stat()
-        except OSError:
-            continue
-        size += st.st_size
-        newest = max(newest, st.st_mtime)
-    return size, newest
-
-def clear_temp_files(min_age_sec: int = TEMP_MIN_AGE_SEC):
-    cutoff = time.time() - min_age_sec
-    freed, removed, skipped = 0, 0, 0
-    for p in _temp_entries():
-        size, newest = _entry_stats(p)
-        if newest > cutoff:
-            skipped += 1
-            continue
-        try:
-            shutil.rmtree(p) if p.is_dir() else p.unlink()
-            freed += size
-            removed += 1
-        except OSError:
-            skipped += 1
-    return {"freed_bytes": freed, "removed": removed, "skipped": skipped}
-
-@app.get("/api/storage/temp")
 def get_temp_usage():
-    total = sum(_entry_stats(p)[0] for p in _temp_entries())
-    return {"bytes": total}
+    return {"bytes": sum(storage_cleanup.entry_stats(p)[0] for p in storage_cleanup.temp_entries())}
+
+def _any_job_active() -> bool:
+    finished = {"completed", "failed", "cancelled", "done", "error"}
+    return any(
+        j.get("status") not in finished
+        for jobs in (JOBS, EDITOR_RENDER_JOBS, SOURCE_FETCH_JOBS, SCAN_JOBS, QUIZ_JOBS)
+        for j in list(jobs.values())
+    )
+
+@app.get("/api/storage/usage")
+def get_storage_usage():
+    return storage_cleanup.usage()
 
 @app.post("/api/storage/temp/clear")
 def clear_temp():
     return clear_temp_files()
+
+@app.post("/api/storage/unused/clear")
+def clear_unused_files():
+    if _any_job_active():
+        raise HTTPException(status_code=409, detail="Wait for running jobs to finish before cleaning up.")
+    return storage_cleanup.remove_entries(storage_cleanup.find_orphans())
 
 # ============================================================
 # Google Drive Cloud Integration Endpoints
 # ============================================================
 
 @app.get("/api/gdrive/status")
-async def gdrive_status():
+def gdrive_status():
     """Returns current Google Drive connection telemetry and folder name."""
     gdm = GoogleDriveManager.get_instance()
     return gdm.get_status()
 
 @app.post("/api/gdrive/configure")
-async def gdrive_configure(payload: Dict[str, Any] = Body(...)):
+def gdrive_configure(payload: Dict[str, Any] = Body(...)):
     """Saves Google OAuth Client ID, Secret, and target folder."""
     gdm = GoogleDriveManager.get_instance()
     status = gdm.configure(
@@ -2126,7 +1978,7 @@ async def gdrive_configure(payload: Dict[str, Any] = Body(...)):
     return {"status": "success", "config": status, "auth_url": auth_url}
 
 @app.get("/api/gdrive/auth-url")
-async def gdrive_auth_url(redirect_uri: Optional[str] = None):
+def gdrive_auth_url(redirect_uri: Optional[str] = None):
     """Generates the Google OAuth 2.0 consent URL."""
     gdm = GoogleDriveManager.get_instance()
     try:
@@ -2136,7 +1988,7 @@ async def gdrive_auth_url(redirect_uri: Optional[str] = None):
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.get("/api/gdrive/callback")
-async def gdrive_callback(code: Optional[str] = None, error: Optional[str] = None):
+def gdrive_callback(code: Optional[str] = None, error: Optional[str] = None):
     """Handles Google OAuth redirect, exchanges code for access & refresh tokens."""
     if error:
         help_note = (
@@ -2187,7 +2039,7 @@ if(window.opener) {
         return HTMLResponse(f"<html><body style='background:#0E0C0A;color:#FF5555;padding:40px'><h2>Google Drive Connection Error</h2><p>{html.escape(str(e))}</p></body></html>", status_code=500)
 
 @app.post("/api/gdrive/upload")
-async def gdrive_upload(payload: Dict[str, Any] = Body(...)):
+def gdrive_upload(payload: Dict[str, Any] = Body(...)):
     """Uploads one or multiple clips to Google Drive."""
     gdm = GoogleDriveManager.get_instance()
     if not gdm.is_connected():
@@ -2268,23 +2120,11 @@ async def gdrive_upload(payload: Dict[str, Any] = Body(...)):
     }
 
 @app.post("/api/gdrive/disconnect")
-async def gdrive_disconnect():
+def gdrive_disconnect():
     """Disconnects Google Drive and purges stored OAuth tokens."""
     gdm = GoogleDriveManager.get_instance()
     gdm.disconnect()
     return {"status": "success", "message": "Google Drive disconnected."}
-
-@app.post("/api/youtube/info")
-def get_youtube_info(req: YouTubeInfoRequest):
-    """Fetches video metadata (title, duration, thumbnail) for preview."""
-    url = req.url.strip()
-    if not url:
-        raise HTTPException(status_code=400, detail="YouTube URL is required")
-    try:
-        info = YouTubeDownloader.get_info(url)
-        return info
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
 
 def run_pipeline_task(job_id: str, video_path: Optional[str], youtube_url: Optional[str], options: Dict[str, Any]):
     """Background worker for video processing (handles both local uploads & YouTube downloads)."""
@@ -2500,7 +2340,7 @@ def _run_viral_scan(job_id: str, youtube_url: Optional[str], video_path: Optiona
 
 
 @app.post("/api/viral-scan/start", status_code=202)
-async def start_viral_scan(
+def start_viral_scan(
     file: Optional[UploadFile] = File(None),
     youtube_url: Optional[str] = Form(None),
     hints: Optional[str] = Form(None),
@@ -2549,7 +2389,7 @@ async def start_viral_scan(
 
 
 @app.get("/api/viral-scan/{job_id}")
-async def get_viral_scan(job_id: str):
+def get_viral_scan(job_id: str):
     with SCAN_JOBS_LOCK:
         job = SCAN_JOBS.get(job_id)
         if not job:
@@ -2561,7 +2401,7 @@ async def get_viral_scan(job_id: str):
 
 
 @app.post("/api/clips/create")
-async def create_clips(
+def create_clips(
     background_tasks: BackgroundTasks,
     file: Optional[UploadFile] = File(None),
     youtube_url: Optional[str] = Form(None),
@@ -2732,25 +2572,25 @@ async def create_clips(
     return {"job_id": job_id, "status": "started"}
 
 @app.get("/api/jobs/{job_id}")
-async def get_job_status(job_id: str):
+def get_job_status(job_id: str):
     if job_id not in JOBS:
         raise HTTPException(status_code=404, detail="Job not found")
     return JOBS[job_id]
 
 @app.get("/api/projects")
-async def list_projects():
+def list_projects():
     """Returns all projects with their clips grouped, newest first."""
     projects = HistoryManager.get_all_projects()
     return {"projects": projects}
 
 @app.delete("/api/projects/{project_id}")
 async def delete_project(project_id: str):
-    """Deletes an entire project, its database entries, and its MP4 files."""
-    success = HistoryManager.delete_project(project_id)
+    """Deletes an entire project, its database entries, its clip files and its source upload."""
+    HistoryManager.delete_project(project_id, delete_source=True)
     return {"status": "success", "deleted_project_id": project_id}
 
 @app.get("/api/projects/{project_id}")
-async def get_project_details(project_id: str):
+def get_project_details(project_id: str):
     """Retrieves full project details including clips, source video path, and transcript segments for the timeline editor."""
     proj = HistoryManager.get_project_by_id(project_id)
     if not proj:
@@ -2758,7 +2598,7 @@ async def get_project_details(project_id: str):
     return proj
 
 @app.get("/api/projects/{project_id}/source-video")
-async def stream_project_source_video(project_id: str):
+def stream_project_source_video(project_id: str):
     """Streams the full source video with byte-range support for smooth timeline seeking and playback."""
     proj = HistoryManager.get_project_by_id(project_id)
     if not proj:
@@ -2775,7 +2615,7 @@ async def stream_project_source_video(project_id: str):
     )
 
 @app.post("/api/projects/{project_id}/editor-state")
-async def save_editor_state(project_id: str, payload: Dict[str, Any] = Body(...)):
+def save_editor_state(project_id: str, payload: Dict[str, Any] = Body(...)):
     """Saves the complete editable studio project document for reopening."""
     proj = HistoryManager.get_project_by_id(project_id)
     if not proj:
@@ -2797,7 +2637,7 @@ async def save_editor_state(project_id: str, payload: Dict[str, Any] = Body(...)
 
 
 @app.post("/api/projects/{project_id}/apply-timeline-edits/start", status_code=202)
-async def start_timeline_edit_job(project_id: str, payload: Dict[str, Any] = Body(...)):
+def start_timeline_edit_job(project_id: str, payload: Dict[str, Any] = Body(...)):
     if not HistoryManager.get_project_by_id(project_id):
         raise HTTPException(status_code=404, detail="Project not found")
 
@@ -2833,7 +2673,7 @@ async def start_timeline_edit_job(project_id: str, payload: Dict[str, Any] = Bod
 
 @app.get("/api/render-jobs/{job_id}")
 @app.get("/api/editor-render-jobs/{job_id}")
-async def get_editor_render_job(job_id: str):
+def get_editor_render_job(job_id: str):
     with EDITOR_RENDER_JOBS_LOCK:
         job = EDITOR_RENDER_JOBS.get(job_id)
         if not job:
@@ -3103,7 +2943,6 @@ def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(...)):
         clip_dir.mkdir(parents=True, exist_ok=True)
         out_filename = f"{safe_topic_name}.mp4"
         folder_video_path = clip_dir / out_filename
-        flat_video_path = OUTPUTS_DIR / out_filename
 
         _set_editor_render_progress(
             progress_job_id, progress_base + progress_span * 0.24, "Rendering video",
@@ -3310,13 +3149,13 @@ def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(...)):
     }
 
 @app.delete("/api/clips/{clip_id}")
-async def delete_clip(clip_id: str):
+async def delete_clip_by_id(clip_id: str):
     """Deletes a single clip and its video file."""
-    success = HistoryManager.delete_single_clip(clip_id)
+    HistoryManager.delete_single_clip(clip_id)
     return {"status": "success", "deleted_clip_id": clip_id}
 
 @app.get("/api/outputs")
-async def list_outputs():
+def list_outputs():
     """List all previously generated clips."""
     # First check HistoryManager
     all_projects = HistoryManager.get_all_projects()
@@ -3347,7 +3186,7 @@ async def list_outputs():
     return {"clips": clips}
 
 @app.get("/api/video/{filename}")
-async def stream_video(filename: str):
+def stream_video(filename: str):
     """Stream vertical video file with byte-range support."""
     video_path = _safe_child(OUTPUTS_DIR, filename)
     if not video_path or not video_path.is_file():
@@ -3359,7 +3198,7 @@ async def stream_video(filename: str):
     )
 
 @app.get("/api/projects/{project_id}/download-zip")
-async def download_project_zip(project_id: str):
+def download_project_zip(project_id: str):
     """Downloads generated clips with two distinct covers and documentation per clip."""
     all_projects = HistoryManager.get_all_projects()
     project = next((p for p in all_projects if p["id"] == project_id), None)
@@ -3381,7 +3220,7 @@ async def download_project_zip(project_id: str):
     )
 
 @app.get("/api/jobs/{job_id}/download-zip")
-async def download_job_zip(job_id: str):
+def download_job_zip(job_id: str):
     """Downloads generated clips with two distinct covers and documentation per clip."""
     if job_id not in JOBS or not JOBS[job_id].get("result"):
         raise HTTPException(status_code=404, detail="Job or clips not found")
@@ -3404,7 +3243,7 @@ async def download_job_zip(job_id: str):
     )
 
 @app.get("/api/projects/{project_id}/download-docs")
-async def download_project_docs(project_id: str, format: str = "docx"):
+def download_project_docs(project_id: str, format: str = "docx"):
     """Downloads a docs file containing topic, title, and hashtags for all clips in the project."""
     all_projects = HistoryManager.get_all_projects()
     project = next((p for p in all_projects if p["id"] == project_id), None)
@@ -3428,7 +3267,7 @@ async def download_project_docs(project_id: str, format: str = "docx"):
     )
 
 @app.get("/api/jobs/{job_id}/download-docs")
-async def download_job_docs(job_id: str, format: str = "docx"):
+def download_job_docs(job_id: str, format: str = "docx"):
     """Downloads a docs file containing topic, title, and hashtags for all clips in the active job session."""
     if job_id not in JOBS or not JOBS[job_id].get("result"):
         raise HTTPException(status_code=404, detail="Job or clips not found")
@@ -3451,134 +3290,6 @@ async def download_job_docs(job_id: str, format: str = "docx"):
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f"attachment; filename={session_name}_clips_info.docx"}
     )
-
-class TrimClipRequest(BaseModel):
-    clip_id: str
-    delta_start: float = 0.0
-    delta_end: float = 0.0
-    new_start: Optional[float] = None
-    new_end: Optional[float] = None
-    subtitle_style: Optional[str] = None
-    layout_mode: Optional[str] = None
-
-@app.post("/api/clips/trim")
-def trim_clip(req: TrimClipRequest):
-    """
-    Fine-nudge trimming engine (±1s / ±2s buttons).
-    Rapidly re-slices and re-renders a single clip with GPU NVENC in ~2-3 seconds,
-    re-aligns subtitles, and updates the database in place!
-    """
-    clip = HistoryManager.get_clip_by_id(req.clip_id)
-    if not clip:
-        raise HTTPException(status_code=404, detail="Clip not found in history")
-
-    source_video = clip.get("source_video")
-    if not source_video or not Path(source_video).is_file():
-        # Fallback: check UPLOADS_DIR for matching project files
-        possible = list(UPLOADS_DIR.glob(f"*{clip.get('project_id', '')}*"))
-        if possible:
-            source_video = str(possible[0])
-        else:
-            raise HTTPException(status_code=400, detail="Original source video not found on disk for re-trimming.")
-
-    curr_start = float(clip.get("start_sec") or 0.0)
-    curr_end = float(clip.get("end_sec") or (curr_start + clip.get("duration", 30.0)))
-
-    if req.new_start is not None:
-        target_start = max(0.0, float(req.new_start))
-    else:
-        target_start = max(0.0, curr_start + req.delta_start)
-
-    if req.new_end is not None:
-        target_end = max(target_start + 5.0, float(req.new_end))
-    else:
-        target_end = max(target_start + 5.0, curr_end + req.delta_end)
-
-    new_duration = target_end - target_start
-    style = req.subtitle_style or clip.get("subtitle_style", "hormozi")
-    layout = req.layout_mode or clip.get("layout_mode", "speaker_focus")
-
-    top_padding = float(clip.get("top_padding") or 0.0)
-    bottom_padding = float(clip.get("bottom_padding") or 0.0)
-    top_caption_style = clip.get("top_caption_style", "editorial_glass")
-
-    pipeline = ClipForgePipeline()
-
-    # Step 1: Reframe with unified layout engine
-    crop_filter, actual_layout = pipeline.face_tracker.build_layout_filter(
-        video_path=source_video,
-        start_sec=target_start,
-        duration=new_duration,
-        layout_mode=layout,
-        top_padding=top_padding,
-        bottom_padding=bottom_padding
-    )
-
-    # Step 2: Subtitles (transcribe segment)
-    from core.subtitles import SubtitleGenerator
-    from core.config import TEMP_DIR
-    sub_words = pipeline.transcriber.transcribe_segment(source_video, target_start, new_duration)
-    ass_path = TEMP_DIR / f"trim_{req.clip_id}_{int(target_start)}.ass"
-    SubtitleGenerator.create_ass_file(
-        words=sub_words,
-        output_path=ass_path,
-        style_key=style,
-        clip_start_offset=target_start,
-        clip_duration=new_duration,
-        topic_headline=clip.get("title", ""),
-        part_info=clip.get("part_info", ""),
-        show_headline_banner=True,
-        layout_mode=actual_layout,
-        top_padding=top_padding,
-        bottom_padding=bottom_padding,
-        top_caption_style=top_caption_style
-    )
-
-    # Step 3: Render MP4 with GPU NVENC
-    out_filename = f"trimmed_{clip['project_id']}_{int(target_start)}_{int(target_end)}.mp4"
-    rendered_path = pipeline.renderer.render_clip(
-        video_path=source_video,
-        start_sec=target_start,
-        duration=new_duration,
-        crop_filter=crop_filter,
-        ass_subtitle_path=str(ass_path),
-        output_filename=out_filename
-    )
-
-    # Step 4: Update Social Kit
-    full_text = " ".join(w["word"] for w in sub_words) if sub_words else clip.get("full_transcript", "")
-    social_kit = pipeline.viral_detector.generate_social_kit(
-        title=clip.get("title", ""),
-        hook=clip.get("hook", ""),
-        transcript=full_text,
-        series_part=clip.get("part_info", "")
-    )
-    social_kit["clip_brief"] = ClipBriefAgent().create_brief(
-        transcript=full_text,
-        topic=clip.get("topic") or clip.get("title", ""),
-        title=clip.get("title", ""),
-        hook=clip.get("hook", ""),
-    )
-
-    # Step 5: Update History DB
-    HistoryManager.update_clip(req.clip_id, {
-        "filename": out_filename,
-        "duration": round(new_duration, 2),
-        "start_sec": round(target_start, 2),
-        "end_sec": round(target_end, 2),
-        "full_transcript": full_text,
-        "social_kit": social_kit
-    })
-
-    updated = HistoryManager.get_clip_by_id(req.clip_id)
-    return {"status": "success", "clip": updated}
-
-
-@app.get("/api/bgm/tracks")
-async def get_bgm_tracks():
-    """Returns available royalty-free background music tracks."""
-    return {"tracks": BGMManager.get_tracks()}
-
 
 # ==== Quiz Studio
 QUIZ_JOBS: Dict[str, Dict[str, Any]] = {}
@@ -3629,7 +3340,7 @@ def _run_quiz_parse(job_id: str, text: str):
 
 
 @app.post("/api/quiz/parse", status_code=202)
-async def start_quiz_parse(payload: Dict[str, Any] = Body(...)):
+def start_quiz_parse(payload: Dict[str, Any] = Body(...)):
     text = payload.get("text")
     if not isinstance(text, str) or not text.strip():
         raise HTTPException(status_code=400, detail="Paste a quiz first")
@@ -3671,7 +3382,7 @@ def _run_quiz_fact_check(job_id: str, quiz: Dict[str, Any]):
 
 
 @app.post("/api/quiz/generate", status_code=202)
-async def start_quiz_generate(payload: Dict[str, Any] = Body(...)):
+def start_quiz_generate(payload: Dict[str, Any] = Body(...)):
     topic = payload.get("topic")
     if not isinstance(topic, str) or not topic.strip():
         raise HTTPException(status_code=400, detail="Give a topic")
@@ -3699,7 +3410,7 @@ async def start_quiz_generate(payload: Dict[str, Any] = Body(...)):
 
 
 @app.post("/api/quiz/factcheck", status_code=202)
-async def start_quiz_fact_check(payload: Dict[str, Any] = Body(...)):
+def start_quiz_fact_check(payload: Dict[str, Any] = Body(...)):
     quiz = payload.get("quiz")
     if not isinstance(quiz, dict) or not isinstance(quiz.get("questions"), list) or not quiz["questions"]:
         raise HTTPException(status_code=400, detail="Add questions first")
@@ -3709,7 +3420,7 @@ async def start_quiz_fact_check(payload: Dict[str, Any] = Body(...)):
 
 
 @app.post("/api/quiz/oddone")
-async def generate_odd_one_out_route(payload: Dict[str, Any] = Body(...)):
+def generate_odd_one_out_route(payload: Dict[str, Any] = Body(...)):
     try:
         count = int(payload.get("count") or 20)
     except (TypeError, ValueError):
@@ -3726,7 +3437,7 @@ async def generate_odd_one_out_route(payload: Dict[str, Any] = Body(...)):
 
 
 @app.post("/api/quiz/clean")
-async def clean_quiz_route(payload: Dict[str, Any] = Body(...)):
+def clean_quiz_route(payload: Dict[str, Any] = Body(...)):
     text = payload.get("text")
     if not isinstance(text, str) or len(text) > 2_000_000:
         raise HTTPException(status_code=400, detail="text must be under 2 MB")
@@ -3735,7 +3446,7 @@ async def clean_quiz_route(payload: Dict[str, Any] = Body(...)):
 
 
 @app.post("/api/quiz/validate")
-async def validate_quiz_route(payload: Dict[str, Any] = Body(...)):
+def validate_quiz_route(payload: Dict[str, Any] = Body(...)):
     quiz = payload.get("quiz")
     if not isinstance(quiz, dict) or not isinstance(quiz.get("questions"), list):
         raise HTTPException(status_code=400, detail="quiz.questions must be a list")
@@ -3743,9 +3454,10 @@ async def validate_quiz_route(payload: Dict[str, Any] = Body(...)):
 
 
 @app.get("/api/quiz/options")
-async def quiz_options():
+def quiz_options():
     return {
         "templates": list_templates(),
+        "template_choices": quiz_creators.CHOICES,
         "countdown_styles": list(COUNTDOWN_STYLES),
         "reveal_styles": list(REVEAL_STYLES),
         "transition_styles": list(TRANSITION_STYLES),
@@ -3858,12 +3570,30 @@ def voice_pitch_preview(preset: str = "none", source: str = "", start: float = 0
         out.unlink(missing_ok=True)
 
 
-def _quiz_spec_thumb(tpl) -> Response:
-    c = QuizComposer(QUIZ_SAMPLE, {"format": "9:16"}, size=(270, 480))
+QUIZ_PREVIEW_SIZES = {"9:16": (270, 480), "16:9": (480, 270), "1:1": (360, 360)}
+QUIZ_PREVIEW_MOMENTS = ("intro", "read", "countdown", "reveal", "explanation", "outro")
+
+
+def _quiz_preview_time(timeline: Dict[str, Any], moment: str) -> float:
+    segs = timeline["segments"]
+    if moment in ("intro", "outro"):
+        seg = next((s for s in segs if s["kind"] == moment), None)
+        if seg:
+            return seg["start"] + min(1.2, (seg["end"] - seg["start"]) / 2)
+        moment = "reveal"
+    phases = next(s for s in segs if s["kind"] == "question")["phases"]
+    span = phases.get(moment) or phases["reveal"]
+    return span[0] + min(0.8 if moment != "countdown" else 1.2, (span[1] - span[0]) * 0.6)
+
+
+def _quiz_spec_thumb(tpl, moment: str = "reveal", fmt: str = "9:16", timing: Optional[Dict[str, Any]] = None) -> Response:
+    fmt = fmt if fmt in QUIZ_PREVIEW_SIZES else "9:16"
+    moment = moment if moment in QUIZ_PREVIEW_MOMENTS else "reveal"
+    c = QuizComposer(QUIZ_SAMPLE, {"format": fmt, "show_explanation": True, "timing": {"intro": 3.0, "outro": 3.0, **(timing or {})}},
+                     size=QUIZ_PREVIEW_SIZES[fmt])
     c.tpl = tpl
-    seg = c.timeline["segments"][1]
     buf = io.BytesIO()
-    c.render_frame(seg["phases"]["reveal"][0] + 0.8).save(buf, format="JPEG", quality=88)
+    c.render_frame(_quiz_preview_time(c.timeline, moment)).save(buf, format="JPEG", quality=88)
     return Response(content=buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
 
@@ -3945,7 +3675,48 @@ def edit_quiz_creator_template(creator_id: str, payload: Dict[str, Any] = Body(.
 
 @app.post("/api/quiz/creators/preview")
 def preview_quiz_creator_template(payload: Dict[str, Any] = Body(...)):
-    return _quiz_spec_thumb(quiz_creators.SpecTemplate(payload.get("spec")))
+    base = str(payload.get("builtin") or "")
+    moment, fmt = str(payload.get("moment") or "reveal"), str(payload.get("format") or "9:16")
+    timing = quiz_creators.validate_spec(payload.get("spec"))["timing"]
+    if base:
+        tpl = _creator_call(quiz_creators._builtin_or_404, base)
+        return _quiz_spec_thumb(quiz_creators.apply_spec(tpl, payload.get("spec")), moment, fmt, timing)
+    return _quiz_spec_thumb(quiz_creators.SpecTemplate(payload.get("spec")), moment, fmt, timing)
+
+
+@app.get("/api/quiz/templates/{template_id}/spec")
+def get_quiz_builtin_spec(template_id: str):
+    spec, o = _creator_call(quiz_creators.builtin_spec, template_id)
+    return {"id": template_id, "spec": spec, "default": quiz_creators.default_spec(template_id), "edited": o is not None,
+            "updated_at": (o or {}).get("updated_at", 0)}
+
+
+@app.put("/api/quiz/templates/{template_id}/override")
+def save_quiz_builtin_override(template_id: str, payload: Dict[str, Any] = Body(...)):
+    if not isinstance(payload.get("spec"), dict):
+        raise HTTPException(status_code=400, detail="spec must be an object")
+    out = _creator_call(quiz_creators.save_override, template_id, payload["spec"])
+    _creator_changed()
+    return out
+
+
+@app.delete("/api/quiz/templates/{template_id}/override")
+def reset_quiz_builtin_override(template_id: str):
+    out = _creator_call(quiz_creators.reset_override, template_id)
+    _creator_changed()
+    return out
+
+
+@app.post("/api/quiz/templates/{template_id}/ai/edit")
+def edit_quiz_builtin_template(template_id: str, payload: Dict[str, Any] = Body(...)):
+    _creator_call(quiz_creators._builtin_or_404, template_id)
+    message = payload.get("message")
+    if not isinstance(message, str) or not message.strip():
+        raise HTTPException(status_code=400, detail="Type what to change")
+    history = payload.get("history") if isinstance(payload.get("history"), list) else []
+    note = {"role": "system", "text": "This is a built-in template: only fonts, colors, timer style, header style, card entrance and timing apply."}
+    spec, reply, source = quiz_creators.ai_edit(payload.get("spec"), message, history[-5:] + [note])
+    return {"spec": spec, "reply": reply, "source": source}
 
 
 QUIZ_TPL_ID_RE = re.compile(r"^cx_[a-f0-9]{10}$")
@@ -3972,7 +3743,7 @@ def start_quiz_template_art(creator_id: str, template_id: str, payload: Dict[str
     t = _creator_template_or_404(creator_id, template_id)
     if not ImageStudio.get().models():
         raise HTTPException(status_code=503, detail="No local image model is installed")
-    brief = str(payload.get("brief") or "")[:500]
+    brief = str(payload.get("brief") or "")[:1000]
     with QUIZ_JOBS_LOCK:
         if _quiz_busy(template_id, "art"):
             raise HTTPException(status_code=409, detail="AI is already painting this template")
@@ -4044,6 +3815,9 @@ def quiz_template_thumb(template_id: str):
         return _quiz_spec_thumb(tpl)
     if template_id not in {t["id"] for t in list_templates()} and template_id not in RIDDLES:
         raise HTTPException(status_code=404, detail="Template not found")
+    edited = quiz_creators.load_builtin(template_id)
+    if edited is not None:
+        return _quiz_spec_thumb(edited)
     path = QUIZ_DIR / "_thumbs" / f"{template_id}_v{RIDDLE_PACK_VERSION if template_id in RIDDLES else 1}r{QUIZ_THUMB_REV}.jpg"
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -4089,9 +3863,15 @@ async def get_quiz_project(quiz_id: str):
 
 @app.delete("/api/quiz/projects/{quiz_id}")
 async def delete_quiz_project(quiz_id: str):
-    _quiz_project_or_404(quiz_id)
+    project = _quiz_project_or_404(quiz_id)
     HistoryManager.delete_quiz_project(quiz_id)
     shutil.rmtree(QUIZ_DIR / quiz_id, ignore_errors=True)
+    exports_root = (OUTPUTS_DIR / "Quiz").resolve()
+    for export in project.get("exports") or []:
+        for key in ("path", "thumbnail"):
+            p = Path(str(export.get(key) or "")).resolve() if isinstance(export, dict) and export.get(key) else None
+            if p and p.parent == exports_root and p.exists():
+                shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
     return {"status": "deleted"}
 
 
@@ -4118,7 +3898,7 @@ async def upload_quiz_asset(quiz_id: str, file: UploadFile = File(...)):
 
 
 @app.get("/api/quiz/projects/{quiz_id}/assets/{name}")
-async def get_quiz_asset(quiz_id: str, name: str):
+def get_quiz_asset(quiz_id: str, name: str):
     if not QUIZ_ID_RE.match(quiz_id) or not QUIZ_ASSET_RE.match(name):
         raise HTTPException(status_code=404, detail="Asset not found")
     path = QUIZ_DIR / quiz_id / name
@@ -4153,7 +3933,7 @@ def _quiz_preview_input(quiz_id: str, payload: Dict[str, Any]):
 
 
 @app.post("/api/quiz/projects/{quiz_id}/timeline")
-async def quiz_timeline(quiz_id: str, payload: Dict[str, Any] = Body(...)):
+def quiz_timeline(quiz_id: str, payload: Dict[str, Any] = Body(...)):
     quiz, settings = _quiz_preview_input(quiz_id, payload)
     norm = normalize_quiz_settings(settings)
     w, h = quiz_frame_size(norm)
@@ -4243,7 +4023,7 @@ def quiz_thumbnail_ai(quiz_id: str, payload: Dict[str, Any] = Body(default={})):
 
 
 @app.get("/api/quiz/projects/{quiz_id}/thumbnail")
-async def get_quiz_export_thumbnail(quiz_id: str, i: int = -1):
+def get_quiz_export_thumbnail(quiz_id: str, i: int = -1):
     exports = _quiz_project_or_404(quiz_id)["exports"]
     if not exports or not -len(exports) <= i < len(exports) or not exports[i].get("thumbnail"):
         raise HTTPException(status_code=404, detail="Thumbnail not found")
@@ -4254,7 +4034,7 @@ async def get_quiz_export_thumbnail(quiz_id: str, i: int = -1):
 
 
 @app.get("/api/quiz/projects/{quiz_id}/captions")
-async def get_quiz_export_captions(quiz_id: str, i: int = -1):
+def get_quiz_export_captions(quiz_id: str, i: int = -1):
     exports = _quiz_project_or_404(quiz_id)["exports"]
     if not exports or not -len(exports) <= i < len(exports) or not isinstance(exports[i].get("captions"), str):
         raise HTTPException(status_code=404, detail="Captions not found")
@@ -4264,9 +4044,7 @@ async def get_quiz_export_captions(quiz_id: str, i: int = -1):
     return FileResponse(path, media_type="application/x-subrip", filename=path.name)
 
 
-@app.get("/api/quiz/projects/{quiz_id}/doc")
-async def get_quiz_export_doc(quiz_id: str, i: int = -1):
-    project = _quiz_project_or_404(quiz_id)
+def _quiz_export_doc(project: Dict[str, Any], i: int):
     exports = project["exports"]
     if not exports or not -len(exports) <= i < len(exports):
         raise HTTPException(status_code=404, detail="Export not found")
@@ -4274,6 +4052,12 @@ async def get_quiz_export_doc(quiz_id: str, i: int = -1):
     settings = normalize_quiz_settings(export.get("settings") or project.get("settings"))
     text = quiz_publish.quiz_doc(project.get("quiz") or {}, settings, export, get_quiz_template(settings["template"]).label)
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(export.get("path") or "quiz").stem).strip("_") or "quiz"
+    return name, text
+
+
+@app.get("/api/quiz/projects/{quiz_id}/doc")
+def get_quiz_export_doc(quiz_id: str, i: int = -1):
+    name, text = _quiz_export_doc(_quiz_project_or_404(quiz_id), i)
     return Response(content=text.encode("utf-8-sig"), media_type="text/plain; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name}_youtube_brief.txt"'})
 
@@ -4336,7 +4120,7 @@ def _watch_quiz_render(job_id: str, proc: subprocess.Popen, job_spec: Dict[str, 
 
 
 @app.post("/api/quiz/projects/{quiz_id}/render", status_code=202)
-async def start_quiz_render(quiz_id: str, payload: Dict[str, Any] = Body(default={})):
+def start_quiz_render(quiz_id: str, payload: Dict[str, Any] = Body(default={})):
     project = _quiz_project_or_404(quiz_id)
     quiz = project["quiz"]
     if not quiz or not quiz.get("questions"):
@@ -4417,7 +4201,7 @@ def _quiz_visuals_then_render(job_id: str, quiz_id: str, preview: bool):
 
 
 @app.post("/api/quiz/projects/{quiz_id}/visuals", status_code=202)
-async def start_quiz_visuals(quiz_id: str, payload: Dict[str, Any] = Body(default={})):
+def start_quiz_visuals(quiz_id: str, payload: Dict[str, Any] = Body(default={})):
     project = _quiz_project_or_404(quiz_id)
     if not project.get("quiz") or not project["quiz"].get("questions"):
         raise HTTPException(status_code=400, detail="Save a quiz with questions first")
@@ -4487,7 +4271,7 @@ def _launch_quiz_render(job_id: str, project: Dict[str, Any], preview: bool):
 
 
 @app.get("/api/quiz/jobs/{job_id}")
-async def get_quiz_job(job_id: str):
+def get_quiz_job(job_id: str):
     with QUIZ_JOBS_LOCK:
         job = QUIZ_JOBS.get(job_id)
         if not job:
@@ -4533,7 +4317,7 @@ def _quiz_video_path(project: Dict[str, Any], kind: str, index: int, f: Optional
 
 
 @app.get("/api/quiz/projects/{quiz_id}/video")
-async def get_quiz_video(quiz_id: str, kind: str = "export", i: int = -1, f: Optional[int] = None):
+def get_quiz_video(quiz_id: str, kind: str = "export", i: int = -1, f: Optional[int] = None):
     path = _quiz_video_path(_quiz_project_or_404(quiz_id), kind, i, f)
     if path.is_dir():
         raise HTTPException(status_code=400, detail="This export is a folder of videos: download the ZIP")
@@ -4556,8 +4340,29 @@ def get_quiz_export_zip(quiz_id: str, i: int = -1):
     return FileResponse(zip_path, media_type="application/zip", filename=zip_path.name)
 
 
+@app.get("/api/quiz/projects/{quiz_id}/bundle")
+def get_quiz_export_bundle(quiz_id: str, i: int = -1):
+    project = _quiz_project_or_404(quiz_id)
+    name, text = _quiz_export_doc(project, i)
+    path = _quiz_video_path(project, "export", i)
+    export = project["exports"][i]
+    if path.is_dir():
+        items = [item for item in sorted(path.iterdir()) if item.is_file() and not item.name.endswith(".part.mp4")]
+    else:
+        items = [path] + [Path(export[k]) for k in ("thumbnail", "captions") if isinstance(export.get(k), str)]
+    zip_path = TEMP_DIR / f"quiz_bundle_{uuid.uuid4().hex[:8]}.zip"
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as zf:
+        for item in items:
+            if item.is_file() and OUTPUTS_DIR.resolve() in item.resolve().parents:
+                zf.write(item, f"{name}/{item.name}")
+        zf.writestr(f"{name}/{name}_youtube_brief.txt", text.encode("utf-8-sig"))
+    return FileResponse(zip_path, media_type="application/zip", filename=f"{name}.zip",
+                        background=BackgroundTask(zip_path.unlink, missing_ok=True))
+
+
 @app.post("/api/quiz/projects/{quiz_id}/open-folder")
-async def open_quiz_export_folder(quiz_id: str, i: int = -1):
+def open_quiz_export_folder(quiz_id: str, i: int = -1):
     path = _quiz_video_path(_quiz_project_or_404(quiz_id), "export", i)
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Open folder is only available on Windows")
@@ -4672,59 +4477,8 @@ def reburn_clip_subtitles(payload: Dict[str, Any] = Body(...)):
     }
 
 
-@app.post("/api/ai/ollama-generate")
-async def generate_with_ollama(payload: Dict[str, Any] = Body(...)):
-    """Run a prompt through the centralized, installed-model-aware AI engine."""
-    prompt = payload.get("prompt", "")
-    try:
-        result = MultiModelAIEngine.get_instance().generate_text(
-            prompt,
-            model=payload.get("model"),
-            system_prompt=str(payload.get("system_prompt", "")),
-        )
-    except AIEngineError as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
-    return {
-        "source": result["source"],
-        "model": result["model"],
-        "response": result["text"],
-        "warning": result.get("warning"),
-    }
-
-
-@app.get("/api/ai/ollama-status")
-async def get_ollama_status():
-    """Returns local Ollama status, connectivity, and active model."""
-    return MultiModelAIEngine.get_instance().get_status()
-
-
-@app.post("/api/podcast/summarize")
-async def get_podcast_summary(payload: Dict[str, Any] = Body(...)):
-    """
-    Returns an executive summary and topic map for a project or active video.
-    """
-    project_id = payload.get("project_id")
-    if project_id:
-        proj = HistoryManager.get_project_by_id(project_id)
-        if proj and proj.get("podcast_summary"):
-            return {
-                "status": "success",
-                "summary": proj["podcast_summary"],
-                "transcript": proj.get("transcript_segments", [])
-            }
-
-    segments = payload.get("segments", [])
-    duration = float(payload.get("duration", 60.0))
-    if segments:
-        detector = ViralDetector()
-        summary = detector.generate_podcast_summary(segments, duration)
-        return {"status": "success", "summary": summary}
-
-    raise HTTPException(status_code=400, detail="Missing project_id or transcript segments")
-
-
 @app.post("/api/clips/custom-extract/start", status_code=202)
-async def start_custom_extract_job(payload: Dict[str, Any] = Body(...)):
+def start_custom_extract_job(payload: Dict[str, Any] = Body(...)):
     project_id = payload.get("project_id")
     if not isinstance(project_id, str) or not project_id:
         raise HTTPException(status_code=400, detail="project_id is required")
@@ -5189,7 +4943,7 @@ async def regenerate_clip_thumbnail(clip_id: str, payload: Dict[str, Any] = Body
 
 
 @app.post("/api/clips/{clip_id}/set-cover")
-async def set_active_clip_cover(clip_id: str, payload: Dict[str, Any] = Body(...)):
+def set_active_clip_cover(clip_id: str, payload: Dict[str, Any] = Body(...)):
     """Sets the chosen cover thumbnail as the default primary cover for the clip."""
     cover_file = payload.get("cover")
     if not cover_file:

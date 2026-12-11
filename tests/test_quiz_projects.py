@@ -104,3 +104,63 @@ def test_voice_preview_route(client, monkeypatch):
     client.post("/api/quiz/voices/preview", json=body)
     assert len(calls) == 1
     assert client.post("/api/quiz/voices/preview", json={"rate": "fast"}).status_code == 400
+
+
+def test_export_bundle_is_one_zip(client, tmp_path, monkeypatch):
+    import zipfile
+    monkeypatch.setattr(app_module, "OUTPUTS_DIR", tmp_path / "out")
+    monkeypatch.setattr(app_module, "TEMP_DIR", tmp_path / "tmp")
+    out = tmp_path / "out" / "quiz"
+    out.mkdir(parents=True)
+    for name in ("Space.mp4", "Space.jpg", "Space.srt"):
+        (out / name).write_bytes(b"x")
+    qid = client.post("/api/quiz/projects", json={"title": "Space", "raw_input": SAMPLE, "quiz": _parse(client)}).json()["id"]
+    hm.HistoryManager.add_quiz_export(qid, {"path": str(out / "Space.mp4"), "thumbnail": str(out / "Space.jpg"), "captions": str(out / "Space.srt"), "created_at": 1, "duration": 1, "width": 1, "height": 1, "fps": 30})
+    r = client.get(f"/api/quiz/projects/{qid}/bundle?i=-1")
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    names = sorted(zipfile.ZipFile(io.BytesIO(r.content)).namelist())
+    assert names == ["Space/Space.jpg", "Space/Space.mp4", "Space/Space.srt", "Space/Space_youtube_brief.txt"]
+    assert not list((tmp_path / "tmp").glob("quiz_bundle_*.zip"))
+
+
+def test_builtin_template_override_and_reset(client, tmp_path, monkeypatch):
+    from core.quiz import creators
+    from core.quiz.templates import TEMPLATES, get_template
+    monkeypatch.setattr(creators, "OVERRIDES_PATH", tmp_path / "overrides.json")
+    monkeypatch.setattr(creators, "_engine", lambda: (_ for _ in ()).throw(RuntimeError("offline")))
+    orig = TEMPLATES["neon"].accent
+    base = client.get("/api/quiz/templates/neon/spec").json()
+    assert base["edited"] is False and base["spec"]["display_font"] == TEMPLATES["neon"].display
+    spec = {**base["spec"], "colors": {**base["spec"]["colors"], "accent": "#123456"}, "timing": {"countdown": 9}, "background": {"style": "solid"}}
+    out = client.put("/api/quiz/templates/neon/override", json={"spec": spec}).json()
+    assert out["edited"] and out["spec"]["colors"]["accent"] == "#123456" and out["spec"]["timing"]["countdown"] == 9
+    assert get_template("neon").accent == (0x12, 0x34, 0x56) and TEMPLATES["neon"].accent == orig
+    tpl = next(t for t in client.get("/api/quiz/options").json()["templates"] if t["id"] == "neon")
+    assert tpl["edited"] and tpl["spec"]["colors"]["accent"] == "#123456"
+    assert client.get("/api/quiz/templates/neon/thumb").headers["content-type"] == "image/jpeg"
+    assert client.post("/api/quiz/creators/preview", json={"builtin": "neon", "spec": spec}).status_code == 200
+    for moment in ("intro", "read", "countdown", "reveal", "explanation", "outro", "bogus"):
+        r = client.post("/api/quiz/creators/preview", json={"builtin": "neon", "spec": spec, "moment": moment, "format": "16:9"})
+        assert r.status_code == 200 and Image.open(io.BytesIO(r.content)).size == (480, 270)
+    r = client.post("/api/quiz/templates/neon/ai/edit", json={"spec": out["spec"], "message": "make it red"}).json()
+    assert r["source"] == "heuristic" and r["spec"]["label"]
+    assert client.delete("/api/quiz/templates/neon/override").json()["edited"] is False
+    assert get_template("neon") is TEMPLATES["neon"]
+    assert client.put("/api/quiz/templates/nope/override", json={"spec": {}}).status_code == 404
+
+
+def test_ai_edit_uses_quality_model_and_retries(monkeypatch):
+    from core.quiz import creators
+    calls = []
+
+    class Fake:
+        def generate_json(self, prompt, **kw):
+            calls.append(kw)
+            if len(calls) == 1:
+                return {"reply": "nothing"}, {}
+            return {"reply": "Made the accent red.", "changes": {"colors": {"accent": "#FF0000"}}}, {}
+    monkeypatch.setattr(creators, "_engine", lambda: Fake())
+    spec = creators.heuristic_spec(1, [])
+    out, reply, source = creators.ai_edit(spec, "make the accent red")
+    assert source == "ai" and out["colors"]["accent"] == "#FF0000" and out["colors"]["text"] == spec["colors"]["text"]
+    assert len(calls) == 2 and all(c["task"] == "quiz" for c in calls)

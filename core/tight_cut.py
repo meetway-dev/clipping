@@ -1,7 +1,7 @@
 import subprocess
 from pathlib import Path
-from typing import List, Dict, Any, Tuple, Optional
-from .config import FFMPEG_PATH, TEMP_DIR
+from typing import List, Dict, Any, Tuple
+from .config import FFMPEG_PATH
 
 class TightCutEngine:
     """

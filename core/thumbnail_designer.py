@@ -1,8 +1,6 @@
 import math
-import os
 import re
 import json
-import random
 import subprocess
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
@@ -1163,27 +1161,6 @@ class TikTokThumbnailDesigner:
         }
 
     @classmethod
-    def extract_speaker_frame(
-        cls,
-        video_path: str,
-        output_frame_path: str,
-        timestamp_sec: float = 1.2,
-        crop_filter: Optional[str] = None
-    ) -> bool:
-        """
-        Extracts real speaker frame using SmartFrameSelector.
-        Preserves natural facial identity with zero artificial distortion.
-        """
-        res = SmartFrameSelector.select_best_speaker_frame(
-            video_path=video_path,
-            output_frame_path=output_frame_path,
-            start_sec=max(0.0, timestamp_sec - 1.0),
-            duration=30.0,
-            crop_filter=crop_filter
-        )
-        return res.get("success", False) and Path(output_frame_path).exists()
-
-    @classmethod
     def create_tiktok_thumbnail(
         cls,
         video_path: str,
@@ -1392,7 +1369,6 @@ class TikTokThumbnailDesigner:
 
         f_hdr = get_font(FONT_ARIAL_BOLD, 15)
         f_norm = get_font(FONT_IMPACT, 29)
-        spk = str(copy_data.get("speaker_name") or "LAB REPORT").strip()
         doc_title = "CLINICAL PROTOCOL" if genre == "health" else ("SYSTEM AUDIT" if genre == "finance" else "OFFICIAL LABS")
 
         d.text((22, 22), doc_title, fill=(65, 75, 90, 255), font=f_hdr)
@@ -1468,11 +1444,9 @@ class TikTokThumbnailDesigner:
         if is_red:
             fill_c = (255, 255, 255, 255)
             outline_c = (210, 215, 222, 255)
-            text_c = (12, 14, 18, 255)
         else:
             fill_c = (*accent_rgb, 255) if accent_rgb != (255, 255, 255) else (255, 230, 0, 255)
             outline_c = None
-            text_c = (10, 12, 16, 255)
 
         draw.rounded_rectangle(
             [bx, by, bx + bw, by + bh],
@@ -1486,12 +1460,10 @@ class TikTokThumbnailDesigner:
         # Ensure text fits inside banner
         bbox = f_ban.getbbox(text)
         tw = bbox[2] - bbox[0]
-        th = bbox[3] - bbox[1]
         if tw > bw - 40:
             f_ban = get_font(FONT_SEGOE_BOLD, max(36, int(52 * ((bw - 40) / float(tw)))))
             bbox = f_ban.getbbox(text)
             tw = bbox[2] - bbox[0]
-            th = bbox[3] - bbox[1]
 
         draw.text((bx + bw // 2, by + bh // 2), text, fill=(*readable_ink(fill_c[:3]), 255), font=f_ban, anchor="mm")
 
@@ -2041,29 +2013,6 @@ class TikTokThumbnailDesigner:
             (bx + bw + 10, by + bh), (bx + bw - 16, by + bh),
         ]
         draw.polygon(right_poly, fill=fill)
-
-    @classmethod
-    def _draw_red_curved_stroke(
-        cls,
-        draw: ImageDraw.ImageDraw,
-        ux: int,
-        uy: int,
-        uw: int
-    ) -> None:
-        """Renders a cinematic curved red brush stroke underline."""
-        red = (255, 59, 48, 255)
-        pts_top = []
-        pts_bot = []
-        for x in range(ux, ux + uw, 6):
-            prog = (x - ux) / float(uw)
-            arch = np.sin(prog * np.pi)
-            thick = 4.0 + arch * 11.0
-            y_center = uy + np.sin(prog * 2.8) * 6.0
-            pts_top.append((x, y_center - thick / 2.0))
-            pts_bot.append((x, y_center + thick / 2.0))
-
-        poly = pts_top + pts_bot[::-1]
-        draw.polygon(poly, fill=red)
 
     @classmethod
     def _render_authority_nameplate(

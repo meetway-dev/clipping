@@ -5,7 +5,7 @@ EBU R128 loudness normalization) and cinematic color grading filters.
 100% Free and powered by native FFmpeg DSP.
 """
 
-from typing import Optional, Dict
+from typing import Optional
 
 class MediaEnhancer:
     """Handles audio voice enhancement, broadcast loudness normalization, and visual color grading."""

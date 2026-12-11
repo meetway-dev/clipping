@@ -1,4 +1,3 @@
-import os
 import json
 import logging
 import re
@@ -49,9 +48,6 @@ class OllamaManager:
     def get_status(self) -> Dict[str, Any]:
         """Returns live installed/running model and hardware status."""
         return self.engine.get_status()
-
-    def check_connection(self) -> Dict[str, Any]:
-        return self.get_status()
 
     def ensure_running(self) -> Dict[str, Any]:
         """Compatibility method: report service health without spawning a hidden Ollama process."""

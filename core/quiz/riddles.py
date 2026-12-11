@@ -2,10 +2,10 @@ import math
 import random
 from typing import Any, Dict, List
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 from .templates import (
-    FONT_FILES, GREEN, GREEN_DEEP, Template, draw_check, draw_text, font_path_for, load_font, noise_texture, particles, paste,
+    FONT_FILES, GREEN, GREEN_DEEP, Template, draw_check, draw_text, font_path_for, load_font, particles, paste,
     radial_gradient, supersample, vertical_gradient,
 )
 

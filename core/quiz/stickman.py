@@ -750,7 +750,7 @@ def anchor(height: float) -> Tuple[float, float]:
     return ORIGIN[0] * u, ORIGIN[1] * u
 
 
-def bubble(text: str, height: float, kind: int, facing: int, max_w: float, k: int = 2, character: str = "classic") -> Image.Image:
+def bubble(text: str, height: float, kind: int, facing: int, max_w: float, k: int = 2, character: str = "classic", side: bool = False) -> Image.Image:
     color = CHARACTERS.get(character, CHARACTERS["classic"])["color"]
     fill, ink = (color, INK if sum(color) > 380 else WHITE) if kind == 1 else (GREEN, WHITE)
     size = height * k
@@ -764,6 +764,8 @@ def bubble(text: str, height: float, kind: int, facing: int, max_w: float, k: in
     pad = size * 0.45
     bw, bh = int(tw + pad * 2), int(size)
     tail = size * 0.38
+    if side:
+        return _side_bubble(text, font, fill, ink, bw, bh, ow, tail * 1.3, facing, k)
     W, H = bw + ow * 2, int(bh + tail + ow * 2)
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img, "RGBA")
@@ -777,6 +779,23 @@ def bubble(text: str, height: float, kind: int, facing: int, max_w: float, k: in
     inner = [(tri[0][0] + ow, tri[0][1] - ow), (tri[1][0] - ow, tri[1][1] - ow), (tri[2][0], tri[2][1] - ow * 1.6)]
     d.polygon(inner, fill=fill)
     d.text((ow + bw / 2, ow + bh / 2), text, font=font, fill=ink, anchor="mm")
+    return img.resize((W // k, H // k), Image.LANCZOS)
+
+
+def _side_bubble(text, font, fill, ink, bw, bh, ow, tail, facing, k) -> Image.Image:
+    W, H = int(bw + ow * 2 + tail), int(bh + ow * 2 + tail * 0.5)
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img, "RGBA")
+    x0 = ow if facing > 0 else ow + tail
+    box = (x0, ow, x0 + bw, ow + bh)
+    ex, cy = (box[2] - bh * 0.25, ow + bh * 0.62) if facing > 0 else (box[0] + bh * 0.25, ow + bh * 0.62)
+    tip = (ex + facing * (tail + bh * 0.25), cy + tail * 0.5)
+    tri = [(ex, cy - bh * 0.22), (ex, cy + bh * 0.22), tip]
+    d.rounded_rectangle((box[0] - ow, box[1] - ow, box[2] + ow, box[3] + ow), radius=bh * 0.5 + ow, fill=INK)
+    d.polygon(tri[:2] + [(tip[0] + facing * ow * 0.9, tip[1] + ow * 0.4)], fill=INK)
+    d.rounded_rectangle(box, radius=bh * 0.5, fill=fill)
+    d.polygon([(ex, tri[0][1] + ow), (ex, tri[1][1] - ow), (tip[0] - facing * ow * 1.6, tip[1] - ow * 0.6)], fill=fill)
+    d.text(((box[0] + box[2]) / 2, ow + bh / 2), text, font=font, fill=ink, anchor="mm")
     return img.resize((W // k, H // k), Image.LANCZOS)
 
 
@@ -823,7 +842,7 @@ def preview(character: str, gesture: str, celebration: str, phrase1: str, phrase
 def explain_place(mode: str, side: str, panel: Tuple[float, float, float, float], H: float, beside: bool, col: float = 0.0) -> Dict[str, Any]:
     x0, y0, x1, y1 = panel
     if mode == "hold":
-        return {"x": (x0 + x1) / 2, "feet": y1 + 1.0 * H, "facing": 1, "aim": 30.0, "spot": "hold"}
+        return {"x": (x0 + x1) / 2, "feet": y1 + 1.0 * H, "facing": 1, "aim": 30.0, "spot": "hold", "tail": 1, "side": False}
     facing = 1 if side == "left" else -1
     if beside:
         half = max(H, col) / 2
@@ -832,7 +851,7 @@ def explain_place(mode: str, side: str, panel: Tuple[float, float, float, float]
     else:
         x, feet = (x0 + 0.45 * H if facing > 0 else x1 - 0.45 * H), y1 + 1.08 * H
         a = -38.0 if mode == "teacher" else -20.0
-    return {"x": x, "feet": feet, "facing": facing, "aim": a, "spot": "above" if beside else "side"}
+    return {"x": x, "feet": feet, "facing": facing, "aim": a, "spot": "above" if beside else "side", "tail": facing, "side": beside}
 
 
 def explain_figure(mode: str, character: str, since: float, place: Dict[str, Any], H: float, enter: float = 1.0) -> Image.Image:
@@ -881,7 +900,7 @@ def explain_preview(character: str, mode: str, side: str, text: str) -> bytes:
         if not hold:
             img.alpha_composite(fig, spot)
         if text != "none":
-            bub = bubble(text, 30, 1, place["facing"], 170, character=character)
+            bub = bubble(text, 30, 1, place["tail"], 170, character=character, side=place["side"])
             bx, by = bubble_spot(place, place["x"], H, bub.size)
             bx = min(W - bub.width / 2, max(bub.width / 2, bx))
             by = max(bub.height / 2, by)

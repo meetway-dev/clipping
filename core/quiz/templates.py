@@ -2826,8 +2826,13 @@ def get_template(template_id: str) -> Template:
         from .riddles import RIDDLES
         if template_id in RIDDLES:
             return RIDDLES[template_id]
-    return TEMPLATES.get(template_id) or TEMPLATES["game_show"]
+    template_id = template_id if template_id in TEMPLATES else "game_show"
+    from .creators import load_builtin
+    return load_builtin(template_id) or TEMPLATES[template_id]
 
 
 def list_templates() -> List[Dict[str, Any]]:
-    return [{"id": t.id, "label": t.label, "description": t.description, "countdown": t.countdown, "group": TEMPLATE_GROUPS.get(t.id, "bold")} for t in TEMPLATES.values()]
+    from .creators import overrides_info
+    edits = overrides_info()
+    return [{"id": t.id, "label": t.label, "description": t.description, "countdown": t.countdown, "group": TEMPLATE_GROUPS.get(t.id, "bold"),
+             "edited": False, **edits.get(t.id, {})} for t in TEMPLATES.values()]

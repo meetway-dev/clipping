@@ -1,6 +1,5 @@
 import os
 import math
-from pathlib import Path
 from typing import List, Tuple, Dict, Any, Optional
 import cv2
 import numpy as np
@@ -105,14 +104,6 @@ class SmartFaceTracker:
                 "score": score
             })
         return parsed
-
-    def detect_face_center(self, frame_bgr: np.ndarray) -> Optional[Tuple[float, float, float]]:
-        """Backward-compatible helper returning prominent face center (center_x, center_y, score)."""
-        faces = self.detect_faces(frame_bgr)
-        if not faces:
-            return None
-        best = max(faces, key=lambda f: f["w"] * f["h"])
-        return (best["cx"], best["cy"], best["score"])
 
     def compute_mouth_activity(self, frames: List[np.ndarray], face: Dict[str, Any]) -> float:
         """

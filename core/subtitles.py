@@ -735,18 +735,6 @@ class SubtitleGenerator:
 
         return "\\N".join(lines)
 
-    @staticmethod
-    def _split_hook_and_body_lines(line_elements: List[str]) -> tuple[List[str], List[str]]:
-        if not line_elements:
-            return [], []
-        if len(line_elements) == 1:
-            return line_elements, []
-        for idx in range(min(2, len(line_elements) - 1)):
-            stripped = line_elements[idx].rstrip()
-            if stripped.endswith((":", "?", "!", "—", " -")):
-                return line_elements[: idx + 1], line_elements[idx + 1 :]
-        return [line_elements[0]], line_elements[1:]
-
     @classmethod
     def ass_filter(cls, ass_path: Any) -> str:
         from core.config import FONTS_DIR
@@ -942,7 +930,6 @@ class SubtitleGenerator:
         line_count = 1
         line_elements: List[str] = []
         hook_lines: List[str] = []
-        body_lines: List[str] = []
         formatted_headline = ""
         raw_headline = ""
         if show_headline_banner:

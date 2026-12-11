@@ -1,12 +1,13 @@
+import glob
+import shutil
 import sqlite3
 import json
 import time
-import os
 import uuid
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
-from .config import BASE_DIR, STORAGE_DIR, OUTPUTS_DIR
+from .config import STORAGE_DIR, OUTPUTS_DIR, UPLOADS_DIR
 
 DB_PATH = STORAGE_DIR / "clipforge_v2.db"
 
@@ -24,11 +25,16 @@ class HistoryManager:
         conn.execute("PRAGMA busy_timeout = 10000;")
         return conn
 
+    _ready_path: Optional[str] = None
+
     @classmethod
     def init_db(cls):
         """Initializes database tables if they do not exist."""
+        if cls._ready_path == str(DB_PATH) and DB_PATH.exists():
+            return
         with cls._get_connection() as conn:
             cursor = conn.cursor()
+            cursor.execute("PRAGMA journal_mode = WAL;")
             # Projects Table
             cursor.execute("""
             CREATE TABLE IF NOT EXISTS projects (
@@ -108,7 +114,9 @@ class HistoryManager:
                 except Exception:
                     pass
 
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_clips_project_id ON clips(project_id)")
             conn.commit()
+        cls._ready_path = str(DB_PATH)
 
     @classmethod
     def save_project_with_clips(
@@ -196,13 +204,17 @@ class HistoryManager:
 
 
     @classmethod
-    def get_all_projects(cls) -> List[Dict[str, Any]]:
-        """Returns all projects with their associated clips, newest first."""
+    def get_all_projects(cls, light: bool = False) -> List[Dict[str, Any]]:
+        """Returns all projects with their associated clips, newest first. light skips words and transcripts."""
         cls.init_db()
         with cls._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM projects ORDER BY created_at DESC")
             project_rows = cursor.fetchall()
+            cursor.execute("SELECT * FROM clips ORDER BY created_at ASC")
+            clips_by_project: Dict[str, List[Any]] = {}
+            for row in cursor.fetchall():
+                clips_by_project.setdefault(row["project_id"], []).append(row)
 
             result = []
             for p in project_rows:
@@ -229,7 +241,10 @@ class HistoryManager:
 
                 # Parse transcript_json if available
                 raw_tr = p_dict.get("transcript_json")
-                if raw_tr and isinstance(raw_tr, str):
+                if light:
+                    p_dict["has_transcript"] = bool(raw_tr)
+                    p_dict.pop("transcript_json", None)
+                elif raw_tr and isinstance(raw_tr, str):
                     try:
                         p_dict["transcript_segments"] = json.loads(raw_tr)
                     except Exception:
@@ -247,8 +262,7 @@ class HistoryManager:
                     p_dict["editor_project"] = None
 
                 # Fetch clips for this project
-                cursor.execute("SELECT * FROM clips WHERE project_id = ? ORDER BY created_at ASC", (p["id"],))
-                clip_rows = cursor.fetchall()
+                clip_rows = clips_by_project.get(p["id"], [])
                 clips_list = []
                 for c in clip_rows:
                     c_dict = dict(c)
@@ -267,7 +281,9 @@ class HistoryManager:
 
                     # Parse words_json if available
                     raw_w = c_dict.get("words_json")
-                    if raw_w and isinstance(raw_w, str):
+                    if light:
+                        c_dict.pop("words_json", None)
+                    elif raw_w and isinstance(raw_w, str):
                         try:
                             c_dict["words"] = json.loads(raw_w)
                         except Exception:
@@ -539,50 +555,89 @@ class HistoryManager:
             return True
 
     @classmethod
-    def delete_project(cls, project_id: str) -> bool:
-        """Deletes a project, its database records, and generated MP4/JPG files."""
+    def delete_project(cls, project_id: str, delete_source: bool = False) -> bool:
+        """Deletes a project, its database records, its clip files and, if asked, its unshared source upload."""
         cls.init_db()
         with cls._get_connection() as conn:
             cursor = conn.cursor()
-            # Fetch clip filenames to remove video files & thumbnails
-            cursor.execute("SELECT filename FROM clips WHERE project_id = ?", (project_id,))
-            rows = cursor.fetchall()
-            for r in rows:
-                fn = r["filename"]
-                if fn:
-                    for ext in [".mp4", ".jpg"]:
-                        file_p = OUTPUTS_DIR / Path(fn).with_suffix(ext).name
-                        if file_p.exists():
-                            try:
-                                file_p.unlink()
-                            except Exception:
-                                pass
-
+            rows = cursor.execute("SELECT filename, folder_name FROM clips WHERE project_id = ?", (project_id,)).fetchall()
+            proj = cursor.execute("SELECT source_video FROM projects WHERE id = ?", (project_id,)).fetchone()
             cursor.execute("DELETE FROM clips WHERE project_id = ?", (project_id,))
             cursor.execute("DELETE FROM projects WHERE id = ?", (project_id,))
             conn.commit()
+            cls._purge_clip_files(cursor, rows)
+            if delete_source and proj and proj["source_video"]:
+                cls._purge_source_upload(cursor, proj["source_video"])
             return True
 
     @classmethod
     def delete_single_clip(cls, clip_id: str) -> bool:
-        """Deletes a single clip from database and disk (video + thumbnail)."""
+        """Deletes a single clip from database and disk (video, covers and clip folder)."""
         cls.init_db()
         with cls._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT filename FROM clips WHERE id = ?", (clip_id,))
-            row = cursor.fetchone()
-            if row and row["filename"]:
-                fn = row["filename"]
-                for ext in [".mp4", ".jpg"]:
-                    file_p = OUTPUTS_DIR / Path(fn).with_suffix(ext).name
-                    if file_p.exists():
-                        try:
-                            file_p.unlink()
-                        except Exception:
-                            pass
+            rows = cursor.execute("SELECT filename, folder_name FROM clips WHERE id = ?", (clip_id,)).fetchall()
             cursor.execute("DELETE FROM clips WHERE id = ?", (clip_id,))
             conn.commit()
+            cls._purge_clip_files(cursor, rows)
             return True
+
+    @staticmethod
+    def _remove_path(p: Path):
+        try:
+            shutil.rmtree(p) if p.is_dir() else p.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    @classmethod
+    def _purge_clip_files(cls, cursor, rows):
+        root = OUTPUTS_DIR.resolve()
+        for r in rows:
+            fn, folder = r["filename"] or "", r["folder_name"] or ""
+            stem = Path(fn).stem
+            if stem and not cursor.execute("SELECT 1 FROM clips WHERE filename = ?", (fn,)).fetchone():
+                for p in [OUTPUTS_DIR / f"{stem}.mp4", OUTPUTS_DIR / f"{stem}.jpg", *OUTPUTS_DIR.glob(f"{glob.escape(stem)}_thumb_*.jpg")]:
+                    cls._remove_path(p)
+            d = (OUTPUTS_DIR / folder).resolve() if folder else None
+            if d and d.parent == root and d.is_dir() and not cursor.execute("SELECT 1 FROM clips WHERE folder_name = ?", (folder,)).fetchone():
+                cls._remove_path(d)
+
+    @classmethod
+    def _purge_source_upload(cls, cursor, source_video: str):
+        root = UPLOADS_DIR.resolve()
+        src = Path(source_video).resolve()
+        if root not in src.parents:
+            return
+        top = root / src.relative_to(root).parts[0]
+        for r in cursor.execute("SELECT source_video FROM projects").fetchall():
+            other = Path(r["source_video"] or "").resolve() if r["source_video"] else None
+            if other and (other == top or top in other.parents):
+                return
+        cls._remove_path(top)
+
+    @classmethod
+    def storage_refs(cls) -> Dict[str, Any]:
+        cls.init_db()
+        with cls._get_connection() as conn:
+            projects = conn.execute("SELECT id, source_video FROM projects").fetchall()
+            clips = conn.execute("SELECT filename, folder_name FROM clips").fetchall()
+            quiz = conn.execute("SELECT exports_json FROM quiz_projects").fetchall()
+        quiz_paths = []
+        for r in quiz:
+            try:
+                exports = json.loads(r["exports_json"] or "[]")
+            except (TypeError, ValueError):
+                exports = []
+            for e in exports if isinstance(exports, list) else []:
+                if isinstance(e, dict):
+                    quiz_paths += [str(e[k]) for k in ("path", "thumbnail") if e.get(k)]
+        return {
+            "project_ids": [r["id"] for r in projects],
+            "sources": [r["source_video"] for r in projects if r["source_video"]],
+            "filenames": [r["filename"] for r in clips if r["filename"]],
+            "folders": [r["folder_name"] for r in clips if r["folder_name"]],
+            "quiz_paths": quiz_paths,
+        }
 
     @classmethod
     def save_editor_project(cls, project_id: str, editor_project: Dict[str, Any], title: Optional[str] = None) -> bool:

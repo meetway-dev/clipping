@@ -35,7 +35,6 @@ Base URL: `http://localhost:8000`
 | Method | Route | Description |
 |--------|-------|-------------|
 | `GET` | `/api/preview/layout_frame` | Render a 9:16 preview frame |
-| `GET` | `/api/preview/layout_info` | Get layout telemetry (crop, FOV, faces) |
 
 ## Clip Render Route
 
@@ -107,7 +106,6 @@ Base URL: `http://localhost:8000`
 
 | Method | Route | Description |
 |--------|-------|-------------|
-| `GET` | `/api/bgm/tracks` | List background music tracks |
 | `GET` | `/api/thumbnail/styles` | List thumbnail styles |
 | `GET` | `/api/caption/styles` | List caption styles |
 

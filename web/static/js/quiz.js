@@ -68,6 +68,7 @@ async function openQuizStudio() {
   } else await qzLoadCreators();
   if (!QZ.project) QZ.project = qzBlank();
   qzLoadList();
+  await qzApplyRoute();
   drawQuiz();
   if (!QZ.voices.length) api("/api/quiz/voices").then(r => { QZ.voices = r.voices || []; if (QZ.step === "design") drawQuiz(); }).catch(() => {});
   qzLoadStudio();
@@ -96,6 +97,46 @@ function qzSetPath(obj, path, value) {
   let o = obj;
   keys.slice(0, -1).forEach(k => { if (o[k] == null || typeof o[k] !== "object") o[k] = {}; o = o[k]; });
   o[keys[keys.length - 1]] = value;
+}
+
+const QZ_PAGES = ["input", "review", "design", "preview", "export", "settings"];
+
+function qzPath() {
+  const P = QZ.project, E = QZ.cedit;
+  const page = QZ.cfgOpen ? "settings" : QZ.step !== "input" ? QZ.step : "";
+  return ["/app/quiz", P?.id, page, ...(E?.tid ? ["template", encodeURIComponent(E.tid)] : [])].filter(Boolean).join("/");
+}
+
+function qzParseRoute(path) {
+  const seg = String(path).replace(/^\/app\/quiz\/?/, "").split("/").filter(Boolean);
+  const r = { id: null, page: null, tpl: null };
+  if (seg[0] && !QZ_PAGES.includes(seg[0]) && seg[0] !== "template") r.id = seg.shift();
+  if (QZ_PAGES.includes(seg[0])) r.page = seg.shift();
+  if (seg[0] === "template" && seg[1]) r.tpl = decodeURIComponent(seg[1]);
+  return r;
+}
+
+function qzSyncUrl() {
+  const p = qzPath();
+  if (!location.pathname.startsWith("/app/quiz") || location.pathname === p) { QZ.routeReplace = false; return; }
+  history[QZ.routeReplace ? "replaceState" : "pushState"]({ v: "quiz", tab: p.slice(10) }, "", p);
+  QZ.routeReplace = false;
+}
+
+async function qzApplyRoute() {
+  const r = qzParseRoute(location.pathname);
+  QZ.routeReplace = true;
+  if (!r.id && !r.page && !r.tpl) return;
+  if (r.id && r.id !== QZ.project?.id) await qzOpen(r.id);
+  if (r.page === "settings") QZ.cfgOpen = true;
+  else if (r.page) { QZ.cfgOpen = false; QZ.step = r.page; }
+  else QZ.cfgOpen = false;
+  if (!r.tpl) { if (QZ.cedit) qzEditClose(false); }
+  else if (QZ.cedit?.tid !== r.tpl) {
+    if (QZ.options.templates.some(t => t.id === r.tpl)) await qzBuiltinEdit(r.tpl, false);
+    else qzCreatorEdit(r.tpl, false);
+  }
+  QZ.routeReplace = true;
 }
 
 function qzStepAllowed(step) {
@@ -139,6 +180,8 @@ function drawQuiz() {
       <input type="file" id="qzTxt" accept=".txt,text/plain" hidden>
       <input type="file" id="qzAsset" accept="image/png,image/jpeg,image/webp" hidden>
     </div>`);
+  qzDrawEditor();
+  qzSyncUrl();
   if (QZ.cfgOpen) return;
   if (QZ.step === "design") { qzRefreshDesignFrame(); qzThumbAi(false); }
   if (QZ.step === "preview") qzEnterPreview();
@@ -534,8 +577,7 @@ function qzQuestionHtml(q, i) {
       <input type="radio" name="qzc${i}" value="${o.id}" data-qi="${i}" data-qk="correct" ${q.correctAnswer === o.id ? "checked" : ""} aria-label="Mark ${o.id} as the correct answer">
       <span class="qz-letter">${o.id}</span>
       <input class="qz-opt-text" data-qi="${i}" data-qo="${j}" data-qk="opt" value="${esc(o.text)}" aria-label="Option ${o.id}" maxlength="300">
-      ${o.image ? `<img class="qz-thumb sm" src="/api/quiz/projects/${pid}/assets/${esc(o.image)}" alt=""><button class="icon-btn" data-act="qz-unset" data-target="o:${i}:${j}" title="Remove image">${ic("x")}</button>`
-        : `<button class="icon-btn" data-act="qz-upload" data-target="o:${i}:${j}" title="Add an image to this option">${ic("image")}</button>`}
+      ${o.image ? `<img class="qz-thumb sm" src="/api/quiz/projects/${pid}/assets/${esc(o.image)}" alt=""><button class="icon-btn" data-act="qz-unset" data-target="o:${i}:${j}" title="Remove image">${ic("x")}</button>` : ""}
       <button class="icon-btn" data-act="qz-optdel" data-qi="${i}" data-qo="${j}" title="Remove option" ${(q.options || []).length <= 2 ? "disabled" : ""}>${ic("trash")}</button>
     </div>`).join("");
   const issues = (q.issues || []).map(s => `<li>${esc(s)}</li>`).join("")
@@ -672,6 +714,8 @@ function qzSel(path, values, labeler = v => QZ_LABELS[v] || v) {
   const cur = String(qzVal(path));
   return `<select data-qf="${path}" ${typeof qzVal(path) === "number" ? "data-num=\"1\"" : ""}>${values.map(v => `<option value="${esc(v)}" ${String(v) === cur ? "selected" : ""}>${esc(labeler(v))}</option>`).join("")}</select>`;
 }
+const QZ_STICK_WORDS = { pointing: "Points at it", presenting: "Presents it with an open hand", celebrating: "Jumps and cheers", happy: "Gives two thumbs up", encouraging: "Winks with a thumbs up" };
+const qzWord = v => QZ_STICK_WORDS[v] || v;
 function qzStickSrc(id, play) {
   const st = QZ.project.settings.stickman || {};
   const q = new URLSearchParams({ character: id, gesture: st.gesture || "", celebration: st.celebration || "", phrase1: st.phrase1 || "", phrase2: st.phrase2 || "" });
@@ -701,12 +745,14 @@ function qzHostHtml(s) {
   const modes = [{ id: "off", label: "No host", about: "Only the answer and explanation, no stickman." }, ...O.explain_modes];
   const sides = { left: "Left of the explanation", right: "Right of the explanation" };
   const bubble = v => v === "none" ? "No speech bubble" : v.charAt(0) + v.slice(1).toLowerCase();
-  return `<div class="qz-chars qz-hosts" role="radiogroup" aria-label="Explanation host pose">${modes.map(m => `<div class="qz-char" ${cur === m.id ? `aria-current="true"` : ""}>
+  return `<span class="qz-sublabel">Pose</span>
+    <div class="qz-chars qz-hosts" role="radiogroup" aria-label="Explanation host pose">${modes.map(m => `<div class="qz-char" ${cur === m.id ? `aria-current="true"` : ""}>
       <button class="qz-char-pick" role="radio" aria-checked="${cur === m.id}" data-act="qz-hostmode" data-v="${m.id}" title="${esc(m.about)}">
         ${m.id === "off" ? `<span class="qz-host-none">${ic("x")}</span>` : `<img src="${qzHostSrc(m.id)}" alt="" loading="lazy">`}<b>${esc(m.label)}</b><small>${esc(m.about)}</small></button>
     </div>`).join("")}</div>
-    ${cur !== "off" ? `<div class="qz-grid">
-      ${cur !== "hold" ? `<label class="qz-field"><span>Stands on the</span>${qzSel("settings.stickman.explain_side", O.explain_sides, v => sides[v] || v)}</label>` : ""}
+    ${cur !== "off" ? `<span class="qz-sublabel">Position and speech</span>
+    <div class="qz-grid">
+      ${cur !== "hold" ? `<label class="qz-field"><span>Stands</span>${qzSel("settings.stickman.explain_side", O.explain_sides, v => sides[v] || v)}</label>` : ""}
       <label class="qz-field"><span>Speech bubble</span>${qzSel("settings.stickman.explain_bubble", O.explain_bubbles, bubble)}</label>
     </div>
     <p class="qz-hint">Vertical videos: stands under the explanation. Wide videos: stands beside it. The sign holder always stands under it.</p>` : ""}`;
@@ -739,9 +785,9 @@ function qzDefaultsHtml() {
     <div class="qz-grid">${voices}${f("Background music", qzSel("dflt.audio.music", O.music.map(m => m.id), v => (O.music.find(m => m.id === v) || {}).name || v))}</div>
     <div class="qz-checks">${qzCheck("dflt.voice.enabled", "Narration on")}${qzCheck("dflt.audio.sfx", "Sound effects")}${qzCheck("dflt.audio.tick", "Countdown ticks")}</div>
     <span class="qz-sublabel">Stickman</span>
-    <div class="qz-grid">${f("Character", qzSel("dflt.stickman.character", Object.keys(chars), v => chars[v] || v))}
-      ${f("On the explanation", qzSel("dflt.stickman.explain", Object.keys(hosts), v => hosts[v] || v))}</div>
-    <div class="qz-checks">${qzCheck("dflt.stickman.enabled", "Stickman at the answer reveal")}</div>
+    <div class="qz-grid">${f("Stickman look", qzSel("dflt.stickman.character", Object.keys(chars), v => chars[v] || v))}
+      ${f("Explanation pose", qzSel("dflt.stickman.explain", Object.keys(hosts), v => hosts[v] || v))}</div>
+    <div class="qz-checks">${qzCheck("dflt.stickman.enabled", "Show him at the answer reveal")}</div>
     <span class="qz-sublabel">Screen text</span>
     <div class="qz-grid">${qzText("dflt.intro_subtitle", "Intro subtitle")}${qzText("dflt.outro_title", "Final screen title")}
       ${qzText("dflt.outro_subtitle", "Final screen message")}${qzText("dflt.outro_cta", "Call to action")}</div>
@@ -918,9 +964,9 @@ function qzDesignHtml() {
     <div class="qz-tpl-wrap" data-tplq="${esc(`${t.label} ${t.description} ${t.group}`.toLowerCase())}" ${qzTplHidden(t) ? "hidden" : ""}>
       <button class="qz-tpl ${s.template === t.id ? "on" : ""}" data-act="qz-set" data-k="settings.template" data-v="${t.id}" aria-pressed="${s.template === t.id}">
         <img src="${qzThumbSrc(t)}" alt="" loading="lazy">
-        <b>${esc(t.label)}</b><small>${esc(t.description)}</small>
+        <b>${esc(t.label)}${t.edited ? ` <em class="qz-tpl-badge">Edited</em>` : ""}</b><small>${esc(t.description)}</small>
       </button>
-      <span class="qz-tpl-tools"><button class="icon-btn qz-fav" data-act="qz-fav" data-v="${t.id}" aria-pressed="${favs.includes(t.id)}" title="${favs.includes(t.id) ? "Remove from favourites" : "Add to favourites"}">${favs.includes(t.id) ? "★" : "☆"}</button></span>
+      <span class="qz-tpl-tools"><button class="icon-btn" data-act="qz-btpl-edit" data-v="${t.id}" title="Edit template" aria-label="Edit ${esc(t.label)}">${ic("sliders")}</button><button class="icon-btn qz-fav" data-act="qz-fav" data-v="${t.id}" aria-pressed="${favs.includes(t.id)}" title="${favs.includes(t.id) ? "Remove from favourites" : "Add to favourites"}">${favs.includes(t.id) ? "★" : "☆"}</button></span>
     </div>`).join("");
   const formats = [["9:16", "Vertical", "Shorts · TikTok · Reels"], ["16:9", "Landscape", "YouTube"], ["1:1", "Square", "Feeds"]].map(([v, a, b]) => `
     <button data-act="qz-set" data-k="settings.format" data-v="${v}" aria-pressed="${s.format === v}">${a} ${v}<small>${b}</small></button>`).join("");
@@ -984,24 +1030,33 @@ function qzDesignHtml() {
           <p class="qz-hint">Add a stickman host in the Stickman tab. AI question pictures (Style tab) appear here too.</p>` : ""}
         </section>
 
-        <section class="qz-card" ${show("stickman")}>${qzCardHead("Character", "One stickman, used for both the answer reveal and the explanation.")}
+        <p class="qz-hint" ${show("stickman")}>A stickman can appear at two moments in each question: when the answer is revealed and on the explanation screen. Pick his look in step 1, then turn on the moments you want in steps 2 and 3.</p>
+        <section class="qz-card qz-stick-step" ${show("stickman")}>${qzCardHead(`<em class="qz-stepno">1</em>Choose your stickman`, "This look is used at every moment he appears. Press play to see him move.")}
           ${O.stickman ? qzStickCharsHtml() : ""}
         </section>
-        <section class="qz-card" ${show("stickman")}>${qzCardHead("At the answer reveal", "Points at the correct answer and celebrates.",
+        <section class="qz-card qz-stick-step" ${show("stickman")}>${qzCardHead(`<em class="qz-stepno">2</em>Answer reveal`, "He points at the correct answer, then celebrates.",
           `<label class="qz-switch">${`<input type="checkbox" data-qf="settings.stickman.enabled" ${s.stickman?.enabled ? "checked" : ""}>`}<span>${s.stickman?.enabled ? "On" : "Off"}</span></label>`)}
           ${s.stickman?.enabled && O.stickman ? `
+            <span class="qz-sublabel">While the timer runs</span>
+            ${qzCheck("settings.stickman.think", "Show him thinking during the countdown")}
+            <span class="qz-sublabel">When the answer appears</span>
             <div class="qz-grid">
-              ${field("Points with", qzSel("settings.stickman.gesture", O.stickman.gestures))}
-              ${field("Then celebrates by", qzSel("settings.stickman.celebration", O.stickman.celebrations))}
-              ${field("First bubble", qzSel("settings.stickman.phrase1", O.stickman.phrases))}
-              ${field("Second bubble", qzSel("settings.stickman.phrase2", [...O.stickman.phrases, "mix"]))}
+              ${field("First, he", qzSel("settings.stickman.gesture", O.stickman.gestures, qzWord))}
+              ${field("Then he", qzSel("settings.stickman.celebration", O.stickman.celebrations, qzWord))}
             </div>
-            ${qzRange("settings.stickman.duration", "How long it stays", O.stickman.duration[0], O.stickman.duration[1], 0.5, "s")}
-            <div class="qz-checks">${qzCheck("settings.stickman.think", "Thinks during the countdown")}${qzCheck("settings.stickman.sfx", "Sound effects")}</div>
-            <p class="qz-hint">Stands where the timer was, so it never covers the question or answers. Skipped on odd-one-out grids.</p>` : ""}
+            <span class="qz-sublabel">What he says</span>
+            <div class="qz-grid">
+              ${field("Bubble while pointing", qzSel("settings.stickman.phrase1", O.stickman.phrases))}
+              ${field("Bubble while celebrating", qzSel("settings.stickman.phrase2", [...O.stickman.phrases, "mix"], v => v === "mix" ? "Mix (changes every question)" : v))}
+            </div>
+            <span class="qz-sublabel">Time and sound</span>
+            ${qzRange("settings.stickman.duration", "Stays on screen for", O.stickman.duration[0], O.stickman.duration[1], 0.5, "s")}
+            ${qzCheck("settings.stickman.sfx", "Play sound effects")}
+            <p class="qz-hint">He stands where the timer was, so he never covers the question or answers. Skipped on odd-one-out grids.</p>`
+          : `<p class="qz-hint">Off: no stickman at the reveal. Turn it on to set his moves and speech bubbles.</p>`}
         </section>
-        <section class="qz-card" ${show("stickman")}>${qzCardHead("On the explanation", "Presents the explanation screen. Pick a pose, or No host.")}
-          ${!s.show_explanation ? `<p class="qz-hint warn">Explanations are off (Question flow tab), so this won't show.</p>` : ""}
+        <section class="qz-card qz-stick-step" ${show("stickman")}>${qzCardHead(`<em class="qz-stepno">3</em>Explanation`, "He presents the \"why\" screen after each answer. Pick a pose, or No host to leave him out.")}
+          ${!s.show_explanation ? `<p class="qz-hint warn">Explanations are off, so this step won't show. Turn on "Show the explanation" in Question flow, step 3.</p>` : ""}
           ${O.stickman?.explain_modes ? qzHostHtml(s) : ""}
         </section>
 
@@ -1069,15 +1124,14 @@ function qzDesignHtml() {
 
 function qzSettingsHtml() {
   const s = QZ.project.settings, O = QZ.options, cs = QZ.creators || [];
-  const c = cs.find(c => c.id === QZ.tplTab) || cs[0];
-  if (c) QZ.tplTab = c.id;
-  const ctabs = cs.map(x => `<button role="tab" data-act="qz-ctab" data-v="${esc(x.id)}" aria-selected="${x === c}" aria-pressed="${x === c}">${esc(x.name)}</button>`).join("");
+  const c = cs.find(c => c.id === QZ.tplTab);
+  const ctabs = [["default", "Built-in"], ...cs.map(x => [x.id, x.name])].map(([v, l]) => `<button role="tab" data-act="qz-ctab" data-v="${esc(v)}" aria-selected="${(c?.id || "default") === v}" aria-pressed="${(c?.id || "default") === v}">${esc(l)}</button>`).join("");
   return `
     <div class="qz-settings">
       <div class="qz-card-head"><div class="qz-card-title"><h2>Settings</h2><p>Defaults for every new quiz, plus quality and timing for the quiz you have open.</p></div><button class="btn sm ghost" data-act="qz-cfg">Done</button></div>
       ${qzDefaultsHtml()}
       <h4 class="qz-settings-sep">This quiz only <small>${esc(QZ.project.title || "Untitled quiz")}</small></h4>
-      <section class="qz-card">${qzCardHead("Video quality", "Higher resolution looks sharper but takes longer to export.")}
+      <section class="qz-card">${qzCardHead("Video quality", "Changes only this quiz; new quizzes use the defaults above. Higher resolution and frame rate look sharper and smoother but export slower and make bigger files.")}
         <div class="qz-grid">
           <label class="qz-field"><span>Resolution</span>${qzSel("settings.resolution", O.resolutions, v => ({ 720: "720p", 1080: "1080p", 1440: "1440p", 2160: "4K (slow to render)" }[v] || v))}</label>
           <label class="qz-field"><span>Frame rate</span>${qzSel("settings.fps", O.fps, v => `${v} fps`)}</label>
@@ -1090,11 +1144,11 @@ function qzSettingsHtml() {
       <section class="qz-card">${qzCardHead("Layout", "")}
         ${qzCheck("settings.safe_area", "Keep content clear of app buttons and captions (safe area)")}
       </section>
-      <h4 class="qz-settings-sep">Template creators</h4>
-      <section class="qz-card">${qzCardHead("Creators", "Each creator gets their own AI-made templates, separate from the built-in ones.",
+      <h4 class="qz-settings-sep">Templates</h4>
+      <section class="qz-card">${qzCardHead("Templates", "Change any template by hand or with AI. Built-in templates keep their original, so you can always reset. Creators hold their own AI-made templates.",
         `<button class="btn sm" data-act="qz-creator-new" title="Add a creator with their own templates">${ic("plus")}Creator</button>`)}
-        ${c ? `<div class="seg qz-ctabs" role="tablist" aria-label="Creators">${ctabs}</div>${qzCreatorHtml(c)}`
-          : `<p class="qz-hint">Creators get their own AI-made templates, separate from the defaults.</p>`}
+        <div class="seg qz-ctabs" role="tablist" aria-label="Template sets">${ctabs}</div>
+        ${c ? qzCreatorHtml(c) : qzBuiltinHtml()}
       </section>
     </div>`;
 }
@@ -1121,7 +1175,7 @@ function qzCreatorHtml(c, manage = true) {
       <button class="qz-tpl ${sel === t.id ? "on" : ""}" data-act="qz-ctpl-pick" data-v="${esc(t.id)}" aria-pressed="${sel === t.id}">
         <img src="${qzThumbSrc(t)}" alt="" loading="lazy"><b>${esc(t.label)}</b><small>${esc(t.description)}</small></button>
       ${t.builtin || !manage ? "" : `<span class="qz-tpl-tools">
-        <button class="icon-btn" data-act="qz-ctpl-edit" data-v="${esc(t.id)}" title="Edit with AI chat" aria-label="Edit ${esc(t.label)}">${ic("sparkles")}</button>
+        <button class="icon-btn" data-act="qz-ctpl-edit" data-v="${esc(t.id)}" title="Edit template" aria-label="Edit ${esc(t.label)}">${ic("sliders")}</button>
         <button class="icon-btn" data-act="qz-ctpl-del" data-v="${esc(t.id)}" title="Delete template" aria-label="Delete ${esc(t.label)}">${ic("trash")}</button></span>`}
     </div>`).join("");
   if (!manage) return c.templates.length ? `<div class="qz-tpls">${items}</div>` : `<p class="qz-hint">No templates for ${esc(c.name)} yet. Add them in Settings.</p>`;
@@ -1132,48 +1186,363 @@ function qzCreatorHtml(c, manage = true) {
         <button class="btn sm ghost" data-act="qz-cdel-all" ${c.templates.length ? "" : "disabled"}>${ic("trash")}Delete all templates</button>
         <button class="btn sm ghost" data-act="qz-cdel">${ic("trash")}Delete creator</button></span>
     </div>
-    ${E ? qzEditorHtml(E) : ""}
-    ${c.templates.length ? `<div class="qz-tpls">${items}</div>` : E ? "" : `<p class="qz-hint">No templates for ${esc(c.name)} yet. Generate one with AI, then refine it in the chat.</p>`}
+    ${c.templates.length ? `<div class="qz-tpls">${items}</div>` : `<p class="qz-hint">No templates for ${esc(c.name)} yet. Generate one with AI, then refine it in the chat.</p>`}
   </div>`;
 }
 
-function qzEditorHtml(E) {
-  const log = E.chat.map(m => `<p class="qz-msg ${m.role}">${esc(m.text)}</p>`).join("")
-    || `<p class="qz-hint">Ask for any change: "dark green background", "serif title font", "pill cards", "bar timer", "countdown 8 seconds", "confetti particles"…</p>`;
-  const S = E.sample || {}, A = E.art || {}, art = E.spec?.art || {};
-  const still = E.url ? `<img id="qzCPreview" src="${E.url}" alt="Template preview">` : `<div class="qz-loading">${ic("sparkles")}<span>${E.spec ? "Rendering…" : "Designing a new template…"}</span></div>`;
-  const video = S.url && E.view === "video";
-  const studioOk = QZ.studio?.installed && QZ.studio?.models?.length;
-  return `<div class="qz-ceditor">
-    <div class="qz-ceditor-side">
-    <div class="qz-ceditor-pv">${video ? `<video src="${S.url}" controls autoplay loop playsinline aria-label="Sample video"></video>` : still}</div>
-    ${E.tid ? `<div class="qz-ceditor-tools">
-      <div class="seg sm" role="group" aria-label="Preview type">
-        <button class="${video ? "" : "on"}" data-act="qz-cview" data-v="still" aria-pressed="${!video}">Still</button>
-        <button class="${video ? "on" : ""}" data-act="qz-cview" data-v="video" aria-pressed="${!!video}" ${S.url ? "" : "disabled"}>Sample video</button></div>
-      <button class="btn sm" data-act="qz-csample" ${S.busy || E.busy ? "disabled" : ""}>${ic("play")}${S.busy ? "Rendering…" : S.url ? (S.stale ? "Update sample video" : "Re-render sample") : "Render sample video"}</button>
-      ${S.busy || S.error ? `<p class="qz-hint" aria-live="polite">${esc(S.error || S.stage || "")}</p>` : ""}
-      <b class="qz-ceditor-sub">AI background art</b>
-      ${art.background ? `<label class="qz-field"><span>Art strength</span><input type="range" id="qzArtStrength" min="15" max="90" step="5" value="${art.strength}" ${E.busy || A.busy ? "disabled" : ""}><output>${art.strength}%</output></label>` : ""}
-      <label class="qz-field"><span>Your prompt (optional, AI polishes it)</span><textarea id="qzArtBrief" rows="2" maxlength="500" placeholder="e.g. misty mountains at sunrise, soft gold light" ${A.busy || E.busy ? "disabled" : ""}>${esc(E.artBrief || "")}</textarea></label>
-      <div class="row">
-        <button class="btn sm ${art.background ? "" : "primary"}" data-act="qz-cart" data-v="prompt" ${A.busy || E.busy || !studioOk ? "disabled" : ""}>${ic("sparkles")}${A.busy ? "Painting…" : "Paint from my prompt"}</button>
-        <button class="btn sm" data-act="qz-cart" data-v="auto" ${A.busy || E.busy || !studioOk ? "disabled" : ""}>${ic("sparkles")}AI picks from template</button>
-        ${art.background ? `<button class="btn sm ghost" data-act="qz-cart-del" ${A.busy || E.busy ? "disabled" : ""}>${ic("trash")}Remove art</button>` : ""}</div>
-      <p class="qz-hint" aria-live="polite">${esc(A.busy ? (A.stage || "Working…") : A.error || (studioOk ? "Painted once, saved in the template, and used in every video made with it." : "Local image studio is not ready yet."))}</p>
-    </div>` : ""}
-    </div>
-    <div class="qz-ceditor-chat">
-      <b>${E.tid ? "Editing" : "New"}: ${esc(E.spec?.label || "…")}</b>
-      <div class="qz-chatlog" id="qzChatLog" aria-live="polite">${log}</div>
-      <div class="qz-chatin"><input id="qzChatIn" maxlength="1000" placeholder="Describe a change…" aria-label="Describe a change" ${E.busy || !E.spec ? "disabled" : ""}>
-        <button class="btn sm primary" data-act="qz-chat-send" ${E.busy || !E.spec ? "disabled" : ""}>${E.busy ? "Working…" : "Send"}</button></div>
-      <div class="qz-ceditor-foot">
-        ${E.tid ? `<span class="qz-hint">${ic("check")}Saved automatically</span>
-        <button class="btn sm" data-act="qz-ctpl-save" ${E.busy ? "disabled" : ""}>Save a copy</button>` : ""}
-        <button class="btn sm ghost" data-act="qz-cedit-close">Close</button></div>
-    </div>
+const QZ_ESECS = [
+  ["look", "Colors & background", "Text colors, highlight colors, the four answer card colors, and what sits behind the quiz."],
+  ["text", "Fonts", "Which fonts the headlines and the questions use, and how the question number looks."],
+  ["layout", "Cards & question box", "How the answer cards and the box around the question look and appear."],
+  ["timing", "Timer & timing", "The countdown style, and how many seconds each part lasts when this template is picked. Empty boxes keep the quiz's own timing."],
+  ["ai", "AI assistant", "Describe a change in plain words. AI changes the same settings you can change by hand, and you can check it in the preview before saving."]];
+
+const QZ_TPL_LABELS = {
+  "colors.text": ["Main text color", "Questions and answers."],
+  "colors.muted": ["Secondary text color", "Question counter, subtitles and small labels."],
+  "colors.accent": ["Highlight color", "Question number badge, buttons and timer details."],
+  "colors.accent2": ["Second highlight color", "Progress bar, explanation frame and timer ring."],
+  "background.style": ["Background type", "One solid color or a two-color gradient."],
+  "background.color1": ["Background color 1", "Main color, or where the gradient starts."],
+  "background.color2": ["Background color 2", "Where the gradient ends."],
+  "background.pattern": ["Background pattern", "Subtle shapes drawn over the background."],
+  "background.pattern_color": ["Pattern color", ""],
+  "background.pattern_opacity": ["Pattern strength (%)", "0 hides the pattern, 60 is the strongest."],
+  "motion.particles": ["Floating shapes", "Small shapes that drift behind the quiz."],
+  "motion.count": ["Number of floating shapes", "0 turns them off."],
+  "motion.speed": ["Floating speed", "1 is normal. Lower is calmer, higher is busier."],
+  "display_font": ["Headline font", "Titles, question number and timer digits."],
+  "text_font": ["Body font", "Question and answer text."],
+  "header_style": ["Question number style", "\"Question 01\" as a colored badge or as plain text."],
+  "panel.text_size": ["Question text size", "Biggest size. Long questions shrink to fit."],
+  "card_entrance": ["Answer card animation", "How the answer cards come on screen."],
+  "card.shape": ["Answer card shape", ""],
+  "card.label_style": ["Answer letter style", "The shape around the A, B, C, D letters."],
+  "card.fill_opacity": ["Answer card fill (%)", "Lower lets the background show through."],
+  "card.outline_width": ["Answer card border width", "0 means no border."],
+  "card.shadow": ["Shadow under answer cards", ""],
+  "panel.shape": ["Question box shape", "\"No box\" shows the question on its own."],
+  "panel.fill": ["Question box color", ""],
+  "panel.opacity": ["Question box fill (%)", "0 makes the box see-through."],
+  "panel.outline": ["Question box border color", ""],
+  "panel.outline_width": ["Question box border width", "0 means no border."],
+  "countdown": ["Timer style", "The countdown animation while viewers think."],
+  "timing.countdown": ["Thinking time (s)", "Seconds viewers get to answer."],
+  "timing.intro": ["Intro screen (s)", "Title screen before question 1. 0 skips it."],
+  "timing.entrance": ["Question fly-in (s)", "How long the question and cards take to appear."],
+  "timing.read": ["Reading time (s)", "Time to read the question before the timer starts."],
+  "timing.reveal": ["Answer shown for (s)", "How long the correct answer stays highlighted."],
+  "timing.explanation": ["Explanation shown for (s)", "How long the \"why\" screen stays."],
+  "timing.transition": ["Next-question transition (s)", "Time between one question and the next."],
+  "timing.outro": ["Final screen (s)", "Last screen after the final question. 0 skips it."],
+};
+const QZ_TPL_BUILTIN = /^(colors\.|display_font|text_font|header_style|card_entrance|countdown|timing\.)/;
+const QZ_TPL_VALUES = { solid: "Solid color", vertical: "Gradient, top to bottom", radial: "Glow from the center", diagonal: "Diagonal gradient",
+  none: "None", dots: "Dots", grid: "Grid", stripes: "Stripes", rings: "Rings", waves: "Waves", bubbles: "Bubbles", stars: "Stars", confetti: "Confetti", lines: "Lines",
+  pill: "Pill (fully round)", rounded: "Rounded corners", square: "Square corners", slant: "Slanted", ticket: "Ticket", circle: "Circle", plain: "Letter only",
+  slide: "Slide in", pop: "Pop in", fade: "Fade in", wipe: "Wipe in" };
+const QZ_PV_MOMENTS = [["intro", "Intro"], ["read", "Question"], ["countdown", "Timer"], ["reveal", "Answer"], ["explanation", "Explanation"], ["outro", "Final screen"]];
+const qzFontName = v => v.split("_").map((w, i) => i ? ({ b: "Bold", xb: "Extra Bold", sb: "Semibold", bi: "Bold Italic", i: "Italic", r: "Regular", m: "Medium", bl: "Black" }[w] || w) : w[0].toUpperCase() + w.slice(1)).join(" ");
+
+function qzTplLabel(p) {
+  const m = p.match(/^colors\.options\.(\d+)$/);
+  return m ? [`Answer ${qzLetters[m[1]] || +m[1] + 1} card color`, ""] : QZ_TPL_LABELS[p] || [p, ""];
+}
+
+function qzTplValue(p, v) {
+  if (v === undefined || v === null || v === "") return "Quiz's own timing";
+  if (typeof v === "boolean") return v ? "On" : "Off";
+  if (p.endsWith("font")) return qzFontName(String(v));
+  if (p === "header_style") return { pill: "Colored badge", text: "Plain text" }[v] || v;
+  if (p === "panel.shape" && v === "none") return "No box";
+  if (p.startsWith("timing.")) return `${v} s`;
+  return QZ_TPL_VALUES[v] || QZ_LABELS[v] || String(v).replace(/_/g, " ");
+}
+
+const qzBeforeSpec = E => E.pv?.cmp === "original" && E.orig ? E.orig : E.base;
+
+function qzTplDiff(E, before = qzBeforeSpec(E)) {
+  if (!before || !E.spec) return [];
+  const n = Math.max(before.colors?.options?.length || 0, E.spec.colors?.options?.length || 0);
+  const paths = [...Object.keys(QZ_TPL_LABELS).slice(0, 4), ...Array.from({ length: n }, (_, i) => `colors.options.${i}`), ...Object.keys(QZ_TPL_LABELS).slice(4)]
+    .filter(p => E.kind !== "builtin" || QZ_TPL_BUILTIN.test(p));
+  return paths.filter(p => JSON.stringify(qzGet(before, p)) !== JSON.stringify(qzGet(E.spec, p)));
+}
+
+const QZ_ESEC_ICONS = { look: "image", text: "chat", layout: "copy", timing: "clock", ai: "sparkles" };
+
+function qzTplNav(E) {
+  const sec = QZ_ESECS.some(([v]) => v === E.sec) ? E.sec : "look", diff = qzTplDiff(E);
+  return `<nav class="qz-tnav" role="tablist" aria-label="Template settings">${QZ_ESECS.map(([v, l]) => {
+    const n = diff.filter(p => (QZ_ESECS_PATHS[v] || (() => false))(p)).length;
+    return `<button role="tab" data-act="qz-esec" data-v="${v}" aria-selected="${sec === v}" aria-pressed="${sec === v}">${ic(QZ_ESEC_ICONS[v])}<span>${l}</span>${n ? `<em class="qz-tcount" title="${n} changed">${n}</em>` : ""}</button>`;
+  }).join("")}</nav>`;
+}
+
+function qzTplFields(E) {
+  const sp = E.spec, C = QZ.options.template_choices || {}, built = E.kind === "builtin", dis = E.busy ? "disabled" : "";
+  const changed = new Set(qzTplDiff(E));
+  const get = p => qzGet(sp, p);
+  const tag = p => changed.has(p) ? `<em class="qz-tpl-badge qz-tag-changed">Changed</em>` : "";
+  const f = (p, html) => { const [l, h] = qzTplLabel(p); return `<label class="qz-tfield ${changed.has(p) ? "qz-changed" : ""}"><span class="qz-tfield-label">${esc(l)}${tag(p)}</span>${html}${h ? `<small class="qz-field-hint">${esc(h)}</small>` : ""}</label>`; };
+  const sel = (p, vals) => f(p, `<select data-tsf="${p}" ${dis}>${(vals || []).map(v => `<option value="${esc(v)}" ${String(get(p)) === String(v) ? "selected" : ""}>${esc(qzTplValue(p, v))}</option>`).join("")}</select>`);
+  const col = p => { const v = String(get(p) || "#000000"); return f(p, `<span class="qz-color"><input type="color" data-tsf="${p}" value="${esc(v.toLowerCase())}" aria-label="${esc(qzTplLabel(p)[0])}" ${dis}><code>${esc(v.toUpperCase())}</code></span>`); };
+  const unit = p => /\(%\)$/.test(qzTplLabel(p)[0]) ? "%" : p.startsWith("timing.") ? "sec" : "";
+  const num = (p, min, max, step = 1) => f(p, `<span class="qz-num"><input type="number" data-tsf="${p}" data-num="1" min="${min}" max="${max}" step="${step}" value="${get(p) ?? ""}" ${p.startsWith("timing.") ? `placeholder="Quiz's own"` : ""} ${dis}>${unit(p) ? `<i>${unit(p)}</i>` : ""}</span>`);
+  const chk = p => `<label class="qz-tswitch ${changed.has(p) ? "qz-changed" : ""}"><input type="checkbox" data-tsf="${p}" ${get(p) ? "checked" : ""} ${dis}><span>${esc(qzTplLabel(p)[0])}${tag(p)}</span></label>`;
+  const group = (title, desc, inner) => `<section class="qz-tgroup"><header><h4>${title}</h4>${desc ? `<p>${desc}</p>` : ""}</header>${inner}</section>`;
+  const grid = html => `<div class="qz-tgrid">${html}</div>`;
+  const note = t => `<div class="qz-tnote">${ic("alert")}<p>${t}</p></div>`;
+  const sec = QZ_ESECS.some(([v]) => v === E.sec) ? E.sec : "look";
+  const swatches = `<div class="qz-swatches">${sp.colors.options.map((c, i) => { const p = `colors.options.${i}`;
+    return `<label class="qz-swatch ${changed.has(p) ? "qz-changed" : ""}"><input type="color" data-tsf="${p}" value="${esc(c.toLowerCase())}" aria-label="${esc(qzTplLabel(p)[0])}" ${dis}><b>${qzLetters[i] || i + 1}</b><code>${esc(c.toUpperCase())}</code></label>`; }).join("")}</div>`;
+  const body = {
+    look: () => group("Text &amp; highlights", "Colors for words and accents on every screen.", grid(col("colors.text") + col("colors.muted") + col("colors.accent") + col("colors.accent2")))
+      + group("Answer cards", "One color per answer, in order A, B, C, D. Extra colors are used when a question has more answers.", swatches)
+      + (built ? note("Built-in templates keep their own background artwork. The colors above are used wherever the design draws text, badges, cards and the timer.")
+        : group("Background", "What sits behind the question and answers.", grid(sel("background.style", C.bg_styles) + col("background.color1") + col("background.color2") + sel("background.pattern", C.patterns) + col("background.pattern_color") + num("background.pattern_opacity", 0, 60)))
+          + group("Floating shapes", "Small decorations that drift slowly behind the quiz.", grid(sel("motion.particles", C.particles) + num("motion.count", 0, 60) + num("motion.speed", 0.1, 3, 0.1)))),
+    text: () => group("Fonts", "Pick one font for headlines and one for reading text.", grid(sel("display_font", C.fonts) + sel("text_font", C.fonts)))
+      + group("Question header", "The \"Question 01\" line above each question.", grid(sel("header_style", C.headers) + (built ? "" : num("panel.text_size", 50, 110)))),
+    layout: () => group("Answer cards", "How the answer options look and come on screen.", grid(sel("card_entrance", C.entrances)
+        + (built ? "" : sel("card.shape", C.card_shapes) + sel("card.label_style", C.label_styles) + num("card.fill_opacity", 30, 100) + num("card.outline_width", 0, 12))) + (built ? "" : chk("card.shadow")))
+      + (built ? note("Card and question box shapes are part of this built-in design. Make a creator template if you want to change them.")
+        : group("Question box", "The panel the question text sits in.", grid(sel("panel.shape", C.panel_shapes) + col("panel.fill") + num("panel.opacity", 0, 100) + col("panel.outline") + num("panel.outline_width", 0, 12)))),
+    timing: () => group("Countdown timer", "What viewers see while they think, and for how long.", grid(sel("countdown", C.countdowns) + num("timing.countdown", 3, 30, 0.5)))
+      + group("Scene lengths", "Seconds for each part of a question. Leave a box empty to keep the quiz's own timing.", grid(QZ_TIMING.map(([k, , a, b]) => num(`timing.${k}`, a, b, 0.5)).join(""))),
+    ai: () => qzChatHtml(E),
+  }[sec]();
+  const [, title, desc] = QZ_ESECS.find(([v]) => v === sec);
+  return `<div class="qz-tsec-head"><h3>${title}</h3><p>${desc}</p></div>${body}`;
+}
+
+const QZ_ESECS_PATHS = {
+  look: p => /^(colors\.|background\.|motion\.)/.test(p),
+  text: p => /^(display_font|text_font|header_style|panel\.text_size)$/.test(p),
+  layout: p => /^(card_entrance|card\.|panel\.(shape|fill|opacity|outline|outline_width)$)/.test(p),
+  timing: p => /^(countdown|timing\.)/.test(p),
+};
+
+function qzChangesHtml(E) {
+  const before = qzBeforeSpec(E);
+  if (!before) return `<p class="qz-hint">New template: everything you see is new. Save it to keep it.</p>`;
+  const diff = qzTplDiff(E, before);
+  const val = (p, v) => /^#[0-9a-f]{6}$/i.test(String(v)) ? `<span class="qz-chip-color" style="background:${esc(v)}"></span>${esc(String(v).toUpperCase())}` : esc(qzTplValue(p, v));
+  const what = E.pv?.cmp === "original" ? "the original design" : "the saved version";
+  return `<div class="qz-changes">
+    <div class="qz-changes-head"><b>What changed${diff.length ? ` (${diff.length})` : ""}</b>
+      ${diff.length ? `<button class="btn sm ghost" data-act="qz-tpl-undo-all" ${E.busy ? "disabled" : ""}>Undo all</button>` : ""}</div>
+    ${diff.length ? `<ul>${diff.map(p => `<li><span class="qz-changes-name">${esc(qzTplLabel(p)[0])}</span>
+      <span class="qz-changes-vals"><s>${val(p, qzGet(before, p))}</s>${ic("arrowr")}<b>${val(p, qzGet(E.spec, p))}</b></span>
+      <button class="btn sm ghost" data-act="qz-tpl-undo" data-v="${esc(p)}" title="Put back the value from ${what}" ${E.busy ? "disabled" : ""}>Undo</button></li>`).join("")}</ul>`
+      : `<p class="qz-hint">No differences from ${what}.</p>`}
   </div>`;
+}
+
+function qzChatHtml(E) {
+  const tips = E.kind === "builtin" ? ["Warmer accent colors", "Serif headline font", "Use a bar timer", "Give 8 seconds to answer", "Cards fade in"]
+    : ["Dark green background", "Serif headline font", "Pill-shaped answer cards", "Use a bar timer", "Give 8 seconds to answer", "Confetti floating shapes"];
+  const log = E.chat.map(m => `<p class="qz-msg ${m.role}">${esc(m.text)}</p>`).join("")
+    || `<div class="qz-chat-empty">${ic("sparkles")}<p>Tell AI what to change in plain words. It edits the same settings as the other sections, and nothing is saved until you press Save.</p></div>`;
+  const A = E.art || {}, art = E.spec?.art || {}, studioOk = QZ.studio?.installed && QZ.studio?.models?.length;
+  const off = E.busy || !E.spec ? "disabled" : "";
+  return `<section class="qz-tgroup qz-tchat"><header><h4>Ask AI</h4><p>One change at a time works best. Check the result in the preview.</p></header>
+      <div class="qz-chatlog" id="qzChatLog" aria-live="polite">${log}</div>
+      <div class="qz-chat-tips" aria-label="Suggestions">${tips.map(t => `<button class="qz-chip" data-act="qz-chat-tip" data-v="${esc(t)}" ${off}>${esc(t)}</button>`).join("")}</div>
+      <div class="qz-chatin"><input id="qzChatIn" maxlength="1000" data-count="qzChatCount" placeholder="e.g. make the background deep navy" aria-label="Describe a change, up to 1000 characters" ${off}>
+        <button class="btn primary" data-act="qz-chat-send" ${off}>${ic("send")}${E.busy ? "Working…" : "Send"}</button></div>
+      <small class="qz-charcount" id="qzChatCount" aria-live="polite">0 / 1000</small>
+    </section>
+    ${E.kind !== "builtin" && E.tid ? `<section class="qz-tgroup"><header><h4>AI background art</h4><p>Paint a picture for the background once. It is saved in the template right away and used in every video made with it.</p></header>
+      <div class="qz-tgrid">
+        <label class="qz-tfield qz-span2"><span class="qz-tfield-label">Describe the picture (optional)</span><textarea id="qzArtBrief" rows="3" maxlength="1000" data-count="qzArtCount" placeholder="e.g. misty mountains at sunrise, soft gold light" ${A.busy || E.busy ? "disabled" : ""}>${esc(E.artBrief || "")}</textarea><span class="qz-prompt-foot"><small class="qz-field-hint">Leave empty and AI picks a picture that fits the template.</small><small class="qz-charcount" id="qzArtCount" aria-live="polite">${(E.artBrief || "").length} / 1000</small></span></label>
+        ${art.background ? `<label class="qz-tfield qz-span2"><span class="qz-tfield-label">Picture strength</span><span class="qz-range"><input type="range" id="qzArtStrength" min="15" max="90" step="5" value="${art.strength}" ${E.busy || A.busy ? "disabled" : ""}><output>${art.strength}%</output></span><small class="qz-field-hint">How strongly the picture shows through the background colors.</small></label>` : ""}
+      </div>
+      <div class="qz-tactions">
+        <button class="btn sm ${art.background ? "" : "primary"}" data-act="qz-cart" data-v="prompt" ${A.busy || E.busy || !studioOk ? "disabled" : ""}>${ic("sparkles")}${A.busy ? "Painting…" : "Paint my description"}</button>
+        <button class="btn sm" data-act="qz-cart" data-v="auto" ${A.busy || E.busy || !studioOk ? "disabled" : ""}>${ic("sparkles")}Let AI choose</button>
+        ${art.background ? `<button class="btn sm ghost" data-act="qz-cart-del" ${A.busy || E.busy ? "disabled" : ""}>${ic("trash")}Remove picture</button>` : ""}</div>
+      <p class="qz-field-hint" aria-live="polite">${esc(A.busy ? (A.stage || "Working…") : A.error || (studioOk ? "" : "The local image studio is not ready yet, so painting is unavailable."))}</p>
+    </section>` : ""}`;
+}
+
+function qzTplPreviewHtml(E) {
+  const S = E.sample || {}, built = E.kind === "builtin", pv = E.pv || {}, before = qzBeforeSpec(E);
+  const bUrl = E.beforeUrls?.[`${pv.cmp}|${pv.moment}|${QZ.project?.settings?.format || "9:16"}`];
+  const video = S.url && E.view === "video";
+  const view = before ? pv.view : "after";
+  const img = (url, alt) => url ? `<img src="${url}" alt="${alt}">` : `<div class="qz-loading">${ic("sparkles")}<span>${E.spec ? "Rendering…" : "Designing a new template…"}</span></div>`;
+  const fig = (url, cap, alt) => `<figure>${img(url, alt)}${cap ? `<figcaption>${cap}</figcaption>` : ""}</figure>`;
+  const stage = video ? `<video src="${S.url}" controls autoplay loop playsinline aria-label="Sample video"></video>`
+    : view === "side" ? `${fig(bUrl, "Before", "Preview before your changes")}${fig(E.url, "After", "Preview with your changes")}`
+    : view === "before" ? fig(bUrl, "Before", "Preview before your changes") : fig(E.url, "", "Preview with your changes");
+  const segBtn = (act, v, l, on, extra = "") => `<button data-act="${act}" data-v="${v}" aria-pressed="${on}" ${E.busy ? "disabled" : ""} ${extra}>${l}</button>`;
+  const fmt = QZ.project?.settings?.format || "9:16";
+  return `<div class="qz-tpv-head"><h4>Live preview</h4><span class="qz-sub">${esc(fmt)} · same renderer as the final video</span></div>
+    <div class="seg sm qz-tpv-views" role="group" aria-label="What to show">${segBtn("qz-pvv", "after", "After", view === "after" && !video)}${segBtn("qz-pvv", "before", "Before", view === "before" && !video, before ? "" : "disabled")}${segBtn("qz-pvv", "side", "Compare", view === "side" && !video, before ? "" : "disabled")}</div>
+    ${built && E.edited && E.orig ? `<label class="qz-tfield qz-pv-cmp"><span class="qz-tfield-label">Compare with</span><select data-pv-cmp="1"><option value="saved" ${pv.cmp !== "original" ? "selected" : ""}>Your saved version</option><option value="original" ${pv.cmp === "original" ? "selected" : ""}>Original built-in design</option></select></label>` : ""}
+    <div class="qz-ceditor-pv ar-${fmt.replace(":", "x")} ${view === "side" && !video ? "two" : ""}">${stage}</div>
+    <div class="qz-tpv-moments" role="group" aria-label="Moment to preview">${QZ_PV_MOMENTS.map(([v, l]) => segBtn("qz-pvm", v, l, pv.moment === v && !video)).join("")}</div>
+    ${E.tid && !built ? `<div class="qz-tpv-video">
+      <div class="seg sm" role="group" aria-label="Preview type">
+        <button data-act="qz-cview" data-v="still" aria-pressed="${!video}">Still frame</button>
+        <button data-act="qz-cview" data-v="video" aria-pressed="${!!video}" ${S.url ? "" : "disabled"}>Sample video</button></div>
+      <button class="btn sm" data-act="qz-csample" ${S.busy || E.busy || E.dirty ? "disabled" : ""} ${E.dirty ? `title="Save first: the sample video uses the saved template"` : ""}>${ic("play")}${S.busy ? "Rendering…" : S.url ? (S.stale ? "Update video" : "Re-render video") : "Render video"}</button>
+      ${S.busy || S.error || E.dirty ? `<small class="qz-field-hint" aria-live="polite">${esc(S.error || S.stage || (E.dirty ? "Save first: the sample video uses the saved template." : ""))}</small>` : ""}
+    </div>` : ""}
+    ${qzChangesHtml(E)}`;
+}
+
+function qzEditorHtml(E) {
+  const built = E.kind === "builtin", side = E.pv?.view === "side" && qzBeforeSpec(E) && E.view !== "video";
+  const n = E.base ? qzTplDiff(E, E.base).length : 0;
+  const kind = built ? "Built-in template" : `${esc(QZ.creators?.find(c => c.id === E.cid)?.name || "Creator")} · creator template`;
+  const status = E.dirty ? `<span class="qz-tstatus warn">${n ? `${n} unsaved change${n === 1 ? "" : "s"}` : "Unsaved changes"}</span>`
+    : built && E.edited ? `<span class="qz-tstatus">Edited · original kept</span>` : E.tid ? `<span class="qz-tstatus ok">${ic("check")}All changes saved</span>` : `<span class="qz-tstatus warn">Not saved yet</span>`;
+  return `<header class="qz-edit-head">
+    <div class="qz-edit-title"><small>${kind}</small><h2>${esc(E.spec?.label || "New template")}</h2></div>
+    ${status}
+    <button class="icon-btn" data-act="qz-cedit-close" title="Close" aria-label="Close the template editor" ${E.busy ? "disabled" : ""}>${ic("x")}</button></header>
+  <div class="qz-tedit ${side ? "cmp" : ""}">
+    ${E.spec ? qzTplNav(E) : ""}
+    <div class="qz-tmain">${E.spec ? qzTplFields(E) : qzChatHtml(E)}</div>
+    <aside class="qz-tpv" aria-label="Preview">${qzTplPreviewHtml(E)}</aside>
+  </div>
+  <footer class="qz-edit-foot">
+    <span class="qz-sub">${E.dirty ? "Check your changes in the preview, then save." : built ? "Saving keeps the original built-in design, so you can reset any time." : ""}</span>
+    <span class="qz-spacer"></span>
+    ${built ? `<button class="btn ghost" data-act="qz-btpl-reset" data-v="${esc(E.tid)}" ${E.busy || !E.edited ? "disabled" : ""}>${ic("undo")}Reset to default</button>`
+      : E.tid ? `<button class="btn ghost" data-act="qz-ctpl-save" ${E.busy || !E.spec ? "disabled" : ""}>${ic("copy")}Save as copy</button>` : ""}
+    <button class="btn" data-act="qz-cedit-close" ${E.busy ? "disabled" : ""}>Cancel</button>
+    <button class="btn primary" data-act="qz-edit-save" ${E.busy || !E.spec || (E.tid && !E.dirty) ? "disabled" : ""}>${E.busy && E.saving ? "Saving…" : "Save changes"}</button>
+  </footer>`;
+}
+
+function qzBuiltinHtml() {
+  const sel = QZ.project.settings.template;
+  const items = QZ.options.templates.map(t => `
+    <div class="qz-tpl-wrap">
+      <button class="qz-tpl ${sel === t.id ? "on" : ""}" data-act="qz-ctpl-pick" data-v="${esc(t.id)}" aria-pressed="${sel === t.id}">
+        <img src="${qzThumbSrc(t)}" alt="" loading="lazy"><b>${esc(t.label)}${t.edited ? ` <em class="qz-tpl-badge">Edited</em>` : ""}</b><small>${esc(t.description)}</small></button>
+      <span class="qz-tpl-tools"><button class="icon-btn" data-act="qz-btpl-edit" data-v="${esc(t.id)}" title="Edit template" aria-label="Edit ${esc(t.label)}">${ic("sliders")}</button></span>
+    </div>`).join("");
+  return `<div class="qz-creator">
+    <p class="qz-hint">Use a template's ${ic("sliders")} button to change it by hand or with AI. Saved edits become your own version, and Reset to default brings the original back.</p>
+    <div class="qz-tpls">${items}</div></div>`;
+}
+
+async function qzTplPersist(E, asNew = false) {
+  if (E.kind !== "builtin") return qzCtplPersist(E, asNew);
+  qzSyncBuiltin(await send(`/api/quiz/templates/${E.tid}/override`, { spec: E.spec }, "PUT"));
+}
+
+function qzSyncBuiltin(r) {
+  const t = QZ.options.templates.find(t => t.id === r.id);
+  if (t) Object.assign(t, { edited: r.edited, updated_at: r.updated_at, spec: r.edited ? r.spec : undefined });
+  if (QZ.cedit?.kind === "builtin" && QZ.cedit.tid === r.id) {
+    Object.values(QZ.cedit.beforeUrls || {}).forEach(u => URL.revokeObjectURL(u));
+    Object.assign(QZ.cedit, { spec: r.spec, base: qzClone(r.spec), edited: r.edited, dirty: false, beforeUrls: {}, pv: { ...QZ.cedit.pv, cmp: "saved" } });
+  }
+  if (QZ.project.settings.template === r.id) qzDirty(true);
+}
+
+function qzTplField(el) {
+  const E = QZ.cedit, keys = el.dataset.tsf.split("."), last = keys.pop();
+  const obj = keys.reduce((o, k) => (o[k] ||= {}), E.spec);
+  if (el.type === "checkbox") obj[last] = el.checked;
+  else if (el.dataset.num && el.value === "") delete obj[last];
+  else obj[last] = el.dataset.num ? Number(el.value) : el.value;
+  E.dirty = E.base ? qzTplDiff(E, E.base).length > 0 : true;
+  qzCreatorRun(E, () => {});
+}
+
+function qzTplUndo(path) {
+  const E = QZ.cedit, before = qzBeforeSpec(E);
+  if (!E?.spec || !before || E.busy) return;
+  if (path) { const v = qzGet(before, path); if (v === undefined) { const keys = path.split("."), last = keys.pop(); delete qzGet(E.spec, keys.join("."))?.[last]; } else qzSetPath(E.spec, path, qzClone(v)); }
+  else E.spec = { ...qzClone(before), label: E.spec.label, description: E.spec.description, art: E.spec.art };
+  E.dirty = E.base ? qzTplDiff(E, E.base).length > 0 : true;
+  qzCreatorRun(E, () => {});
+}
+
+function qzPvKey(E) { return `${E.pv.cmp}|${E.pv.moment}|${QZ.project?.settings?.format || "9:16"}`; }
+
+async function qzPvFetch(E, spec) {
+  const r = await fetch("/api/quiz/creators/preview", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ spec, builtin: E.kind === "builtin" ? E.tid : "", moment: E.pv.moment, format: QZ.project?.settings?.format || "9:16" }) });
+  if (!r.ok) throw new Error(r.statusText);
+  return URL.createObjectURL(await r.blob());
+}
+
+async function qzBuiltinEdit(id, draw = true) {
+  try {
+    const r = await api(`/api/quiz/templates/${id}/spec`);
+    if (QZ.cedit?.url) URL.revokeObjectURL(QZ.cedit.url);
+    QZ.cedit = { kind: "builtin", cid: "default", tid: id, spec: r.spec, base: qzClone(r.spec), orig: r.default, edited: r.edited, chat: [], busy: false, url: "", sec: "look" };
+  } catch (err) { toast(err.message, "bad"); return; }
+  if (draw) drawQuiz();
+  await qzCreatorPreview(); qzDrawEditor();
+}
+
+function qzCreatorEdit(tid, draw = true) {
+  const c = (QZ.creators || []).find(c => c.templates.some(t => t.id === tid && !t.builtin));
+  if (!c) return;
+  if (QZ.cedit?.url) URL.revokeObjectURL(QZ.cedit.url);
+  const spec = c.templates.find(t => t.id === tid).spec;
+  QZ.cedit = { kind: "creator", cid: c.id, tid, spec: qzClone(spec), base: qzClone(spec), chat: [], busy: false, url: "", sec: "look" };
+  if (draw) drawQuiz();
+  qzCreatorPreview().then(qzDrawEditor);
+}
+
+function qzDrawEditor() {
+  let d = $("#qzEditDlg");
+  const E = QZ.cedit;
+  if (!E) { if (d?.open) d.close(); return; }
+  if (!d) {
+    d = document.createElement("dialog");
+    d.id = "qzEditDlg"; d.className = "qz-edit-dlg"; d.setAttribute("aria-label", "Edit template");
+    d.addEventListener("cancel", ev => { ev.preventDefault(); qzEditCancel(); });
+    document.body.append(d);
+  }
+  const sc = [".qz-tmain", ".qz-tpv"].map(q => d.querySelector(q)?.scrollTop || 0);
+  put(d, qzEditorHtml(E));
+  [".qz-tmain", ".qz-tpv"].forEach((q, i) => { const el = d.querySelector(q); if (el) el.scrollTop = sc[i]; });
+  if (!d.open) d.showModal();
+}
+
+function qzEditClose(draw = true) {
+  if (QZ.cedit?.url) URL.revokeObjectURL(QZ.cedit.url);
+  Object.values(QZ.cedit?.beforeUrls || {}).forEach(u => URL.revokeObjectURL(u));
+  QZ.cedit = null;
+  if (draw) drawQuiz(); else qzDrawEditor();
+}
+
+async function qzEditCancel() {
+  const E = QZ.cedit;
+  if (!E || E.busy) return;
+  if (E.dirty && !(await ask("Discard changes?", "Your changes to this template are not saved.", "Discard", true))) return;
+  qzEditClose();
+}
+
+async function qzEditSave(asNew = false) {
+  const E = QZ.cedit;
+  if (!E?.spec || E.busy) return;
+  E.busy = E.saving = true; qzDrawEditor();
+  try {
+    await qzTplPersist(E, asNew);
+    toast(asNew ? `Saved a copy as "${E.spec.label}".` : "Template saved.", "ok");
+    E.busy = false;
+    qzEditClose();
+  } catch (err) { toast(err.message, "bad", "Save failed"); E.busy = E.saving = false; qzDrawEditor(); }
+}
+
+async function qzBuiltinReset(id) {
+  const t = QZ.options.templates.find(t => t.id === id);
+  if (!(await ask(`Reset "${t?.label || id}"?`, "Your changes to this built-in template are removed and the original design comes back.", "Reset"))) return;
+  try { qzSyncBuiltin(await api(`/api/quiz/templates/${id}/override`, { method: "DELETE" })); toast("Template reset to default.", "ok"); }
+  catch (err) { toast(err.message, "bad"); return; }
+  if (QZ.cedit?.tid === id) await qzCreatorPreview();
+  drawQuiz();
 }
 
 function qzAskName() {
@@ -1198,11 +1567,13 @@ function qzAskName() {
 async function qzCreatorPreview() {
   const E = QZ.cedit;
   if (!E?.spec) return;
+  E.pv ||= { moment: "reveal", view: "after", cmp: "saved" };
   try {
-    const r = await fetch("/api/quiz/creators/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spec: E.spec }) });
-    if (!r.ok) throw new Error(r.statusText);
+    const url = await qzPvFetch(E, E.spec);
     if (E.url) URL.revokeObjectURL(E.url);
-    E.url = URL.createObjectURL(await r.blob());
+    E.url = url;
+    const before = qzBeforeSpec(E), key = qzPvKey(E);
+    if (before && E.pv.view !== "after" && !E.beforeUrls?.[key]) (E.beforeUrls ||= {})[key] = await qzPvFetch(E, before);
   } catch (err) { toast(err.message, "bad", "Preview failed"); }
 }
 
@@ -1215,11 +1586,11 @@ async function qzCreatorRun(E, fn) {
 }
 
 function qzCreatorGen(cid) {
-  const E = QZ.cedit = { cid, tid: null, spec: null, chat: [], busy: false, url: "" };
+  const E = QZ.cedit = { kind: "creator", cid, tid: null, spec: null, base: null, chat: [], busy: false, url: "", sec: "ai" };
   qzCreatorRun(E, async () => {
     const r = await send(`/api/quiz/creators/${cid}/ai/generate`, {});
     E.spec = r.spec;
-    await qzCtplPersist(E);
+    E.dirty = true;
     E.chat.push({ role: "assistant", text: r.source === "ai" ? `Here's a new original look: "${r.spec.label}". Tell me what to change.` : `AI is offline, so I made a random original look: "${r.spec.label}". Simple edits still work.` });
   });
 }
@@ -1230,9 +1601,9 @@ function qzChatSend() {
   if (!E?.spec || E.busy || !msg) return;
   E.chat.push({ role: "user", text: msg });
   qzCreatorRun(E, async () => {
-    const r = await send(`/api/quiz/creators/${E.cid}/ai/edit`, { spec: E.spec, message: msg, history: E.chat.slice(-7, -1) });
+    const r = await send(E.kind === "builtin" ? `/api/quiz/templates/${E.tid}/ai/edit` : `/api/quiz/creators/${E.cid}/ai/edit`, { spec: E.spec, message: msg, history: E.chat.slice(-7, -1) });
     E.spec = r.spec;
-    await qzCtplPersist(E);
+    E.dirty = true;
     E.chat.push({ role: "assistant", text: r.reply });
   });
 }
@@ -1243,13 +1614,6 @@ async function qzCtplPersist(E, asNew = false) {
   await qzLoadCreators();
   if (QZ.project.settings.template === r.id) qzDirty(true);
   return r;
-}
-
-async function qzCtplSave() {
-  const E = QZ.cedit;
-  if (!E?.spec) return;
-  try { const r = await qzCtplPersist(E, true); toast(`Saved a copy as "${r.label}".`, "ok"); } catch (err) { toast(err.message, "bad"); }
-  drawQuiz();
 }
 
 async function qzWaitJob(id, tick) {
@@ -1272,7 +1636,7 @@ async function qzCreatorArt(usePrompt) {
     const r = await send(`/api/quiz/creators/${E.cid}/templates/${E.tid}/art`, { brief: usePrompt ? E.artBrief : "" });
     const j = await qzWaitJob(r.job_id, j => { A.stage = j.stage; if (QZ.cedit === E) { const h = $(".qz-ceditor-tools .qz-hint:last-child"); if (h) h.textContent = j.stage || ""; } });
     if (j.status !== "completed") throw new Error(j.error || "AI art failed");
-    E.spec = j.result.template.spec;
+    E.spec = { ...E.spec, art: j.result.template.spec.art };
     await qzLoadCreators();
     E.chat.push({ role: "assistant", text: "Painted a new AI background. It is saved in the template and every video made with it uses this art." });
     if (E.sample?.url) E.sample.stale = true;
@@ -1678,14 +2042,13 @@ function qzExportHtml() {
         <h3>Latest export</h3>
         ${latest.files ? "" : `<div class="qz-stage ar-${String(latest.settings?.format || s.format).replace(":", "x")}"><video controls src="/api/quiz/projects/${P.id}/video?kind=export&i=${latest.i}#t=1"></video></div>`}
         <div class="qz-export-actions">
-          <button class="btn primary" data-act="qz-dlbundle" data-i="${latest.i}" data-zip="${latest.files ? 1 : ""}" data-thumb="${latest.thumbnail ? 1 : ""}">${ic("down")}Export video, thumbnail &amp; doc</button>
+          <a class="btn primary" data-act="qz-dlbundle" href="/api/quiz/projects/${P.id}/bundle?i=${latest.i}" download>${ic("down")}Export video, thumbnail &amp; doc</a>
           <button class="btn" data-act="qz-openfolder" data-i="${latest.i}" title="${esc(latest.path)}">${ic("folder")}Open folder</button>
           <details class="qz-more">
             <summary class="btn">More downloads ${ic("caret")}</summary>
             <div class="qz-more-menu">
               ${latest.files
-                ? `<button class="btn ghost" data-act="qz-dlall" data-i="${latest.i}" data-n="${latest.files.length}">${ic("down")}All ${latest.files.length} videos</button>
-                   <a class="btn ghost" href="/api/quiz/projects/${P.id}/zip?i=${latest.i}" download>${ic("down")}ZIP</a>`
+                ? `<a class="btn ghost" href="/api/quiz/projects/${P.id}/zip?i=${latest.i}" download>${ic("down")}All ${latest.files.length} videos (ZIP)</a>`
                 : `<a class="btn ghost" href="/api/quiz/projects/${P.id}/video?kind=export&i=${latest.i}" download>${ic("down")}MP4 video</a>`}
               <a class="btn ghost" href="/api/quiz/projects/${P.id}/doc?i=${latest.i}" download>${ic("down")}YouTube doc (TXT)</a>
               ${latest.thumbnail ? `<a class="btn ghost" href="/api/quiz/projects/${P.id}/thumbnail?i=${latest.i}" download>${ic("down")}Thumbnail</a>` : ""}
@@ -1747,7 +2110,7 @@ async function qzPollJob(jobId) {
   if (j.status === "completed") {
     if (j.preview) { QZ.pv.stamp = Date.now(); QZ.pv.mode = "video"; }
     else {
-      try { QZ.project.exports = (await api(`/api/quiz/projects/${j.quiz_id}`)).exports; } catch {}
+      try { const ex = (await api(`/api/quiz/projects/${j.quiz_id}`)).exports; if (QZ.project?.id === j.quiz_id) QZ.project.exports = ex; } catch {}
       qzLoadList();
       toast("Your quiz video is ready.", "ok", "Export complete");
     }
@@ -1778,7 +2141,7 @@ async function qzSave() {
     P.exports = saved.exports;
     if (P.quiz && saved.quiz) { const c = P.quiz.confirmed; P.quiz.stats = saved.quiz.stats; P.quiz.confirmed = c; }
     QZ.dirty = false;
-    if (firstSave) history.replaceState({ v: "quiz" }, "", "/app/quiz");
+    if (firstSave) { QZ.routeReplace = true; qzSyncUrl(); }
     qzLoadList();
     return true;
   } catch (err) {
@@ -1897,20 +2260,23 @@ async function quizAction(a, d, b, e) {
     }
     case "qz-cgen": qzCreatorGen(QZ.tplTab); return;
     case "qz-chat-send": qzChatSend(); return;
-    case "qz-ctpl-save": qzCtplSave(); return;
+    case "qz-ctpl-save": qzEditSave(true); return;
     case "qz-cart": qzCreatorArt(d.v === "prompt"); return;
-    case "qz-cart-del": { const E = QZ.cedit; if (!E?.spec) return; E.spec.art = { ...E.spec.art, background: "" }; qzCreatorRun(E, () => qzCtplPersist(E)); return; }
+    case "qz-cart-del": { const E = QZ.cedit; if (!E?.spec) return; E.spec.art = { ...E.spec.art, background: "" }; E.dirty = true; qzCreatorRun(E, () => {}); return; }
+    case "qz-edit-save": qzEditSave(); return;
+    case "qz-tpl-undo": qzTplUndo(d.v); return;
+    case "qz-chat-tip": { const i = $("#qzChatIn"); if (i) { i.value = d.v; i.focus(); } return; }
+    case "qz-tpl-undo-all": qzTplUndo(""); return;
+    case "qz-pvm": case "qz-pvv": { const E = QZ.cedit; if (!E?.spec) return; E.pv[a === "qz-pvm" ? "moment" : "view"] = d.v; E.view = "still"; qzCreatorRun(E, () => {}); return; }
     case "qz-csample": qzCreatorSample(); return;
     case "qz-cview": if (QZ.cedit) { QZ.cedit.view = d.v; drawQuiz(); } return;
-    case "qz-cedit-close": if (QZ.cedit?.url) URL.revokeObjectURL(QZ.cedit.url); QZ.cedit = null; drawQuiz(); return;
+    case "qz-cedit-close": qzEditCancel(); return;
     case "qz-ctpl-pick": qzUseTemplate(d.v); return;
-    case "qz-ctpl-edit": {
-      const t = qzTplInfo(d.v);
-      if (!t) return;
-      QZ.cedit = { cid: QZ.tplTab, tid: t.id, spec: qzClone(t.spec), chat: [], busy: false, url: "" };
-      await qzCreatorPreview(); drawQuiz(); return;
-    }
+    case "qz-ctpl-edit": qzCreatorEdit(d.v); return;
     case "qz-ctpl-del": qzCreatorDelete("one", d); return;
+    case "qz-btpl-edit": qzBuiltinEdit(d.v); return;
+    case "qz-btpl-reset": qzBuiltinReset(d.v); return;
+    case "qz-esec": if (QZ.cedit) { QZ.cedit.sec = d.v; drawQuiz(); $("#qzEditDlg .qz-tmain")?.scrollTo(0, 0); } return;
     case "qz-cdel-all": qzCreatorDelete("all", d); return;
     case "qz-cdel": qzCreatorDelete("creator", d); return;
     case "qz-tpl-toggle": QZ.tplOpen = !QZ.tplOpen; drawQuiz(); return;
@@ -2015,24 +2381,9 @@ async function quizAction(a, d, b, e) {
       if (!QZ.job) return;
       try { await send(`/api/quiz/jobs/${QZ.job.job_id}/cancel`, {}); } catch (err) { toast(err.message, "bad"); }
       return;
-    case "qz-dlall":
-      for (let k = 0; k < Number(d.n); k++) {
-        const a = Object.assign(document.createElement("a"), { href: `/api/quiz/projects/${P.id}/video?kind=export&i=${d.i}&f=${k}`, download: "" });
-        document.body.append(a); a.click(); a.remove();
-        await qzSleep(400);
-      }
+    case "qz-dlbundle":
+      toast("Preparing one ZIP with the video, thumbnail, captions and doc. It starts downloading in a moment.", "ok");
       return;
-    case "qz-dlbundle": {
-      const base = `/api/quiz/projects/${P.id}`;
-      const urls = [d.zip ? `${base}/zip?i=${d.i}` : `${base}/video?kind=export&i=${d.i}`, d.thumb && `${base}/thumbnail?i=${d.i}`, `${base}/doc?i=${d.i}`].filter(Boolean);
-      for (const href of urls) {
-        const a = Object.assign(document.createElement("a"), { href, download: "" });
-        document.body.append(a); a.click(); a.remove();
-        await qzSleep(400);
-      }
-      toast(`${urls.length} files downloading.`, "ok");
-      return;
-    }
     case "qz-openfolder":
       try { await send(`/api/quiz/projects/${P.id}/open-folder?i=${d.i}`, {}); } catch (err) { toast(err.message, "bad"); }
       return;
@@ -2041,7 +2392,8 @@ async function quizAction(a, d, b, e) {
 
 document.addEventListener("input", e => {
   const el = e.target;
-  if (!el.closest?.("#quizview") || !QZ.project) return;
+  if (!el.closest?.("#quizview, #qzEditDlg") || !QZ.project) return;
+  if (el.dataset.count) { const c = document.getElementById(el.dataset.count); if (c) c.textContent = `${el.value.length} / ${el.maxLength}`; }
   const P = QZ.project;
   if (el.id === "qzTplSearch") {
     QZ.tplQuery = el.value;
@@ -2091,7 +2443,7 @@ document.addEventListener("input", e => {
 
 document.addEventListener("change", e => {
   const el = e.target;
-  if (!el.closest?.("#quizview") || !QZ.project) return;
+  if (!el.closest?.("#quizview, #qzEditDlg") || !QZ.project) return;
   if (el.id === "qzTxt") {
     const file = el.files?.[0];
     if (!file) return;
@@ -2101,7 +2453,9 @@ document.addEventListener("change", e => {
     return;
   }
   if (el.id === "qzAsset") { qzUpload(el.files?.[0]); return; }
-  if (el.id === "qzArtStrength" && QZ.cedit?.spec) { const E = QZ.cedit; E.spec.art = { ...E.spec.art, strength: Number(el.value) }; qzCreatorRun(E, () => qzCtplPersist(E)); return; }
+  if (el.dataset.tsf && QZ.cedit?.spec && !QZ.cedit.busy) { qzTplField(el); return; }
+  if (el.dataset.pvCmp && QZ.cedit?.spec) { QZ.cedit.pv.cmp = el.value; if (QZ.cedit.pv.view === "after") QZ.cedit.pv.view = "side"; qzCreatorRun(QZ.cedit, () => {}); return; }
+  if (el.id === "qzArtStrength" && QZ.cedit?.spec) { const E = QZ.cedit; E.spec.art = { ...E.spec.art, strength: Number(el.value) }; E.dirty = true; qzCreatorRun(E, () => {}); return; }
   if (el.dataset.qk && el.dataset.qi != null) qzRevalidate();
 });
 

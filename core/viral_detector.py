@@ -47,10 +47,6 @@ class ViralDetector:
             features=None
         )
 
-    def check_ollama_alive(self) -> bool:
-        """Check Ollama connectivity through the centralized model registry."""
-        return bool(self.ai_engine.get_status(refresh=True).get("connected"))
-
     def is_anchor_starter(self, sentence: Dict[str, Any]) -> bool:
         """Determines if a sentence is a clean, self-contained conversational anchor starter."""
         text = sentence["text"].strip()
@@ -472,7 +468,6 @@ class ViralDetector:
                     })
 
         for i in range(n):
-            start_sentence = sentences[i]
             
             # Anchor enforcement: find clean topic premise
             actual_start_idx = i

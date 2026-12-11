@@ -1,5 +1,6 @@
 import copy
 import math
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -11,6 +12,19 @@ from .templates import (
 )
 from . import stickman
 from .oddone import grid_answer
+EXPL_MARK_RE = re.compile(r"(?m)^\s*(?:[-*+>]+|\d+[.)]|[a-zA-Z][.)](?=\s))\s+")
+EXPL_SYM_RE = re.compile(r"\s*(?:=>|->|-->|<-|[\u2190-\u21ff\u2022\u2023\u2043\u25a0-\u25ff\u2700-\u27bf\u2b00-\u2bff\u2605\u2606\u2713\u2714\U0001f300-\U0001faff\ufe0f])\s*")
+
+
+def clean_explanation(text: str) -> str:
+    out = ""
+    for line in str(text or "").replace("**", "").replace("__", "").split("\n"):
+        line = re.sub(r"\s+", " ", EXPL_SYM_RE.sub(" ", EXPL_MARK_RE.sub("", line))).strip(" ,;:")
+        if line:
+            out += line if not out else (" " if out[-1] in ".!?" or line[0].islower() else ". ") + line
+    return out + "." if out and out[-1] not in ".!?" else out
+
+
 from .timeline import (
     build_timeline, countdown_fraction, countdown_value, frame_size, normalize_settings, segment_at,
 )
@@ -193,11 +207,12 @@ class QuizComposer:
             self._grid_data(data, q["grid"], L["options"])
             label = grid_answer(q["grid"])
         data["badge"] = self.tpl.badge(self.ctx, bw, bh, label)
-        if (q.get("explanation") or "").strip():
+        expl = clean_explanation(q.get("explanation"))
+        if expl:
             s = ec.s
-            _, lines, line_h = fit_text(q["explanation"], self.tpl.expl_font, ew - 80 * s, eh - 140 * s, self.tpl.expl_size * s, 30 * s)
-            eh = int(min(eh, 140 * s + len(lines) * line_h))
-            data["explanation"] = self.tpl.explanation_panel(ec, ew, eh, q["explanation"])
+            _, lines, line_h = fit_text(expl, self.tpl.expl_font, ew - 80 * s, eh - 170 * s, self.tpl.expl_size * s, 30 * s)
+            eh = int(min(eh, 170 * s + len(lines) * line_h))
+            data["explanation"] = self.tpl.explanation_panel(ec, ew, eh, expl)
             data["stack"] = self._stack(L, data["badge"], data["explanation"], qimg if after else None)
         self._cache = {k: v for k, v in self._cache.items() if not (isinstance(k, tuple) and k[0] == "q" and abs(k[1] - i) > 1)}
         self._cache[key] = data
@@ -512,7 +527,7 @@ class QuizComposer:
     def _stack(self, L: Dict[str, Any], badge: Image.Image, panel: Image.Image, pic: Optional[Image.Image]) -> Dict[str, Any]:
         sx0, sy0, sx1, sy1 = L["safe"]
         s, sh = self.ctx.s, sy1 - sy0
-        gap = 24 * s
+        gap = 48 * s
         st = self.settings["stickman"]
         mode = st["explain"] if st["explain"] in stickman.EXPLAIN_MODES else ""
         used = badge.height + gap + panel.height
@@ -547,11 +562,11 @@ class QuizComposer:
         out["panel_bottom"] = top + panel.height
         return out
 
-    def _host_bubble(self, H: float, facing: int = 1) -> Image.Image:
+    def _host_bubble(self, H: float, facing: int = 1, side: bool = False) -> Image.Image:
         st = self.settings["stickman"]
-        key = ("exb", st["explain_bubble"], int(H), facing, st["character"])
+        key = ("exb", st["explain_bubble"], int(H), facing, st["character"], side)
         if key not in self._cache:
-            self._cache[key] = stickman.bubble(st["explain_bubble"], 0.26 * H, 1, facing, 1.8 * H, character=st["character"])
+            self._cache[key] = stickman.bubble(st["explain_bubble"], 0.26 * H, 1, facing, 1.8 * H, character=st["character"], side=side)
         return self._cache[key]
 
     def _explainer(self, frame: Image.Image, stack: Dict[str, Any], since: float, panel: Image.Image, slide: float, alpha: float, safe):
@@ -572,7 +587,7 @@ class QuizComposer:
         text = st["explain_bubble"]
         if text == "none" or since < 0.6:
             return
-        bub = self._host_bubble(H, place["facing"])
+        bub = self._host_bubble(H, place["tail"], place["side"])
         bx, by = stickman.bubble_spot(place, x, H, bub.size)
         bx = min(safe[2] - bub.width / 2, max(safe[0] + bub.width / 2, bx))
         by = max(safe[1] + bub.height / 2, by)
@@ -666,7 +681,7 @@ class QuizComposer:
                 OVERFLOW.reset(token)
             hits = {t.casefold().removeprefix("> ").strip() for t in seen}
             named = [("Question", q.get("question"))] + [(f"Option {o['id']}", o.get("text")) for o in q.get("options") or []]
-            named.append(("Explanation", q.get("explanation")))
+            named.append(("Explanation", clean_explanation(q.get("explanation"))))
             if q.get("type") == "open":
                 named.append(("Answer", q.get("answer")))
             parts = [label for label, text in named if (text or "").strip() and text.casefold().strip() in hits]

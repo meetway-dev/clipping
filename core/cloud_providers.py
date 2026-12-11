@@ -693,10 +693,6 @@ class CloudProviderRegistry:
     def list_specs(self) -> List[Dict[str, Any]]:
         return [provider.spec.to_dict() for provider in self._providers.values()]
 
-    def provider_ids(self) -> List[str]:
-        return list(self._providers.keys())
-
-
 def mask_api_key(api_key: str) -> str:
     """Return a safe masked representation of an API key for UI display."""
     key = (api_key or "").strip()

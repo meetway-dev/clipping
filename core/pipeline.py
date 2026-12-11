@@ -2,7 +2,6 @@ import hashlib
 import json
 import re
 import shutil
-import time
 from collections import defaultdict
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Callable
@@ -14,7 +13,7 @@ from .subtitles import SubtitleGenerator
 from .renderer import VideoRenderer
 from .tight_cut import TightCutEngine
 from .thumbnail_designer import TikTokThumbnailDesigner
-from .docs_generator import add_session_docs_to_zip, create_clip_docs_files
+from .docs_generator import create_clip_docs_files
 from .clip_brief_agent import ClipBriefAgent
 
 MAX_TOPIC_FILENAME_LENGTH = 40

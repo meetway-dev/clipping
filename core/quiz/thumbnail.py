@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from .composer import QuizComposer
 from .templates import FONT_FILES, TEMPLATES, draw_text, fit_text, font_path_for, load_font, make_glow, radial_gradient, supersample
-from core.visual_style import DARK, MUTED, RED, WHITE, YELLOW, legible_fill, readable_ink
+from core.visual_style import DARK, WHITE, YELLOW, legible_fill, readable_ink
 from .timeline import frame_size, normalize_settings
 
 logger = logging.getLogger(__name__)

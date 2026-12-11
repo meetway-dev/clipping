@@ -216,13 +216,6 @@ def segment_at(timeline: Dict[str, Any], t: float) -> Optional[Dict[str, Any]]:
     return segs[-1] if segs else None
 
 
-def phase_at(seg: Dict[str, Any], t: float) -> tuple:
-    for name, span in seg.get("phases", {}).items():
-        if span and span[0] <= t < span[1]:
-            return name, (t - span[0]) / max(1e-6, span[1] - span[0])
-    return "transition", 1.0
-
-
 def countdown_value(seg: Dict[str, Any], t: float) -> Optional[int]:
     span = seg["phases"]["countdown"]
     if not span or not (span[0] <= t < span[1]):
@@ -237,7 +230,3 @@ def countdown_fraction(seg: Dict[str, Any], t: float) -> float:
     if t >= span[1]:
         return 0.0
     return 1.0 - (t - span[0]) / (span[1] - span[0])
-
-
-def frame_time(frame: int, fps: int) -> float:
-    return frame / fps

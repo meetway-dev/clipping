@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from core.config import QUIZ_ART_DIR, QUIZ_DIR
 from .templates import (
-    COUNTDOWN_STYLES, FONT_FILES, FUN_COUNTDOWNS, GREEN, GREEN_DEEP, Ctx, Template, draw_check, draw_text, load_font, particles,
+    COUNTDOWN_STYLES, FONT_FILES, FUN_COUNTDOWNS, GREEN, GREEN_DEEP, Template, draw_check, draw_text, load_font, particles,
     radial_gradient, supersample, vertical_gradient,
 )
 from .timeline import TIMING_LIMITS
@@ -38,6 +38,8 @@ PARTICLES = ("none", "dots", "bubbles", "stars", "confetti", "lines")
 CARD_SHAPES = ("pill", "rounded", "square", "slant", "ticket")
 LABEL_STYLES = ("circle", "square", "plain")
 PANEL_SHAPES = ("rounded", "square", "pill", "none")
+CHOICES = {"fonts": FONTS, "countdowns": COUNTDOWNS, "entrances": ENTRANCES, "headers": HEADERS, "bg_styles": BG_STYLES, "patterns": PATTERNS,
+           "particles": PARTICLES, "card_shapes": CARD_SHAPES, "label_styles": LABEL_STYLES, "panel_shapes": PANEL_SHAPES}
 
 DEFAULT_SPEC: Dict[str, Any] = {
     "label": "Custom template",
@@ -348,9 +350,12 @@ def heuristic_edit(spec: Dict[str, Any], message: str) -> Tuple[Dict[str, Any], 
 
 # ============================================================ AI
 
-SYSTEM = ("You design ORIGINAL quiz-video templates as JSON. Never imitate a real TV show, YouTube/TikTok channel, brand, "
-          "logo or trademarked look, and never use their names. Keep text readable (strong contrast between card colours and text). "
-          "Reply with ONE JSON object only.")
+SYSTEM = ("You are a senior motion designer who builds ORIGINAL quiz-video templates as JSON for vertical and landscape videos. "
+          "Never imitate a real TV show, YouTube/TikTok channel, brand, logo or trademarked look, and never use their names. "
+          "Design rules: a clear mood that matches the brief; a coherent palette (one dominant background, one accent, one support "
+          "accent); text at least 4.5:1 contrast against the background and the answer cards; answer card colours distinct from each "
+          "other yet in one family; a readable display font for questions; motion that supports, never distracts. "
+          "Use only the exact option names and value ranges in the schema. Reply with ONE JSON object only, no prose.")
 
 
 def _engine():
@@ -358,16 +363,36 @@ def _engine():
     return MultiModelAIEngine.get_instance()
 
 
+def _ask_json(prompt: str, check: Callable[[Any], Any], tries: int = 2) -> Any:
+    err = ""
+    for _ in range(tries):
+        ask = prompt + (f"\n\nYour previous reply was rejected: {err}. Fix it and reply with valid JSON only." if err else "")
+        try:
+            data, _ = _engine().generate_json(ask, system_prompt=SYSTEM, role="primary", task="quiz", timeout=180.0)
+            return check(data)
+        except Exception as exc:
+            err = str(exc)[:200] or type(exc).__name__
+    raise ValueError(err)
+
+
 def ai_generate(creator: str, taken: List[str], brief: str = "", seed: Any = None) -> Tuple[Dict[str, Any], str]:
     seed = seed if seed is not None else uuid.uuid4().hex
     prompt = (f"Create a brand-new quiz template for the creator \"{creator}\".\n"
               f"Brief: {brief or 'surprise me with a distinctive original look'}\n"
               f"Its accent hue must be clearly different from these accents used by other creators: {', '.join(taken) or 'none'}.\n"
-              f"Variety seed: {seed}\nSchema:\n{SPEC_DOC}\nReturn the full JSON object.")
-    try:
-        data, _ = _engine().generate_json(prompt, system_prompt=SYSTEM, timeout=90.0)
+              f"Variety seed: {seed}\nSchema:\n{SPEC_DOC}\n"
+              "Fill EVERY field of the schema except timing (leave timing empty). Give it a short catchy label and a one-line "
+              "description of the look. Return the full JSON object.")
+
+    def check(data: Any) -> Dict[str, Any]:
         if not isinstance(data, dict):
-            raise ValueError("not an object")
+            raise ValueError("reply is not a JSON object")
+        missing = [k for k in ("label", "display_font", "background", "colors", "card", "panel") if k not in data]
+        if missing:
+            raise ValueError("missing fields: " + ", ".join(missing))
+        return data
+    try:
+        data = _ask_json(prompt, check)
         return separate(validate_spec({**data, "art": {}, "timing": {}}), taken), "ai"
     except Exception:
         return separate(heuristic_spec(seed, taken, brief), taken), "heuristic"
@@ -378,14 +403,25 @@ def ai_edit(spec: Dict[str, Any], message: str, history: Optional[List[Dict[str,
     spec = validate_spec(spec)
     message = str(message or "").strip()[:1000]
     convo = "\n".join(f"{h.get('role', 'user')}: {str(h.get('text', ''))[:300]}" for h in (history or [])[-6:] if isinstance(h, dict))
-    prompt = (f"Current template JSON:\n{json.dumps(spec)}\n\nSchema:\n{SPEC_DOC}\n\nRecent chat:\n{convo or '(none)'}\n\n"
-              f"User request: {message}\n\nApply the request. Change only what it asks. "
-              "Return {\"reply\": \"one short sentence on what you changed\", \"template\": {the full updated template JSON}}.")
+    cur = {k: v for k, v in spec.items() if k != "art"}
+    prompt = (f"Current template JSON:\n{json.dumps(cur)}\n\nSchema:\n{SPEC_DOC}\n\nRecent chat:\n{convo or '(none)'}\n\n"
+              f"User request: {message}\n\n"
+              "Apply the request fully. Change what it asks, plus any closely tied field needed to keep the result readable and "
+              "coherent (for example, when the background turns light, make the text dark). Leave everything else as it is. "
+              "Vague requests like 'more premium' or 'more fun' mean a confident redesign of colours, fonts, cards and motion. "
+              "Return {\"reply\": \"one or two short sentences naming what you changed\", "
+              "\"changes\": {only the changed fields, nested like the template}}.")
+
+    def check(data: Any) -> Dict[str, Any]:
+        if not isinstance(data, dict):
+            raise ValueError("reply is not a JSON object")
+        patch = data.get("changes") if isinstance(data.get("changes"), dict) else data.get("template")
+        if not isinstance(patch, dict) or not patch:
+            raise ValueError("no \"changes\" object")
+        return {"reply": data.get("reply"), "patch": patch}
     try:
-        data, _ = _engine().generate_json(prompt, system_prompt=SYSTEM, timeout=90.0)
-        tpl = data.get("template") if isinstance(data, dict) else None
-        if not isinstance(tpl, dict):
-            raise ValueError("no template")
+        data = _ask_json(prompt, check)
+        tpl = data["patch"]
         reply = _text(data.get("reply"), "Updated the template.", 300)
         out = separate(merge_spec(spec, tpl), taken or [])
         out["art"] = spec["art"]
@@ -417,7 +453,7 @@ def art_prompt(spec: Dict[str, Any], brief: str = "", llm: Optional[Callable[[st
            "specific quiz topic, describe colours in words. 30-60 words. Return {\"prompt\": \"...\"}.")
     try:
         if llm is None:
-            data, _ = _engine().generate_json(ask, system_prompt=ART_SYSTEM, timeout=90.0)
+            data, _ = _engine().generate_json(ask, system_prompt=ART_SYSTEM, role="primary", task="quiz", timeout=180.0)
         else:
             data = llm(ask)
         prompt = clean_prompt((data or {}).get("prompt") if isinstance(data, dict) else "")
@@ -767,3 +803,104 @@ class SpecTemplate(Template):
             draw_text(d, (44 * ctx.s * k, 30 * ctx.s * k, W - 44 * ctx.s * k, H - 30 * ctx.s * k), text, self.text_font,
                       pa["text_size"] * ctx.s * k, 24 * ctx.s * k, ink)
         return supersample(w, h, paint)
+
+
+# ============================================================ Built-in template overrides
+
+OVERRIDES_PATH = QUIZ_DIR / "template_overrides.json"
+BUILTIN_KEYS = ("display_font", "text_font", "countdown", "header_style", "card_entrance", "colors", "timing")
+
+
+def _builtins() -> Dict[str, Template]:
+    from .templates import TEMPLATES
+    return TEMPLATES
+
+
+def _load_overrides() -> Dict[str, Any]:
+    try:
+        data = json.loads(OVERRIDES_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_overrides(data: Dict[str, Any]):
+    OVERRIDES_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = OVERRIDES_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, OVERRIDES_PATH)
+
+
+def _builtin_or_404(tid: str) -> Template:
+    tpl = _builtins().get(str(tid))
+    if tpl is None:
+        raise KeyError("Template not found")
+    return tpl
+
+
+def default_spec(tid: str) -> Dict[str, Any]:
+    t = _builtin_or_404(tid)
+    opts = [to_hex(c) for c in (t.option_colors or [])] or None
+    return validate_spec({
+        "label": t.label, "description": t.description, "display_font": t.display, "text_font": t.text_font,
+        "countdown": t.countdown, "header_style": t.header_style, "card_entrance": t.card_entrance,
+        "colors": {"text": to_hex(t.text_color), "muted": to_hex(t.muted), "accent": to_hex(t.accent), "accent2": to_hex(t.accent2),
+                   **({"options": opts} if opts else {})},
+    })
+
+
+def builtin_spec(tid: str) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+    base = default_spec(tid)
+    with STORE_LOCK:
+        o = _load_overrides().get(tid)
+    if not isinstance(o, dict) or not isinstance(o.get("spec"), dict):
+        return base, None
+    return merge_spec(base, {k: o["spec"][k] for k in BUILTIN_KEYS if k in o["spec"]}), o
+
+
+def save_override(tid: str, spec: Any) -> Dict[str, Any]:
+    base = default_spec(tid)
+    sp = merge_spec(base, {k: spec[k] for k in BUILTIN_KEYS if isinstance(spec, dict) and k in spec})
+    entry = {"spec": {k: sp[k] for k in BUILTIN_KEYS}, "updated_at": time.time()}
+    with STORE_LOCK:
+        data = _load_overrides()
+        data[tid] = entry
+        _write_overrides(data)
+    return {"id": tid, "spec": sp, "edited": True, "updated_at": entry["updated_at"]}
+
+
+def reset_override(tid: str) -> Dict[str, Any]:
+    base = default_spec(tid)
+    with STORE_LOCK:
+        data = _load_overrides()
+        if data.pop(tid, None) is not None:
+            _write_overrides(data)
+    return {"id": tid, "spec": base, "edited": False, "updated_at": 0}
+
+
+def overrides_info() -> Dict[str, Dict[str, Any]]:
+    with STORE_LOCK:
+        data = _load_overrides()
+    out = {}
+    for tid, o in data.items():
+        if tid in _builtins() and isinstance(o, dict):
+            out[tid] = {"edited": True, "updated_at": o.get("updated_at", 0), "spec": builtin_spec(tid)[0]}
+    return out
+
+
+def apply_spec(tpl: Template, spec: Dict[str, Any]) -> Template:
+    sp = validate_spec(spec)
+    t = type(tpl)()
+    t.display, t.text_font = sp["display_font"], sp["text_font"]
+    t.countdown, t.header_style, t.card_entrance = sp["countdown"], sp["header_style"], sp["card_entrance"]
+    co = sp["colors"]
+    t.text_color, t.muted, t.accent, t.accent2 = (rgb(co[k]) for k in ("text", "muted", "accent", "accent2"))
+    t.option_colors = [rgb(c) for c in co["options"]]
+    return t
+
+
+def load_builtin(tid: str) -> Optional[Template]:
+    if tid not in _builtins():
+        return None
+    spec, o = builtin_spec(tid)
+    return apply_spec(_builtins()[tid], spec) if o else None
