@@ -216,7 +216,9 @@ def run(job: Dict[str, Any]) -> Dict[str, Any]:
     if not preview:
         from core.quiz import publish
         meta = publish.metadata(quiz, settings, tl, job.get("part") or "")
-        out_path.with_suffix(".txt").write_text(publish.metadata_text(meta), encoding="utf-8")
+        from core.quiz.templates import get_template
+        brief = publish.quiz_doc(quiz, settings, {"duration": tl["duration"], "metadata": meta}, get_template(settings["template"]).label)
+        out_path.with_suffix(".txt").write_text(f"{publish.metadata_text(meta)}\n\n{brief.replace(chr(13), '')}", encoding="utf-8")
         result["metadata"] = meta
         captions = publish.srt(audio.audio_events(tl, settings, narration_files), lines, durations)
         if captions:
@@ -229,17 +231,18 @@ def run_split(job: Dict[str, Any]) -> Dict[str, Any]:
     questions = job["quiz"].get("questions") or []
     folder = Path(job["out_path"])
     size = max(1, int(job.get("group") or 1))
+    label = "Short" if job["settings"].get("split") == "multiple" else "Part"
     groups = [questions[i:i + size] for i in range(0, len(questions), size)]
     results = []
     try:
         for i, qs in enumerate(groups):
             _SPLIT.update(i=i, n=len(groups))
             sub = {**job, "quiz": {**job["quiz"], "questions": qs}, "temp_dir": str(Path(job["temp_dir"]) / f"q{i + 1}"),
-                   "out_path": str(folder / (f"Part {i + 1:02d}.mp4" if size > 1 else f"Q{i + 1:02d}.mp4"))}
+                   "out_path": str(folder / (f"{label} {i + 1:02d}.mp4" if size > 1 else f"Q{i + 1:02d}.mp4"))}
             if size > 1:
                 base = job["settings"].get("intro_title") or job["quiz"].get("title") or "Quiz"
-                sub["settings"] = {**job["settings"], "intro_title": f"{base} · Part {i + 1}"}
-                sub["part"] = f"Part {i + 1} of {len(groups)}"
+                sub["settings"] = {**job["settings"], "intro_title": f"{base} · {label} {i + 1}"}
+                sub["part"] = f"{label} {i + 1} of {len(groups)}"
             results.append(run(sub))
     finally:
         _SPLIT.clear()

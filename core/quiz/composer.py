@@ -8,10 +8,12 @@ from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageOps
 
 from .templates import (
     GREEN, Ctx, clamp, contain, draw_check, ease_back, ease_in, ease_out, get_template, load_font, make_glow,
-    paste, particles, FONT_FILES, OVERFLOW, TEMPLATES, font_path_for, fit_text,
+    paste, particles, FONT_FILES, OVERFLOW, REVEAL_STYLES, TEMPLATES, font_path_for, fit_text, draw_text, supersample,
 )
 from . import stickman
 from .oddone import grid_answer
+from .wordguess import puzzle as word_puzzle
+from .hooks import batch_count, hook_mode, hook_sub, hook_text, teaser_index
 EXPL_MARK_RE = re.compile(r"(?m)^\s*(?:[-*+>]+|\d+[.)]|[a-zA-Z][.)](?=\s))\s+")
 EXPL_SYM_RE = re.compile(r"\s*(?:=>|->|-->|<-|[\u2190-\u21ff\u2022\u2023\u2043\u25a0-\u25ff\u2700-\u27bf\u2b00-\u2bff\u2605\u2606\u2713\u2714\U0001f300-\U0001faff\ufe0f])\s*")
 
@@ -34,7 +36,7 @@ SAFE_PORTRAIT = (0.08, 0.055, 0.92, 0.75)
 SAFE_LANDSCAPE = (0.05, 0.07, 0.95, 0.88)
 
 
-def compute_layout(w: int, h: int, n_opts: int, has_image: bool, timer_pos: str = "middle", safe_area: bool = True) -> Dict[str, Any]:
+def compute_layout(w: int, h: int, n_opts: int, has_image: bool, timer_pos: str = "middle", safe_area: bool = True, wide_cols: int = 0) -> Dict[str, Any]:
     s = min(w, h) / 1080
     portrait = h > w * 1.2
     if safe_area:
@@ -54,7 +56,7 @@ def compute_layout(w: int, h: int, n_opts: int, has_image: bool, timer_pos: str 
         bands[key] = (sx0, sy0 + sh * y, sx1, sy0 + sh * (y + sizes[key] * fit))
         y += sizes[key] * fit + 0.015
     qr, timer, orr = bands["q"], bands["t"], bands["o"]
-    cols = 1 if portrait else (2 if n_opts > 1 else 1)
+    cols = 1 if portrait else (wide_cols or (2 if n_opts > 1 else 1))
     image_box = None
     if has_image:
         x0, y0, x1, y1 = qr
@@ -97,8 +99,13 @@ class QuizComposer:
         self.tpl = get_template(self.settings["template"])
         self.assets_dir = Path(assets_dir) if assets_dir else None
         self.timeline = build_timeline(quiz, self.settings, narration)
+        mode = hook_mode(quiz, self.settings)
+        self.batch = max(1, batch_count(quiz, self.settings))
+        self.hook = hook_text(quiz, self.settings) if mode == "short" else ""
+        self.hook_long = (hook_text(quiz, self.settings), hook_sub(quiz, self.settings)) if mode == "long" else None
         self._cache: Dict[Any, Any] = {}
         self._bg: Optional[Image.Image] = None
+        self._bg_level: Optional[str] = None
         self._g = (0.0, 1.0, 1.0)
 
     @property
@@ -123,7 +130,13 @@ class QuizComposer:
         return self._cache[key]
 
     def _background(self, t: float) -> Image.Image:
-        if self._bg is None:
+        level = None
+        if hasattr(self.tpl, "level_background") and self.questions:
+            seg = segment_at(self.timeline, t)
+            q = self.questions[seg["index"]] if seg and seg["kind"] == "question" else self.questions[0 if not seg or seg["kind"] in ("intro", "hook") else -1]
+            level = q.get("difficulty") or "easy"
+        if self._bg is None or level != self._bg_level:
+            self._bg_level = level
             ai_bg = self.settings["background_image"] == self.settings["ai_visuals"]["generated"].get("background_image")
             custom = None if ai_bg and getattr(self.tpl, "spec", {}).get("art", {}).get("background") else self.asset(self.settings["background_image"])
             if custom is not None:
@@ -132,6 +145,10 @@ class QuizComposer:
                     bg = Image.blend(self.tpl.background(self.ctx).convert("RGB"), bg, 0.3)
                 else:
                     bg = Image.blend(bg, Image.new("RGB", bg.size, (0, 0, 0)), 0.45)
+            elif level is not None:
+                bg = self._cache.get(("level_bg", level))
+                if bg is None:
+                    bg = self._cache[("level_bg", level)] = self.tpl.level_background(self.ctx, level)
             else:
                 bg = self.tpl.background(self.ctx)
             self._bg = bg.convert("RGB")
@@ -180,12 +197,18 @@ class QuizComposer:
         opts, correct_id = self._choices(q)
         qimg = self.asset(q.get("image") or "")
         after = q.get("visual") == "ai"
-        L = compute_layout(self.w, self.h, len(opts), qimg is not None and not after, self.settings["timer_position"], self.settings["safe_area"])
+        L = compute_layout(self.w, self.h, len(opts), qimg is not None and not after, self.settings["timer_position"], self.settings["safe_area"],
+                           len(opts) if getattr(self.tpl, "row_options", False) and len(opts) <= 3 else 0)
+        wp = word_puzzle(q) if hasattr(self.tpl, "word_tile") else None
+        if wp:
+            L = self._word_layout(L, wp)
         x0, y0, x1, y1 = L["question"]
-        data = {"layout": L, "panel": self.tpl.question_panel(self.ctx, int(x1 - x0), int(y1 - y0), q.get("question") or "")}
+        data = {"layout": L, "panel": None if wp else self.tpl.question_panel(self.ctx, int(x1 - x0), int(y1 - y0), q.get("question") or "")}
         if qimg is not None and not after:
             ix0, iy0, ix1, iy1 = L["image"]
             data["image"] = contain(qimg, int(ix1 - ix0), int(iy1 - iy0))
+        if wp:
+            self._word_data(data, wp, L)
         cards = []
         for j, o in enumerate(opts):
             _, _, cw, ch = L["cards"][j]
@@ -213,7 +236,7 @@ class QuizComposer:
             _, lines, line_h = fit_text(expl, self.tpl.expl_font, ew - 80 * s, eh - 170 * s, self.tpl.expl_size * s, 30 * s)
             eh = int(min(eh, 170 * s + len(lines) * line_h))
             data["explanation"] = self.tpl.explanation_panel(ec, ew, eh, expl)
-            data["stack"] = self._stack(L, data["badge"], data["explanation"], qimg if after else None)
+            data["stack"] = self._stack(L, data["badge"], data["explanation"], qimg if after else None, i)
         self._cache = {k: v for k, v in self._cache.items() if not (isinstance(k, tuple) and k[0] == "q" and abs(k[1] - i) > 1)}
         self._cache[key] = data
         return data
@@ -237,6 +260,77 @@ class QuizComposer:
         if q.get("type") == "open":
             return [{"id": "?", "text": q.get("answer") or ""}], "?"
         return q.get("options") or [], q.get("correctAnswer")
+
+    def _word_layout(self, L: Dict[str, Any], wp: Dict[str, Any]) -> Dict[str, Any]:
+        sx0, sy0, sx1, sy1 = L["safe"]
+        s = self.ctx.s
+        top = L["header"][3] + 24 * s
+        avail = sy1 - top
+        bw = sx1 - sx0
+        chip_h, timer_h, gap = min(avail * 0.12, 130 * s), avail * (0.26 if L["portrait"] else 0.3), avail * 0.05
+        tile_max = avail - chip_h - timer_h - 2 * gap
+        cells = wp["cells"]
+        words, cur = [], []
+        for c in cells:
+            if c is None:
+                words.append(cur)
+                cur = []
+            else:
+                cur.append(c)
+        words.append(cur)
+        options = [[cells]]
+        split = len(words) > 1
+        if split:
+            options.append([[c for c in w] for w in words])
+        else:
+            for n in (2, 3):
+                per = math.ceil(len(cells) / n)
+                if per >= 3:
+                    options.append([cells[k:k + per] for k in range(0, len(cells), per)])
+        best = None
+        for rows in options:
+            units = max(sum(0.5 if c is None else 1 for c in r) for r in rows)
+            size = min(bw / (units * 1.1), tile_max / (len(rows) * 1.16), 230 * s)
+            if best is None or ((split or best[0] < 80 * s) and size > best[0] * 1.15):
+                best = (size, rows)
+        size, rows = best
+        tile_h = size * 1.16 * len(rows)
+        y = top + (avail - (chip_h + tile_h + timer_h + 2 * gap)) * 0.5
+        boxes = {}
+        for key, h in (("t", timer_h), ("c", chip_h), ("w", tile_h)) if self.settings["timer_position"] == "top" else (("c", chip_h), ("w", tile_h), ("t", timer_h)):
+            boxes[key] = (sx0, y, sx1, y + h)
+            y += h + gap
+        wx0, wy0, wx1, wy1 = boxes["w"]
+        units = max(sum(0.5 if c is None else 1 for c in r) for r in rows)
+        card = ((wx0 + wx1) / 2, (wy0 + wy1) / 2, int(units * size * 1.1), int(wy1 - wy0))
+        return {**L, "question": boxes["c"], "options": boxes["w"], "timer": boxes["t"], "cards": [card], "word_rows": rows, "word_size": size}
+
+    def _word_data(self, data: Dict[str, Any], wp: Dict[str, Any], L: Dict[str, Any]):
+        cx0, cy0, cx1, cy1 = L["question"]
+        data["panel"] = self.tpl.hint_chip(self.ctx, int(cx1 - cx0), int(cy1 - cy0), wp["prompt"])
+        x0, y0, x1, y1 = L["options"]
+        size, rows = L["word_size"], L["word_rows"]
+        T = max(8, int(size))
+        step, line = size * 1.1, size * 1.16
+        made: Dict[Any, Image.Image] = {}
+
+        def tile(letter, state):
+            if (letter, state) not in made:
+                made[(letter, state)] = self.tpl.word_tile(self.ctx, T, letter, state)
+            return made[(letter, state)]
+
+        tiles = []
+        for r, row in enumerate(rows):
+            width = sum(step * (0.5 if c is None else 1) for c in row)
+            x = x0 + (x1 - x0 - width) / 2
+            for c in row:
+                if c is None:
+                    x += step * 0.5
+                    continue
+                letter, hidden = c
+                tiles.append((x + step / 2, y0 + (r + 0.5) * line, tile(letter, "blank" if hidden else "shown"), tile(letter, "solved") if hidden else None))
+                x += step
+        data["word"] = tiles
 
     def _grid_data(self, data: Dict[str, Any], g: Dict[str, Any], box):
         s = self.ctx.s
@@ -334,7 +428,9 @@ class QuizComposer:
         self._g = (0.0, 1.0, 1.0)
         if seg is None:
             return frame
-        if seg["kind"] == "intro":
+        if seg["kind"] == "hook":
+            self._hook_scene(frame, seg, t)
+        elif seg["kind"] == "intro":
             self._title_scene(frame, seg, t, intro=True)
         elif seg["kind"] == "outro":
             self._title_scene(frame, seg, t, intro=False)
@@ -352,7 +448,7 @@ class QuizComposer:
 
     def _title_scene(self, frame: Image.Image, seg: Dict[str, Any], t: float, intro: bool):
         s = self.ctx.s
-        n = len(self.questions)
+        n = batch_count(self.quiz, self.settings)
         key = ("title", intro)
         sx0, sy0, sx1, sy1 = compute_layout(self.w, self.h, 1, False, safe_area=self.settings["safe_area"])["safe"]
         if key not in self._cache:
@@ -387,6 +483,7 @@ class QuizComposer:
     def _question_scene(self, frame: Image.Image, seg: Dict[str, Any], t: float):
         i = seg["index"]
         q = self.questions[i]
+        self.ctx.level = q.get("difficulty") or ""
         P = seg["phases"]
         data = self._qdata(i)
         L = data["layout"]
@@ -412,7 +509,7 @@ class QuizComposer:
 
         hx0, hy0, hx1, hy1 = L["header"]
         dx, ga, gs = self._g
-        self.tpl.header(frame, self.ctx, (hx0 + dx, hy0 - (1 - ease_out(ep / 0.6)) * 60 * s, hx1 + dx, hy1), i + 1, len(self.questions), clamp(ep / 0.5) * ga * 0.7)
+        self.tpl.header(frame, self.ctx, (hx0 + dx, hy0 - (1 - ease_out(ep / 0.6)) * 60 * s, hx1 + dx, hy1), i % self.batch + 1, min(self.batch, len(self.questions) - i // self.batch * self.batch), clamp(ep / 0.5) * ga * 0.7)
 
         if "image" in data:
             ix0, iy0, ix1, iy1 = L["image"]
@@ -425,10 +522,13 @@ class QuizComposer:
 
         rs = P["reveal"][0]
         revealed = t >= rs
+        rstyle = self.settings["reveal_style"]
+        if rstyle == "mix":
+            rstyle = REVEAL_STYLES[i % (len(REVEAL_STYLES) - 1)]
         rp = t - rs
         opts, correct_id = self._choices(q)
         mascot = seg.get("stickman") and "grid" not in data
-        for j, o in enumerate(opts):
+        for j, o in enumerate(() if "word" in data else opts):
             cx, cy, cw, ch = L["cards"][j]
             start = es + ed * 0.35 + j * 0.12
             cp = (t - start) / 0.45
@@ -453,28 +553,59 @@ class QuizComposer:
             is_correct = o["id"] == correct_id
             if revealed and is_correct and data["cards"][j]["correct"] is not None:
                 img = data["cards"][j]["correct"]
-                rstyle = self.settings["reveal_style"]
                 pop = 1 + 0.07 * math.sin(math.pi * clamp(rp / 0.45))
                 if rstyle == "pulse":
                     scale *= pop + 0.035 * abs(math.sin(rp * 4.5))
+                elif rstyle == "flip":
+                    fp = clamp(rp / 0.4)
+                    face = data["cards"][j]["normal"] if fp < 0.5 else img
+                    img = face.resize((max(1, int(face.width * max(0.04, abs(math.cos(math.pi * fp))))), face.height), Image.BILINEAR) if fp < 1 else img
+                elif rstyle == "bounce":
+                    scale *= 1 + 0.16 * math.exp(-rp * 2.5) * abs(math.sin(rp * 9))
+                elif rstyle == "wiggle":
+                    ox += math.sin(rp * 24) * math.exp(-rp * 2.2) * cw * 0.05
+                    scale *= pop
+                elif rstyle == "spotlight":
+                    scale *= 1 + 0.12 * ease_out(rp / 0.4)
                 else:
                     scale *= pop
-                if rstyle == "glow":
+                if rstyle in ("glow", "spotlight", "celebrate"):
                     glow = self._glow(i, j, img)
                     self._put(frame, glow, cx + ox, cy + oy, alpha * (0.6 + 0.4 * math.sin(rp * 4) ** 2), scale)
                 self._put(frame, img, cx + ox, cy + oy, alpha, scale)
                 if mascot:
                     self._border(frame, cx + ox, cy + oy, cw * scale, ch * scale, alpha * ease_out(rp / 0.25))
-                if rstyle == "confetti" and rp < 1.8:
+                if rstyle in ("confetti", "celebrate") and rp < 1.8:
                     self._confetti(frame, cx + ox + dx, cy + oy, cw, ch, rp, i * 10 + j)
-                if rstyle == "stamp":
+                if rstyle in ("stamp", "celebrate"):
                     sp = clamp(rp / 0.35)
                     stamp = self._stamp(int(ch * 0.9))
                     self._put(frame, stamp, cx + cw / 2 - ch * 0.35, cy - ch * 0.3, clamp(sp * 2), 2.2 - 1.2 * ease_out(sp))
                 continue
-            if revealed and not is_correct and self.settings["dim_incorrect"]:
-                alpha *= 1 - 0.65 * ease_out(rp / 0.3)
+            if revealed and not is_correct and (self.settings["dim_incorrect"] or rstyle == "spotlight"):
+                alpha *= 1 - (0.8 if rstyle == "spotlight" else 0.65) * ease_out(rp / 0.3)
             self._put(frame, img, cx + ox, cy + oy, alpha, scale)
+
+        if "word" in data:
+            m = 0
+            for n, (tx, ty, img, solved) in enumerate(data["word"]):
+                cp = (t - es - ed * 0.3 - n * 0.07) / 0.4
+                if cp <= 0:
+                    continue
+                a, sc = clamp(cp * 3), max(0.05, ease_back(cp))
+                if revealed and solved is not None:
+                    fp = (rp - m * 0.14) / 0.3
+                    m += 1
+                    if fp > 0:
+                        flip = abs(math.cos(math.pi * clamp(fp)))
+                        face = img if fp < 0.5 else solved
+                        sq = face.resize((face.width, max(1, int(face.height * max(0.06, flip)))), Image.BILINEAR) if flip < 0.995 else face
+                        self._put(frame, sq, tx + enter_dx, ty, a, sc * (1 + 0.12 * math.sin(math.pi * clamp((fp - 0.5) * 2)) if fp > 0.5 else sc))
+                        if rstyle in ("confetti", "celebrate") and m == 1 and rp < 1.8:
+                            ox0, oy0, ox1, oy1 = L["options"]
+                            self._confetti(frame, (ox0 + ox1) / 2 + dx, (oy0 + oy1) / 2, ox1 - ox0, oy1 - oy0, rp, i * 10)
+                        continue
+                self._put(frame, img, tx + enter_dx, ty, a, sc)
 
         if "grid" in data:
             gx0, gy0, gx1, gy1 = L["options"]
@@ -523,18 +654,85 @@ class QuizComposer:
             self._put(frame, panel, cx, stack["panel_y"] + slide, xp2)
             if stack["fig"] and stack["beside"]:
                 self._explainer(frame, stack, t - ex[0], panel, slide, xp2, L["safe"])
+        if i == 0 and self.hook:
+            self._hook(frame, t - es, P["countdown"][0] - es, L["header"], dx, ga)
 
-    def _stack(self, L: Dict[str, Any], badge: Image.Image, panel: Image.Image, pic: Optional[Image.Image]) -> Dict[str, Any]:
+    def _hook_scene(self, frame: Image.Image, seg: Dict[str, Any], t: float):
+        s, portrait = self.ctx.s, self.ctx.portrait
+        p, dur = t - seg["start"], seg["end"] - seg["start"]
+        out = 1 - ease_in(clamp((p - dur + 0.3) / 0.3))
+        sx0, sy0, sx1, sy1 = compute_layout(self.w, self.h, 1, False, safe_area=self.settings["safe_area"])["safe"]
+        bw, bh = sx1 - sx0, sy1 - sy0
+        if "hook_scene" not in self._cache:
+            head, sub = self.hook_long
+            font = self.tpl.display if self.tpl.display in FONT_FILES else "anton"
+            idx = teaser_index(self.quiz)
+
+            def paint_head(img, d, W, H, k):
+                sh = 14 * s * k
+                d.rounded_rectangle((sh, sh, W - 1, H - 1), radius=H * 0.16, fill=(0, 0, 0, 130))
+                d.rounded_rectangle((0, 0, W - 1 - sh, H - 1 - sh), radius=H * 0.16, fill=(255, 214, 0, 255), outline=(20, 20, 20, 255), width=max(1, int(8 * s * k)))
+                draw_text(d, (H * 0.12, H * 0.08, W - sh - H * 0.12, H - sh - H * 0.08), head, font, H * 0.4, H * 0.12, (20, 20, 20))
+
+            def paint_card(img, d, W, H, k):
+                d.rounded_rectangle((0, 0, W - 1, H - 1), radius=30 * s * k, fill=(14, 14, 24, 235), outline=(255, 255, 255, 255), width=max(1, int(5 * s * k)))
+                label = f"CAN YOU SOLVE #{idx + 1}?"
+                f = load_font(FONT_FILES["poppins_black"], int(H * 0.13))
+                lw = f.getlength(label) / 2 + H * 0.12
+                d.rounded_rectangle((W / 2 - lw, H * 0.06, W / 2 + lw, H * 0.25), radius=H * 0.08, fill=(235, 28, 36, 255))
+                d.text((W / 2, H * 0.155), label, font=f, fill=(255, 255, 255), anchor="mm")
+                draw_text(d, (H * 0.15, H * 0.3, W - H * 0.15, H * 0.94), str(self.questions[idx].get("question") or ""), "poppins_black", H * 0.26, H * 0.08, (255, 255, 255))
+
+            def paint_sub(img, d, W, H, k):
+                draw_text(d, (0, 0, W, H), sub, "poppins_black", H * 0.55, H * 0.18, (255, 255, 255), stroke=max(1, int(6 * s * k)), stroke_fill=(0, 0, 0))
+            hw, hh = int(bw * (0.96 if portrait else 0.78)), int(bh * (0.24 if portrait else 0.3))
+            cw, ch = int(bw * (0.9 if portrait else 0.6)), int(bh * (0.24 if portrait else 0.3))
+            self._cache["hook_scene"] = (supersample(hw, hh, paint_head).rotate(2.5, resample=Image.BICUBIC, expand=True),
+                                         supersample(cw, ch, paint_card), supersample(int(bw * 0.92), int(bh * 0.13), paint_sub) if sub else None)
+        head, card, sub = self._cache["hook_scene"]
+        ImageDraw.Draw(frame, "RGBA").rectangle((0, 0, self.w, self.h), fill=(0, 0, 0, int(70 * out)))
+        cx = (sx0 + sx1) / 2
+        pop = ease_back(clamp(p / 0.4)) * (1 + 0.025 * math.sin(p * 6))
+        self._put(frame, head, cx, sy0 + bh * (0.2 if portrait else 0.19), clamp(p / 0.2) * out, max(0.05, pop))
+        cp = clamp((p - 0.5) / 0.45)
+        self._put(frame, card, cx, sy0 + bh * (0.52 if portrait else 0.57) + (1 - ease_out(cp)) * 80 * s, cp * out)
+        if sub is not None:
+            sp = clamp((p - 0.9) / 0.4)
+            self._put(frame, sub, cx, sy0 + bh * (0.78 if portrait else 0.88), sp * out, 0.9 + 0.1 * ease_back(sp))
+
+    def _hook(self, frame: Image.Image, t: float, until: float, header, dx: float, ga: float):
+        t -= 0.15
+        if t <= 0 or t > until + 0.35:
+            return
+        s = self.ctx.s
+        x0, y0, x1, y1 = header
+        key = ("hook", self.hook)
+        if key not in self._cache:
+            w, h = int((x1 - x0) * 0.94), int(124 * s)
+
+            def paint(img, d, W, H, k):
+                sh = 10 * s * k
+                d.rounded_rectangle((sh, sh, W - 1, H - 1), radius=H * 0.22, fill=(0, 0, 0, 120))
+                d.rounded_rectangle((0, 0, W - 1 - sh, H - 1 - sh), radius=H * 0.22, fill=(255, 214, 0, 255), outline=(20, 20, 20, 255), width=max(1, int(6 * s * k)))
+                draw_text(d, (H * 0.25, H * 0.1, W - sh - H * 0.25, H - sh - H * 0.1), self.hook, self.tpl.display if self.tpl.display in FONT_FILES else "anton", H * 0.46, H * 0.2, (20, 20, 20))
+            self._cache[key] = supersample(w, h, paint).rotate(-3, resample=Image.BICUBIC, expand=True)
+        img = self._cache[key]
+        pop = ease_back(clamp(t / 0.35))
+        wobble = 1 + 0.03 * math.sin(t * 7) * (1 - clamp((t - 0.35) / 1.2))
+        out = 1 - ease_in(clamp((t - until) / 0.35))
+        self._put(frame, img, (x0 + x1) / 2 + dx, (y0 + y1) / 2 + 4 * s, clamp(t / 0.15) * out * ga, max(0.05, pop * wobble * (0.6 + 0.4 * out)))
+
+    def _stack(self, L: Dict[str, Any], badge: Image.Image, panel: Image.Image, pic: Optional[Image.Image], index: int = 0) -> Dict[str, Any]:
         sx0, sy0, sx1, sy1 = L["safe"]
         s, sh = self.ctx.s, sy1 - sy0
         gap = 48 * s
-        st = self.settings["stickman"]
+        st = stickman.pick(self.settings["stickman"], index)
         mode = st["explain"] if st["explain"] in stickman.EXPLAIN_MODES else ""
         used = badge.height + gap + panel.height
         H, beside, col = 0.0, False, 0.0
         if mode and not L["portrait"] and mode != "hold":
             H = min(0.5 * sh, 380 * s, (sx1 - sx0 - panel.width) / 1.05, used * 0.92)
-            bw = self._host_bubble(H).width if st["explain_bubble"] != "none" and H > 0 else 0
+            bw = self._host_bubble(st, H).width if st["explain_bubble"] != "none" and H > 0 else 0
             if panel.width + bw + 10 * s > sx1 - sx0:
                 H = 0.0
             beside = H >= 90 * s
@@ -552,7 +750,7 @@ class QuizComposer:
                 used += img.height + gap
         shift = (col / 2 if st["explain_side"] == "left" else -col / 2) if beside else 0.0
         top = sy0 + (sh - used) / 2
-        out = {"fig": mode if H else "", "H": H, "beside": beside, "col": col if beside else 0.0, "pic": img, "cx": (sx0 + sx1) / 2 + shift}
+        out = {"st": st, "fig": mode if H else "", "H": H, "beside": beside, "col": col if beside else 0.0, "pic": img, "cx": (sx0 + sx1) / 2 + shift}
         if img is not None:
             out["pic_y"] = top + img.height / 2
             top += img.height + gap
@@ -562,15 +760,14 @@ class QuizComposer:
         out["panel_bottom"] = top + panel.height
         return out
 
-    def _host_bubble(self, H: float, facing: int = 1, side: bool = False) -> Image.Image:
-        st = self.settings["stickman"]
+    def _host_bubble(self, st: Dict[str, Any], H: float, facing: int = 1, side: bool = False) -> Image.Image:
         key = ("exb", st["explain_bubble"], int(H), facing, st["character"], side)
         if key not in self._cache:
             self._cache[key] = stickman.bubble(st["explain_bubble"], 0.26 * H, 1, facing, 1.8 * H, character=st["character"], side=side)
         return self._cache[key]
 
     def _explainer(self, frame: Image.Image, stack: Dict[str, Any], since: float, panel: Image.Image, slide: float, alpha: float, safe):
-        st = self.settings["stickman"]
+        st = stack["st"]
         H, mode = stack["H"], stack["fig"]
         px0 = stack["cx"] - panel.width / 2
         box = (px0, stack["panel_bottom"] + slide - panel.height, px0 + panel.width, stack["panel_bottom"] + slide)
@@ -587,7 +784,7 @@ class QuizComposer:
         text = st["explain_bubble"]
         if text == "none" or since < 0.6:
             return
-        bub = self._host_bubble(H, place["tail"], place["side"])
+        bub = self._host_bubble(st, H, place["tail"], place["side"])
         bx, by = stickman.bubble_spot(place, x, H, bub.size)
         bx = min(safe[2] - bub.width / 2, max(safe[0] + bub.width / 2, bx))
         by = max(safe[1] + bub.height / 2, by)
@@ -610,7 +807,7 @@ class QuizComposer:
                                                        radius=min(hh, 34 * self.ctx.s) + pad, outline=GREEN + (a,), width=width)
 
     def _stickman(self, frame: Image.Image, seg: Dict[str, Any], t: float, L: Dict[str, Any], cj: int):
-        st = self.settings["stickman"]
+        st = stickman.pick(self.settings["stickman"], seg["index"])
         P = seg["phases"]
         b = stickman.beats(P, st, self.settings["countdown_style"])
         state = stickman.state_at(t, b, st)

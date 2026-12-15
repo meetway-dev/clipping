@@ -23,10 +23,14 @@ def on(**extra):
 def test_settings_default_off_and_validated():
     assert normalize_settings({})["stickman"]["enabled"] is False
     st = sm.normalize({"enabled": 1, "gesture": "dab", "phrase1": "<b>hi</b>", "phrase2": "mix", "duration": 99})
-    assert st["enabled"] is True and st["gesture"] == "pointing" and st["phrase1"] == "THIS ONE!"
+    assert st["enabled"] is True and st["gesture"] == "mix" and st["phrase1"] == "mix"
     assert st["phrase2"] == "mix" and st["duration"] == sm.DURATION[1]
     assert sm.normalize({"duration": "nan"})["duration"] == sm.DEFAULTS["duration"]
     assert {sm.praise(st, i) for i in range(5)} == set(sm.PRAISE_MIX)
+    picks = [sm.pick(sm.normalize({}), i) for i in range(4)]
+    assert all(p[k] != q[k] for p, q in zip(picks, picks[1:]) for k in sm.MIX)
+    assert sm.pick(sm.normalize({"gesture": "presenting", "character": "robot"}), 3)["character"] == "robot"
+    assert sm.normalize({"character": "evil"})["character"] == "mix"
 
 
 @pytest.mark.parametrize("facing", [1, -1])
@@ -51,7 +55,7 @@ def test_aim_follows_the_answer_and_mirrors():
 
 def test_sequence_states_and_bubbles():
     P = build_timeline(quiz(), normalize_settings({"stickman": on()}))["segments"][1]["phases"]
-    st = sm.normalize(on())
+    st = sm.pick(sm.normalize(on()), 0)
     b = sm.beats(P, st)
     cs, rs = P["countdown"][0], P["reveal"][0]
     assert sm.state_at(cs - 0.1, b, st) is None
@@ -117,7 +121,7 @@ def test_audio_pops_only_when_enabled():
 
 
 def test_characters_validate_and_look_different():
-    assert sm.normalize({})["character"] == "classic" and sm.normalize({"character": "evil"})["character"] == "classic"
+    assert sm.normalize({})["character"] == "mix" and sm.normalize({"character": "evil"})["character"] == "mix"
     base = sm.pose_params("pointing", 0.4, 30)
     looks = {name: sm.draw(sm.styled(base, name, 0.4), 200, 1).tobytes() for name in sm.CHARACTERS}
     assert len(set(looks.values())) == len(sm.CHARACTERS)
@@ -167,10 +171,10 @@ def test_ninja_flips_and_robot_moves_in_steps():
 @pytest.mark.parametrize("mode", list(sm.EXPLAIN_MODES))
 @pytest.mark.parametrize("fmt", ["9:16", "16:9"])
 def test_explainer_stickman_is_opt_in(mode, fmt):
-    assert normalize_settings({})["stickman"]["explain"] == "off"
+    assert normalize_settings({})["stickman"]["explain"] == "mix"
     st = sm.normalize({"explain": "dance", "explain_side": "up", "explain_bubble": "<b>"})
-    assert (st["explain"], st["explain_side"], st["explain_bubble"]) == ("off", "left", sm.DEFAULTS["explain_bubble"])
-    base = {"format": fmt, "resolution": 720, "template": "game_show"}
+    assert (st["explain"], st["explain_side"], st["explain_bubble"]) == ("mix", "mix", sm.DEFAULTS["explain_bubble"])
+    base = {"format": fmt, "resolution": 720, "template": "game_show", "stickman": {"explain": "off"}}
     plain = QuizComposer(quiz(), base)
     shown = QuizComposer(quiz(), dict(base, stickman={"explain": mode, "explain_side": "right"}))
     ex = plain.timeline["segments"][1]["phases"]["explanation"]

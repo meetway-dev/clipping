@@ -82,9 +82,11 @@ CHARACTERS.update({
              "mask": (30, 70, 200), "emblem": (255, 212, 0), "think": "hero", "color": (30, 70, 200), "energy": 1.3, "wobble": 0.0,
              "jitter": 0.0, "faces": {"think": "smirk", "smile": "grin"}},
 })
-DEFAULTS = {"enabled": False, "character": "classic", "gesture": "pointing", "celebration": "celebrating", "phrase1": "THIS ONE!",
-            "phrase2": "YES! THAT'S CORRECT!", "think": True, "sfx": True, "duration": 3.5, "explain": "off",
-            "explain_side": "left", "explain_bubble": "HERE'S WHY!"}
+MIX = {"character": tuple(CHARACTERS), "explain": tuple(EXPLAIN_MODES), "gesture": GESTURES, "celebration": CELEBRATIONS, "phrase1": ("THIS ONE!", "THAT'S THE ANSWER!"), "phrase2": PRAISE_MIX,
+       "explain_side": EXPLAIN_SIDES, "explain_bubble": EXPLAIN_BUBBLES[1:]}
+DEFAULTS = {"enabled": False, "character": "mix", "gesture": "mix", "celebration": "mix", "phrase1": "mix",
+            "phrase2": "mix", "think": True, "sfx": True, "duration": 3.5, "explain": "mix",
+            "explain_side": "mix", "explain_bubble": "mix"}
 DURATION = (2.0, 8.0)
 
 CANVAS = (124, 140)
@@ -99,19 +101,10 @@ def normalize(raw: Any) -> Dict[str, Any]:
         st.update({k: raw[k] for k in DEFAULTS if k in raw})
     for flag in ("enabled", "think", "sfx"):
         st[flag] = bool(st[flag])
-    if st["character"] not in CHARACTERS:
-        st["character"] = DEFAULTS["character"]
-    if st["gesture"] not in GESTURES:
-        st["gesture"] = DEFAULTS["gesture"]
-    if st["celebration"] not in CELEBRATIONS:
-        st["celebration"] = DEFAULTS["celebration"]
-    if st["phrase1"] not in PHRASES:
-        st["phrase1"] = DEFAULTS["phrase1"]
-    for key, allowed in (("explain", EXPLAIN), ("explain_side", EXPLAIN_SIDES), ("explain_bubble", EXPLAIN_BUBBLES)):
-        if st[key] not in allowed:
+    for key, allowed in (("character", CHARACTERS), ("gesture", GESTURES), ("celebration", CELEBRATIONS), ("phrase1", PHRASES), ("phrase2", PHRASES),
+                         ("explain", EXPLAIN), ("explain_side", EXPLAIN_SIDES), ("explain_bubble", EXPLAIN_BUBBLES)):
+        if st[key] not in allowed and not (key in MIX and st[key] == "mix"):
             st[key] = DEFAULTS[key]
-    if st["phrase2"] not in PHRASES + ("mix",):
-        st["phrase2"] = DEFAULTS["phrase2"]
     try:
         d = float(st["duration"])
     except (TypeError, ValueError):
@@ -122,6 +115,10 @@ def normalize(raw: Any) -> Dict[str, Any]:
 
 def praise(st: Dict[str, Any], index: int) -> str:
     return PRAISE_MIX[index % len(PRAISE_MIX)] if st["phrase2"] == "mix" else st["phrase2"]
+
+
+def pick(st: Dict[str, Any], index: int) -> Dict[str, Any]:
+    return {**st, **{k: pool[index % len(pool)] for k, pool in MIX.items() if st.get(k) == "mix"}}
 
 
 def thinks(st: Dict[str, Any], countdown_style: str) -> bool:
@@ -805,8 +802,8 @@ def pop(since: float) -> Tuple[float, float]:
 
 @lru_cache(maxsize=64)
 def preview(character: str, gesture: str, celebration: str, phrase1: str, phrase2: str, still: bool = False) -> bytes:
-    st = normalize({"enabled": True, "character": character, "gesture": gesture, "celebration": celebration,
-                    "phrase1": phrase1, "phrase2": phrase2})
+    st = pick(normalize({"enabled": True, "character": character, "gesture": gesture, "celebration": celebration,
+                         "phrase1": phrase1, "phrase2": phrase2}), 0)
     b = beats({"countdown": (0.0, 1.8), "reveal": (1.8, 5.6)}, st)
     W, H, size = 320, 240, 150.0
     feet = (92.0, 222.0)

@@ -30,7 +30,7 @@ def test_metadata_title_tags_and_chapters():
 
 
 def test_srt_follows_voice_events():
-    s = normalize_settings({"voice": {"enabled": True}})
+    s = normalize_settings({"voice": {"enabled": True}, "hook": False})
     q = quiz(1)
     lines = narration_lines(q, s)
     durs = {k: 2.0 for k in lines}
@@ -74,3 +74,14 @@ def test_quiz_doc_lists_every_question_answer_and_skips_empty_fields():
     for part in ("1. Which planet is red?", "   A) Mars", "Answer: A) Mars", "Why: Iron oxide.", "Answer: The Sun", "Answer: Row 2, Column 3", "Visual style: Neon Trivia"):
         assert part in doc
     assert "QuizVerse" in quiz_doc(qz, normalize_settings({}), {"duration": 30})
+
+
+def test_each_short_gets_its_own_title_and_questions():
+    s = normalize_settings({"split": "multiple", "shorts_size": 2})
+    a = {"title": "GK", "questions": [dict(Q), {**Q, "question": "Biggest ocean?"}]}
+    b = {"title": "GK", "questions": [{**Q, "question": "Fastest animal?"}]}
+    ma, mb = metadata(a, s, build_timeline(a, s)), metadata(b, s, build_timeline(b, s))
+    assert ma["title"].startswith("Which planet is red? +1 More") and mb["title"] == "Fastest animal? 🤔"
+    assert "Q2: Biggest ocean?" in ma["description"] and "Biggest ocean?" not in mb["description"]
+    doc = quiz_doc(b, s, {"duration": 20, "metadata": mb})
+    assert "Fastest animal?" in doc and "Answer: A) Mars" in doc

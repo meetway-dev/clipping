@@ -51,7 +51,7 @@ def test_parse_save_reopen_edit_delete(client):
     assert reopened["quiz"]["stats"]["valid"] == 2
 
     tl = client.post(f"/api/quiz/projects/{qid}/timeline", json={}).json()
-    assert tl["width"] == 1080 and [s["kind"] for s in tl["timeline"]["segments"]] == ["intro", "question", "question", "outro"]
+    assert tl["width"] == 1080 and [s["kind"] for s in tl["timeline"]["segments"]] == ["hook", "intro", "question", "question", "outro"]
     frame = client.post(f"/api/quiz/projects/{qid}/frame", json={"t": 5.0, "width": 270})
     assert frame.status_code == 200 and Image.open(io.BytesIO(frame.content)).size == (270, 480)
 
@@ -72,9 +72,22 @@ def test_asset_upload_validated(client):
     assert client.get("/api/quiz/projects/../video").status_code == 404
 
 
+def test_duplicate_copies_quiz_and_assets(client):
+    quiz = _parse(client)
+    qid = client.post("/api/quiz/projects", json={"title": "Space", "raw_input": SAMPLE, "quiz": quiz, "settings": {"template": "neon"}}).json()["id"]
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 20), "red").save(buf, format="PNG")
+    name = client.post(f"/api/quiz/projects/{qid}/assets", files={"file": ("a.png", buf.getvalue(), "image/png")}).json()["name"]
+    dup = client.post(f"/api/quiz/projects/{qid}/duplicate").json()
+    assert dup["id"] != qid and dup["title"] == "Space (copy)" and dup["exports"] == []
+    assert len(dup["quiz"]["questions"]) == 2 and dup["settings"]["template"] == "neon"
+    assert client.get(f"/api/quiz/projects/{dup['id']}/assets/{name}").status_code == 200
+    assert client.post("/api/quiz/projects/nope/duplicate").status_code == 404
+
+
 def test_options_and_thumbnails(client):
     opts = client.get("/api/quiz/options").json()
-    assert len(opts["templates"]) == 24 and opts["defaults"]["template"] == "notebook" and opts["defaults"]["timing"]["countdown"] == 8
+    assert len(opts["templates"]) == 44 and opts["defaults"]["template"] == "notebook" and opts["defaults"]["timing"]["countdown"] == 8
     r = client.get("/api/quiz/templates/cartoon/thumb")
     assert r.status_code == 200 and Image.open(io.BytesIO(r.content)).size == (270, 480)
 

@@ -15,6 +15,9 @@ FONT_FILES = {
     "archivo": str(FONTS_DIR / "ArchivoBlack-Regular.ttf"),
     "poppins_black": str(FONTS_DIR / "Poppins-Black.ttf"),
     "poppins_xb": str(FONTS_DIR / "Poppins-ExtraBold.ttf"),
+    "luckiest": str(FONTS_DIR / "LuckiestGuy-Regular.ttf"),
+    "bangers": str(FONTS_DIR / "Bangers-Regular.ttf"),
+    "lilita": str(FONTS_DIR / "LilitaOne-Regular.ttf"),
     "segoe_b": SYSTEM_FONTS + "segoeuib.ttf",
     "segoe_sb": SYSTEM_FONTS + "seguisb.ttf",
     "georgia_b": SYSTEM_FONTS + "georgiab.ttf",
@@ -1337,9 +1340,9 @@ class Cartoon(Template):
         for i in range(16):
             a0 = math.radians(rot + i * 22.5)
             a1 = math.radians(rot + i * 22.5 + 11)
-            d.polygon([(cx, cy), (cx + math.cos(a0) * R, cy + math.sin(a0) * R), (cx + math.cos(a1) * R, cy + math.sin(a1) * R)], fill=(255, 255, 255, 34))
-        for i, (x, y, z, vx, ph) in enumerate(particles(31, 12)):
-            px = x * ctx.w
+            d.polygon([(cx, cy), (cx + math.cos(a0) * R, cy + math.sin(a0) * R), (cx + math.cos(a1) * R, cy + math.sin(a1) * R)], fill=(255, 255, 255, 20))
+        for i, (x, y, z, vx, ph) in enumerate(particles(31, 6)):
+            px = (0.04 + 0.08 * x if i % 2 else 0.88 + 0.08 * x) * ctx.w
             py = y * ctx.h + abs(math.sin(t * (1.5 + z) + ph * 6)) * -40 * ctx.s
             r = (18 + 26 * z) * ctx.s
             col = self.option_colors[i % len(self.option_colors)] + (230,)
@@ -1384,7 +1387,7 @@ class Cartoon(Template):
             d.rounded_rectangle((off, off, W - 1, H - 1 - tail), radius=48 * ctx.s * k, fill=(0, 0, 0, 255))
             d.rounded_rectangle((0, 0, W - 1 - off, H - 1 - tail - off), radius=48 * ctx.s * k, fill=(255, 255, 255, 255), outline=(0, 0, 0, 255), width=int(6 * ctx.s * k))
             d.polygon([(W * 0.42, H - tail - off - 4 * k), (W * 0.5, H - 1), (W * 0.54, H - tail - off - 4 * k)], fill=(255, 255, 255, 255), outline=(0, 0, 0, 255))
-            draw_text(d, (44 * ctx.s * k, 30 * ctx.s * k, W - 54 * ctx.s * k, H - tail - 40 * ctx.s * k), text, self.text_font, 84 * ctx.s * k, 26 * ctx.s * k, (20, 20, 20))
+            draw_text(d, (36 * ctx.s * k, 24 * ctx.s * k, W - 48 * ctx.s * k, H - tail - 30 * ctx.s * k), text, self.text_font, 96 * ctx.s * k, 30 * ctx.s * k, (20, 20, 20), spacing=1.08)
         return supersample(w, h, paint)
 
     def title_card(self, ctx, w, h, title, subtitle, chip):
@@ -1722,7 +1725,7 @@ class Aurora(Template):
     def card(self, ctx, w, h, label, text, state, index, image=None):
         good = state == "correct"
         def paint(img, d, W, H, k):
-            d.rounded_rectangle((0, 0, W - 1, H - 1), radius=H * 0.3, fill=(34, 197, 94, 150) if good else (255, 255, 255, 34), outline=(187, 247, 208, 255) if good else (255, 255, 255, 110), width=int(2.5 * ctx.s * k))
+            d.rounded_rectangle((0, 0, W - 1, H - 1), radius=H * 0.3, fill=(34, 197, 94, 230) if good else (12, 14, 40, 170), outline=(187, 247, 208, 255) if good else (255, 255, 255, 140), width=int(2.5 * ctx.s * k))
             d.line((H * 0.4, 3 * k, W - H * 0.4, 3 * k), fill=(255, 255, 255, 90), width=int(2 * k))
             r = H * 0.3
             d.ellipse((H * 0.5 - r, H / 2 - r, H * 0.5 + r, H / 2 + r), fill=(255, 255, 255, 230 if good else 60))
@@ -1736,7 +1739,7 @@ class Aurora(Template):
 
     def question_panel(self, ctx, w, h, text):
         def paint(img, d, W, H, k):
-            d.rounded_rectangle((0, 0, W - 1, H - 1), radius=44 * ctx.s * k, fill=(255, 255, 255, 30), outline=(255, 255, 255, 100), width=int(2.5 * ctx.s * k))
+            d.rounded_rectangle((0, 0, W - 1, H - 1), radius=44 * ctx.s * k, fill=(12, 14, 40, 165), outline=(255, 255, 255, 140), width=int(2.5 * ctx.s * k))
             draw_text(d, (44 * ctx.s * k, 30 * ctx.s * k, W - 44 * ctx.s * k, H - 30 * ctx.s * k), text, self.text_font, 86 * ctx.s * k, 26 * ctx.s * k, (255, 255, 255))
         return supersample(w, h, paint)
 
@@ -1817,7 +1820,7 @@ class Synthwave(Template):
     muted = (251, 207, 232)
 
     def _hz(self, ctx):
-        return int(ctx.h * 0.62)
+        return int(ctx.h * 0.84)
 
     def background(self, ctx):
         hz = self._hz(ctx)
@@ -1830,7 +1833,7 @@ class Synthwave(Template):
         for i in range(7):
             y = int(r * (1.0 + i * 0.14))
             md.rectangle((0, y, 2 * r, y + max(1, int(r * 0.02 * (i + 1)))), fill=0)
-        img.paste(sun, (ctx.w // 2 - r, hz - int(r * 1.25)), mask)
+        img.paste(sun.crop((0, 0, 2 * r, r)), (ctx.w // 2 - r, hz - r), mask.crop((0, 0, 2 * r, r)))
         d = ImageDraw.Draw(img, "RGBA")
         d.rectangle((0, hz, ctx.w, ctx.h), fill=(18, 4, 40))
         for i in range(-14, 15):
@@ -1849,7 +1852,7 @@ class Synthwave(Template):
     def card(self, ctx, w, h, label, text, state, index, image=None):
         good = state == "correct"
         def paint(img, d, W, H, k):
-            d.rounded_rectangle((0, 0, W - 1, H - 1), radius=H * 0.18, fill=(34, 197, 94, 220) if good else (24, 6, 58, 215),
+            d.rounded_rectangle((0, 0, W - 1, H - 1), radius=H * 0.18, fill=(34, 197, 94, 240) if good else (24, 6, 58, 245),
                                 outline=((187, 247, 208) if good else self.accent) + (255,), width=int(4 * ctx.s * k))
             d.line((H * 0.2, H - 6 * ctx.s * k, W - H * 0.2, H - 6 * ctx.s * k), fill=self.accent2 + (200,), width=int(3 * ctx.s * k))
             d.text((H * 0.5, H / 2), label, font=load_font(FONT_FILES[self.display], int(H * 0.42)), fill=(255, 255, 255) if good else self.accent2, anchor="mm")
@@ -1891,12 +1894,12 @@ class Comic(Template):
         for i in range(24):
             a0, a1 = i * math.tau / 24, (i + 0.5) * math.tau / 24
             ln = max(ctx.w, ctx.h)
-            d.polygon([(cx, cy), (cx + math.cos(a0) * ln, cy + math.sin(a0) * ln), (cx + math.cos(a1) * ln, cy + math.sin(a1) * ln)], fill=(255, 240, 120, 120))
+            d.polygon([(cx, cy), (cx + math.cos(a0) * ln, cy + math.sin(a0) * ln), (cx + math.cos(a1) * ln, cy + math.sin(a1) * ln)], fill=(255, 240, 120, 70))
         gap = max(6, int(28 * ctx.s))
         for gy in range(0, ctx.h + gap, gap):
             for gx in range((gy // gap % 2) * gap // 2, ctx.w + gap, gap):
                 r = gap * 0.18 * (0.4 + 0.6 * math.hypot(gx - cx, gy - cy) / max(ctx.w, ctx.h))
-                d.ellipse((gx - r, gy - r, gx + r, gy + r), fill=(230, 90, 20, 110))
+                d.ellipse((gx - r, gy - r, gx + r, gy + r), fill=(230, 90, 20, 55))
         return img
 
     def animate(self, frame, ctx, t):
@@ -2027,7 +2030,7 @@ class Space(Template):
         for x, y, z, vx, ph in particles(31, 160):
             r = 1.6 * ctx.s * z
             d.ellipse((x * ctx.w - r, y * ctx.h - r, x * ctx.w + r, y * ctx.h + r), fill=(255, 255, 255, int(60 + 120 * z)))
-        cx, cy, r = ctx.w * 0.85, ctx.h * 0.86, ctx.w * 0.26
+        cx, cy, r = ctx.w * 0.92, ctx.h * 0.97, ctx.w * 0.17
         d.ellipse((cx - r * 1.9, cy - r * 0.45, cx + r * 1.9, cy + r * 0.45), outline=(196, 181, 253, 150), width=max(1, int(8 * ctx.s)))
         planet = vertical_gradient(int(2 * r), int(2 * r), (167, 139, 250), (49, 46, 129))
         mask = Image.new("L", planet.size, 0)
@@ -2273,12 +2276,12 @@ class Candy(Template):
     countdown = "bubble"
     header_style = "pill"
     card_entrance = "pop"
-    text_color = (88, 28, 135)
-    muted = (157, 92, 160)
+    text_color = (59, 7, 100)
+    muted = (112, 42, 140)
     accent = (236, 72, 153)
     accent2 = (139, 92, 246)
     timer_track = (88, 28, 135, 40)
-    option_colors = [(251, 207, 232), (186, 230, 253), (217, 249, 157), (254, 215, 170), (221, 214, 254), (167, 243, 208)]
+    option_colors = [(255, 255, 255), (255, 255, 255), (255, 255, 255), (255, 255, 255), (255, 255, 255), (255, 255, 255)]
 
     def background(self, ctx):
         return vertical_gradient(ctx.w, ctx.h, (255, 222, 238), (214, 244, 250))
@@ -2304,11 +2307,12 @@ class Candy(Template):
             sh = 8 * ctx.s * k
             hh = H - sh
             d.rounded_rectangle((0, sh, W, H), radius=hh * 0.5, fill=tuple(int(c * 0.82) for c in col) + (255,))
-            d.rounded_rectangle((0, 0, W, hh), radius=hh * 0.5, fill=col + (255,), outline=(255, 255, 255, 255), width=int(4 * ctx.s * k))
+            d.rounded_rectangle((0, 0, W, hh), radius=hh * 0.5, fill=col + (255,), outline=(236, 72, 153, 90) if not good else (255, 255, 255, 255), width=int(4 * ctx.s * k))
             d.rounded_rectangle((hh * 0.4, hh * 0.12, W - hh * 0.4, hh * 0.24), radius=hh * 0.06, fill=(255, 255, 255, 110))
             r = hh * 0.32
-            d.ellipse((hh * 0.5 - r, hh / 2 - r, hh * 0.5 + r, hh / 2 + r), fill=(255, 255, 255, 255))
-            d.text((hh * 0.5, hh / 2), label, font=load_font(FONT_FILES[self.display], int(r * 1.05)), fill=self.accent, anchor="mm")
+            chip = GREEN_DEEP if good else (self.accent, self.accent2, (14, 165, 233), (245, 158, 11), (16, 185, 129), (239, 68, 68))[index % 6]
+            d.ellipse((hh * 0.5 - r, hh / 2 - r, hh * 0.5 + r, hh / 2 + r), fill=chip + (255,))
+            d.text((hh * 0.5, hh / 2), label, font=load_font(FONT_FILES[self.display], int(r * 1.05)), fill=(255, 255, 255), anchor="mm")
             right = W - hh * 0.45
             if good:
                 draw_check(d, W - hh * 0.55, hh / 2, hh * 0.4, GREEN_DEEP, 7 * ctx.s * k)
@@ -2811,8 +2815,11 @@ TEMPLATE_GROUPS = {"game_show": "bold", "neon": "bold", "tv": "bold", "terminal"
                    "arcade": "bold", "synthwave": "bold", "space": "bold", "stadium": "bold", "newspaper": "clean", "luxury": "clean",
                    "blueprint": "clean", "comic": "playful", "ocean": "playful", "candy": "playful",
                    "scrapbook": "playful", "riso": "bold", "watercolor": "clean", "editorial": "clean"}
+from .clean_templates import CLEAN as _CLEAN
+TEMPLATES.update({t.id: t for t in _CLEAN})
+TEMPLATE_GROUPS.update({t.id: t.group for t in _CLEAN})
 COUNTDOWN_STYLES = ("template", "ring", "number", "bar", "digital", "segments", "bubble", "sketch", "terminal") + FUN_COUNTDOWNS
-REVEAL_STYLES = ("glow", "pulse", "stamp", "confetti")
+REVEAL_STYLES = ("glow", "pulse", "stamp", "confetti", "flip", "bounce", "wiggle", "spotlight", "celebrate", "mix")
 TRANSITION_STYLES = ("slide", "fade", "zoom")
 
 
@@ -2822,6 +2829,14 @@ def get_template(template_id: str) -> Template:
         tpl = load_template(template_id)
         if tpl is not None:
             return tpl
+    if str(template_id).startswith("mt_"):
+        from .mathtemplates import MATH_TEMPLATES
+        if template_id in MATH_TEMPLATES:
+            return MATH_TEMPLATES[template_id]
+    if str(template_id).startswith("wg_"):
+        from .wordtemplates import WORD_TEMPLATES
+        if template_id in WORD_TEMPLATES:
+            return WORD_TEMPLATES[template_id]
     if str(template_id).startswith("mz_"):
         from .riddles import RIDDLES
         if template_id in RIDDLES:

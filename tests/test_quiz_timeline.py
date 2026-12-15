@@ -26,15 +26,15 @@ def test_scene_order_and_explanation_skip():
     s = normalize_settings({})
     tl = build_timeline(QUIZ, s)
     kinds = [seg["kind"] for seg in tl["segments"]]
-    assert kinds == ["intro", "question", "question", "outro"]
-    q1, q2 = tl["segments"][1], tl["segments"][2]
+    assert kinds == ["hook", "intro", "question", "question", "outro"]
+    q1, q2 = tl["segments"][2], tl["segments"][3]
     assert q1["phases"]["explanation"] is not None and q2["phases"]["explanation"] is None
     assert q1["end"] == q2["start"]
     for seg in (q1, q2):
         spans = [v for v in seg["phases"].values() if v]
         assert all(a[1] == b[0] for a, b in zip(spans, spans[1:]))
         assert spans[0][0] == seg["start"] and spans[-1][1] == seg["end"]
-    expected = s["timing"]["intro"] + 2 * (1 + 2 + 8 + 3 + 0.7) + 4 + s["timing"]["outro"]
+    expected = 3.2 + s["timing"]["intro"] + 2 * (1 + 2 + 8 + 3 + 0.7) + 4 + s["timing"]["outro"]
     assert math.isclose(tl["duration"], expected, abs_tol=1e-3)
 
 
@@ -42,7 +42,7 @@ def test_timer_is_frame_accurate_at_any_fps():
     for fps in (24, 30, 60):
         s = normalize_settings({"fps": fps, "timing": {"countdown": 10}})
         tl = build_timeline(QUIZ, s)
-        seg = tl["segments"][1]
+        seg = next(s for s in tl["segments"] if s["kind"] == "question")
         cs, ce = seg["phases"]["countdown"]
         values = {}
         first = math.ceil(cs * fps - 1e-9)
@@ -60,8 +60,8 @@ def test_timer_is_frame_accurate_at_any_fps():
 def test_narration_extends_scenes_never_cuts():
     s = normalize_settings({"voice": {"enabled": True}})
     tl = build_timeline(QUIZ, s, {"q0": 9.0, "a0": 6.0, "e0": 8.0})
-    P = tl["segments"][1]["phases"]
-    assert P["countdown"][0] - tl["segments"][1]["start"] >= 9.0 + 0.15
+    P = next(s for s in tl["segments"] if s["kind"] == "question")["phases"]
+    assert P["countdown"][0] - next(s for s in tl["segments"] if s["kind"] == "question")["start"] >= 9.0 + 0.15
     assert P["reveal"][1] - P["reveal"][0] >= 6.0 + 0.25
     assert P["explanation"][1] - P["explanation"][0] >= 8.0 + 0.2
 
@@ -72,7 +72,7 @@ def test_audio_events_sync_with_timeline():
     assert lines["a0"] == "The answer is B. b." and "e1" not in lines
     tl = build_timeline(QUIZ, s, {k: 1.0 for k in lines})
     events = audio_events(tl, s, {k: None for k in lines})
-    seg = tl["segments"][1]
+    seg = next(s for s in tl["segments"] if s["kind"] == "question")
     ticks = [e for e in events if e[1].startswith("sfx:tick") and seg["start"] <= e[0] < seg["end"]]
     assert [round(e[0] - seg["phases"]["countdown"][0], 3) for e in ticks] == [0, 1, 2, 3, 4]
     assert [e[1] for e in ticks] == ["sfx:tick", "sfx:tick", "sfx:tick_urgent", "sfx:tick_urgent", "sfx:tick_urgent"]
@@ -107,7 +107,7 @@ def test_layout_fits_frame_for_all_formats():
 def test_composer_frames_and_reveal_state():
     s = {"format": "1:1", "resolution": 720, "template": "knowledge"}
     c = QuizComposer(QUIZ, s, size=(240, 240))
-    seg = c.timeline["segments"][1]
+    seg = next(s for s in c.timeline["segments"] if s["kind"] == "question")
     before = c.render_frame(seg["phases"]["reveal"][0] - 0.05)
     after = c.render_frame(seg["phases"]["reveal"][0] + 0.6)
     assert before.size == (240, 240) and before.mode == "RGB"
@@ -129,6 +129,17 @@ def test_every_template_and_style_renders_deterministically(tmp_path):
             assert a.size == (240, 240) and a.tobytes() == b.tobytes()
 
 
+def test_reveal_styles_render_distinct_and_mix_cycles(tmp_path):
+    from core.quiz.templates import REVEAL_STYLES
+    frames = {}
+    for style in REVEAL_STYLES:
+        c = QuizComposer(QUIZ, normalize_settings({"format": "1:1", "resolution": 720, "reveal_style": style, "dim_incorrect": False}), tmp_path, {}, (240, 240))
+        seg = [s for s in c.timeline["segments"] if s["kind"] == "question"][0]
+        frames[style] = c.render_frame(seg["phases"]["reveal"][0] + 0.15).tobytes()
+    assert frames["mix"] == frames[REVEAL_STYLES[0]]
+    assert len({frames[s] for s in REVEAL_STYLES if s != "mix"}) >= len(REVEAL_STYLES) - 2
+
+
 def test_split_swaps_default_copy_but_keeps_custom_text():
     one = normalize_settings({"split": "multiple"})
     assert one["outro_title"] == "DID YOU GET IT RIGHT?" and one["intro_subtitle"] == "Can you get this one right?"
@@ -140,7 +151,7 @@ def test_split_swaps_default_copy_but_keeps_custom_text():
 def test_ticks_follow_fractional_countdown():
     s = normalize_settings({"timing": {"countdown": 4.5}})
     tl = build_timeline(QUIZ, s)
-    seg = tl["segments"][1]
+    seg = next(s for s in tl["segments"] if s["kind"] == "question")
     cs, ce = seg["phases"]["countdown"]
     ticks = [round(e[0] - cs, 3) for e in audio_events(tl, s, {}) if e[1].startswith("sfx:tick") and seg["start"] <= e[0] < seg["end"]]
     assert ticks == [0, 0.5, 1.5, 2.5, 3.5]

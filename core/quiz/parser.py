@@ -21,6 +21,15 @@ INLINE_OPT_RE = re.compile(r"(?:^|\s{1,})[\(\[]?([A-F])\s*[\.\)\]]\s*")
 ANSWER_RE = re.compile(r"^\s*(?:correct\s*answer|right\s*answer|correct\s*option|answer\s*key|answer|ans|correct|key)\s*[:\-–=]\s*(.+)$", re.I)
 EXPLANATION_RE = re.compile(r"^\s*(?:explanation|explain|reason|why|note|fact)\s*[:\-–]\s*(.*)$", re.I)
 DIFFICULTY_RE = re.compile(r"^\s*(?:difficulty|level)\s*[:\-–]\s*(.+)$", re.I)
+COPY_KEYS = {
+    "intro title": "intro_title", "intro subtitle": "intro_subtitle", "intro subtext": "intro_subtitle", "intro text": "intro_subtitle",
+    "outro title": "outro_title", "outro subtitle": "outro_subtitle", "outro message": "outro_subtitle", "outro text": "outro_subtitle",
+    "outro cta": "outro_cta", "outro call to action": "outro_cta", "call to action": "outro_cta",
+    "thumbnail headline": "thumbnail.headline", "thumbnail title": "thumbnail.headline", "thumbnail text": "thumbnail.headline",
+    "thumbnail primary text": "thumbnail.headline", "thumbnail subline": "thumbnail.subline", "thumbnail subtext": "thumbnail.subline",
+    "thumbnail secondary text": "thumbnail.subline", "thumbnail badge": "thumbnail.badge",
+}
+COPY_RE = re.compile(r"^\s*(" + "|".join(sorted((k.replace(" ", r"\s*") for k in COPY_KEYS), key=len, reverse=True)) + r")\s*[:\-–]\s*(.+)$", re.I)
 CORRECT_MARK_RE = re.compile(r"\s*(?:\(correct\)|\[correct\]|✓|✔|✅|\*)\s*$", re.I)
 
 SYSTEM_PROMPT = (
@@ -99,6 +108,19 @@ def _classify(line: str) -> Tuple[str, Any]:
 
 def _new_block() -> Dict[str, Any]:
     return {"question": [], "options": [], "answer": None, "explanation": [], "difficulty": "", "marked": None, "lines": []}
+
+
+def extract_copy(text: str) -> Tuple[str, Dict[str, str]]:
+    copy: Dict[str, str] = {}
+    kept = []
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        m = COPY_RE.match(line)
+        if not m:
+            kept.append(line)
+            continue
+        key = COPY_KEYS[re.sub(r"\s+", " ", m.group(1).strip().lower())]
+        copy.setdefault(key, _clean(m.group(2))[:120])
+    return "\n".join(kept), {k: v for k, v in copy.items() if v}
 
 
 def _tokenize(text: str) -> Tuple[str, List[Dict[str, Any]]]:
@@ -407,6 +429,7 @@ def parse_quiz_text(
     progress: Optional[Callable[[int, int], None]] = None,
 ) -> Dict[str, Any]:
     text, cleanup = clean_quiz_text(str(text or ""))
+    text, copy = extract_copy(text)
     title, blocks = _tokenize(text)
     questions: List[Dict[str, Any]] = []
     notes: List[str] = []
@@ -440,6 +463,7 @@ def parse_quiz_text(
         "questions": questions,
     })
     quiz["notes"] = notes
+    quiz["copy"] = copy
     quiz["cleanup"] = cleanup
     quiz["llm_blocks"] = len(pending)
     return quiz

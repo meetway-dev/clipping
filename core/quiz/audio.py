@@ -9,6 +9,9 @@ import numpy as np
 from core.config import FFMPEG_PATH
 from core.quiz import stickman
 from core.quiz.oddone import grid_answer
+from core.quiz.wordguess import spoken
+from core.quiz.mathquiz import spoken as math_spoken
+from core.quiz.hooks import fill_count, hook_mode, hook_sub, hook_text
 
 SR = 32000
 
@@ -67,7 +70,8 @@ def wav_duration(path: Path) -> float:
 
 PHRASES = {
     "en": ("Question {n}.", ("The answer is {id}. {text}.", "It's {id}! {text}.", "Correct answer: {id}. {text}.",
-                             "Did you get it? It's {id}. {text}.", "And the answer is... {id}. {text}.")),
+                             "Did you get it? It's {id}. {text}.", "And the answer is... {id}. {text}.",
+                             "Time's up! It's {id}... {text}!", "Okay, did you say {id}? Yes! {text}.")),
     "es": ("Pregunta {n}.", ("La respuesta es {id}. {text}.", "¡Es la {id}! {text}.", "Respuesta correcta: {id}. {text}.",
                              "¿Acertaste? Es la {id}. {text}.")),
     "fr": ("Question {n}.", ("La réponse est {id}. {text}.", "C'est la {id} ! {text}.", "Bonne réponse : {id}. {text}.",
@@ -106,7 +110,7 @@ def narration_lines(quiz: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str,
         lines["intro"] = _sentences(settings["intro_title"] or quiz.get("title"), settings["intro_subtitle"])
     for i, q in enumerate(quiz.get("questions") or []):
         if v["read_question"]:
-            lines[f"q{i}"] = f"{'' if settings['split'] == 'multiple' else ask.format(n=i + 1)} {q.get('question', '')}".strip()
+            lines[f"q{i}"] = f"{'' if settings['split'] == 'multiple' and settings.get('shorts_size', 1) == 1 else ask.format(n=i + 1)} {(math_spoken if q.get('kind') == 'math' else spoken)(q.get('question', ''))}".strip()
         ans = next((o for o in q.get("options") or [] if o["id"] == q.get("correctAnswer")), None)
         if v["read_answer"] and ans:
             lines[f"a{i}"] = reveals[i % len(reveals)].format(id=ans["id"], text=ans["text"])
@@ -117,6 +121,13 @@ def narration_lines(quiz: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str,
             lines[f"a{i}"] = f"There it is! The {odd}, at {grid_answer(q['grid'])}."
         if v["read_explanation"] and settings["show_explanation"] and (q.get("explanation") or "").strip():
             lines[f"e{i}"] = q["explanation"]
+    hook, mode = hook_text(quiz, settings), hook_mode(quiz, settings)
+    if hook and (narration_language(v["voice"]) == "en" or settings.get("hook_text")):
+        said = fill_count(settings.get("hook_text") or "", quiz, settings) or hook.capitalize()
+        if mode == "long":
+            lines["hook"] = _sentences(said, hook_sub(quiz, settings))
+        else:
+            lines["q0"] = f"{said} {lines.get('q0', '')}".strip()
     if settings["timing"]["outro"] > 0:
         lines["outro"] = _sentences(settings["outro_title"], settings["outro_subtitle"], settings["outro_cta"])
     return {k: t for k, t in lines.items() if t.strip()}
@@ -127,7 +138,11 @@ def audio_events(timeline: Dict[str, Any], settings: Dict[str, Any], narration: 
     sfx_gain = a["sfx_volume"] if a["sfx"] else 0.0
     events: List[Tuple[float, str, float]] = []
     for seg in timeline["segments"]:
-        if seg["kind"] == "intro":
+        if seg["kind"] == "hook":
+            events.append((seg["start"], "sfx:whoosh", sfx_gain))
+            if "hook" in narration:
+                events.append((seg["start"] + 0.2, "voice:hook", 1.0))
+        elif seg["kind"] == "intro":
             events.append((seg["start"], "sfx:intro", sfx_gain))
             if "intro" in narration:
                 events.append((seg["start"] + 0.3, "voice:intro", 1.0))

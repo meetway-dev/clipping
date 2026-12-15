@@ -122,7 +122,7 @@ def plan(quiz: Dict[str, Any], settings: Dict[str, Any], wanted: Dict[str, Any],
     idxs = list(wanted.get("questions") or [])
     chunks = [idxs[i:i + PLAN_CHUNK] for i in range(0, len(idxs), PLAN_CHUNK)] or [[]]
     for n, chunk in enumerate(chunks):
-        listing = "\n".join(f'{i}. Q: {questions[i].get("question", "")} | correct answer (never show it): {_answer_text(questions[i])}'
+        listing = "\n".join(f'{i + 1}. Q: {questions[i].get("question", "")} | correct answer (never show it): {_answer_text(questions[i])}'
                             for i in chunk)
         first = n == 0
         prompt = (
@@ -131,7 +131,7 @@ def plan(quiz: Dict[str, Any], settings: Dict[str, Any], wanted: Dict[str, Any],
             + (f"Questions that may get a picture:\n{listing}\n" if chunk else "")
             + "\nReturn JSON: {"
             + ('"background": "...", "thumbnail": "...", ' if first else "")
-            + '"questions": [{"i": <number>, "image": true|false, "prompt": "..."}]}\n\nRules:\n'
+            + '"questions": [{"i": <the question\'s number exactly as listed>, "image": true|false, "prompt": "..."}]}\n\nRules:\n'
             "- Every prompt is English, 1 to 3 full descriptive sentences, photorealistic photography.\n"
             + ("- background: a calm atmospheric scene that matches the quiz topic, softly blurred, large empty area in the "
                "center for quiz cards, no people.\n"
@@ -160,7 +160,7 @@ def plan(quiz: Dict[str, Any], settings: Dict[str, Any], wanted: Dict[str, Any],
             if not isinstance(item, dict):
                 continue
             try:
-                i = int(item.get("i"))
+                i = int(item.get("i")) - 1
             except (TypeError, ValueError):
                 continue
             if i not in chunk:

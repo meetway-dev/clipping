@@ -24,7 +24,7 @@ def chapters(timeline: Dict[str, Any]) -> List[Dict[str, Any]]:
         carry = None
         if short and kept:
             continue
-        kept.append({"start": start, "label": {"intro": "Intro", "outro": "Results"}.get(seg["kind"]) or f"Question {seg['index'] + 1}"})
+        kept.append({"start": start, "label": {"hook": "Intro", "intro": "Intro", "outro": "Results"}.get(seg["kind"]) or f"Question {seg['index'] + 1}"})
     if kept:
         kept[0]["start"] = 0.0
     return kept if len(kept) >= 3 else []
@@ -43,12 +43,17 @@ def metadata(quiz: Dict[str, Any], settings: Dict[str, Any], timeline: Dict[str,
     base = (settings.get("thumbnail") or {}).get("headline") or settings.get("intro_title") or quiz.get("title") or "Quiz"
     base = re.sub(r"\s+", " ", str(base)).strip()
     title = f"{base}{f' ({part})' if part else ''} | {n} Question{'s' if n != 1 else ''} Quiz"
+    short = settings.get("format") == "9:16" and timeline["duration"] <= 180
+    first = re.sub(r"\s+", " ", str(((quiz.get("questions") or [{}])[0]).get("question") or "")).strip()
+    if short and first:
+        title = f"{first} 🤔" if n == 1 else f"{first} +{n - 1} More | Can You Get {n}/{n}? 🧠"
     if len(title) > 100:
         title = title[:97].rstrip() + "..."
-    short = settings.get("format") == "9:16" and timeline["duration"] <= 180
     chaps = chapters(timeline)
     lines = [f"{settings.get('intro_subtitle') or 'Can you answer them all?'} {n} question{'s' if n != 1 else ''}, one countdown each.",
              f"{settings.get('outro_subtitle') or 'Comment your score below!'}"]
+    if short:
+        lines += [""] + [f"Q{i}: {q.get('question') or ''}" for i, q in enumerate(quiz.get("questions") or [], 1)]
     if chaps:
         lines += ["", "Chapters:"] + [f"{stamp(c['start'])} {c['label']}" for c in chaps]
     tags = _hashtags(base, short)

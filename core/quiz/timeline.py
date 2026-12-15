@@ -4,20 +4,31 @@ import re
 from typing import Any, Dict, List, Optional
 
 from . import stickman
+from .hooks import hook_mode
 
 FORMATS = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1)}
 RESOLUTIONS = (720, 1080, 1440, 2160)
 FPS_CHOICES = (24, 25, 30, 60)
 TIMER_POSITIONS = ("middle", "top", "bottom")
 ENCODERS = ("auto", "cpu")
-THUMBNAIL_STYLES = ("viral_yellow", "dark_cinematic", "yellow_black", "red_alert", "premium")
+THUMBNAIL_STYLES = ("viral_yellow", "dark_cinematic", "yellow_black", "red_alert", "premium", "blue_burst", "money_green", "comic_pop", "notebook",
+                    "neon_night", "sunset_pop", "ice_blue", "fire_orange", "purple_hype", "brain_pink", "mint_fresh", "gold_luxury",
+                    "split_duel", "retro_arcade", "chalkboard")
+THUMBNAIL_LAYOUTS = ("classic", "frame", "big_question", "score", "versus", "levels", "percent", "list", "circled", "timer")
+THUMBNAIL_FONTS = ("", "anton", "bangers", "luckiest", "lilita", "poppins_black", "archivo")
+THUMBNAIL_OUTLINES = ("thin", "bold", "heavy")
+THUMBNAIL_COLORS = ("headline_color", "accent_color", "subline_color", "badge_color")
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "format": "9:16",
     "split": "single",
     "split_intro": False,
     "split_outro": False,
+    "hook": True,
+    "hook_text": "",
+    "hook_sub": "",
     "series_size": 10,
+    "shorts_size": 1,
     "resolution": 1080,
     "fps": 30,
     "template": "notebook",
@@ -62,7 +73,15 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "subline": "",
         "badge": "",
         "style": "viral_yellow",
+        "layout": "classic",
         "headline_color": "",
+        "accent_color": "",
+        "subline_color": "",
+        "badge_color": "",
+        "font": "",
+        "text_size": 1.0,
+        "outline": "bold",
+        "uppercase": True,
     },
     "ai_visuals": {
         "background": False,
@@ -132,6 +151,7 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if s["split"] not in ("multiple", "series") or (s["split"] == "multiple" and s["format"] != "9:16"):
         s["split"] = "single"
     s["series_size"] = int(round(_num(s["series_size"], 10, 2, 100)))
+    s["shorts_size"] = int(round(_num(s["shorts_size"], 1, 1, 10)))
     s["resolution"] = int(s["resolution"]) if str(s["resolution"]).isdigit() and int(s["resolution"]) in RESOLUTIONS else 1080
     s["fps"] = int(s["fps"]) if str(s["fps"]).isdigit() and int(s["fps"]) in FPS_CHOICES else 30
     for k, (lo, hi) in TIMING_LIMITS.items():
@@ -140,7 +160,7 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     s["voice"]["volume"] = _num(s["voice"]["volume"], 1.0, 0.0, 1.0)
     s["audio"]["music_volume"] = _num(s["audio"]["music_volume"], 0.18, 0.0, 1.0)
     s["audio"]["sfx_volume"] = _num(s["audio"]["sfx_volume"], 0.6, 0.0, 1.0)
-    for flag in ("dim_incorrect", "show_explanation", "safe_area", "blur_explanation", "split_intro", "split_outro"):
+    for flag in ("dim_incorrect", "show_explanation", "safe_area", "blur_explanation", "split_intro", "split_outro", "hook"):
         s[flag] = bool(s[flag])
     if s["encoder"] not in ENCODERS:
         s["encoder"] = "auto"
@@ -151,11 +171,22 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         s["thumbnail"][k] = str(s["thumbnail"][k] or "")[:80]
     if s["thumbnail"]["style"] not in THUMBNAIL_STYLES:
         s["thumbnail"]["style"] = "viral_yellow"
-    hc = str(s["thumbnail"]["headline_color"] or "").strip()
-    s["thumbnail"]["headline_color"] = hc.upper() if re.fullmatch(r"#[0-9A-Fa-f]{6}", hc) else ""
+    if s["thumbnail"]["layout"] not in THUMBNAIL_LAYOUTS:
+        s["thumbnail"]["layout"] = "classic"
+    for k in THUMBNAIL_COLORS:
+        hc = str(s["thumbnail"][k] or "").strip()
+        s["thumbnail"][k] = hc.upper() if re.fullmatch(r"#[0-9A-Fa-f]{6}", hc) else ""
+    if s["thumbnail"]["font"] not in THUMBNAIL_FONTS:
+        s["thumbnail"]["font"] = ""
+    if s["thumbnail"]["outline"] not in THUMBNAIL_OUTLINES:
+        s["thumbnail"]["outline"] = "bold"
+    s["thumbnail"]["text_size"] = round(_num(s["thumbnail"]["text_size"], 1.0, 0.85, 1.25), 2)
+    s["thumbnail"]["uppercase"] = bool(s["thumbnail"]["uppercase"])
+    for text_key in ("hook_text", "hook_sub"):
+        s[text_key] = re.sub(r"\s+", " ", str(s[text_key] or "")).strip()[:80]
     for text_key in ("intro_title", "intro_subtitle", "outro_title", "outro_subtitle", "outro_cta", "background_image", "thumbnail_image", "logo", "template", "channel_name"):
         s[text_key] = str(s[text_key] or "")[:300]
-    one = s["split"] == "multiple"
+    one = s["split"] == "multiple" and s["shorts_size"] == 1
     for key, pair in SPLIT_COPY.items():
         if s[key] == pair[not one]:
             s[key] = pair[one]
@@ -178,10 +209,13 @@ def build_timeline(quiz: Dict[str, Any], settings: Dict[str, Any], narration: Op
     st = stickman.normalize(settings.get("stickman"))
     segments: List[Dict[str, Any]] = []
     t = 0.0
+    if hook_mode(quiz, settings) == "long":
+        t = round(max(3.2, narration.get("hook", 0) + 0.6), 4)
+        segments.append({"kind": "hook", "start": 0.0, "end": t})
     if tm["intro"] > 0:
         intro = max(tm["intro"], narration.get("intro", 0) + 0.4)
-        segments.append({"kind": "intro", "start": 0.0, "end": intro})
-        t = intro
+        segments.append({"kind": "intro", "start": t, "end": round(t + intro, 4)})
+        t = round(t + intro, 4)
     questions = quiz.get("questions") or []
     for i, q in enumerate(questions):
         start = t

@@ -225,3 +225,16 @@ def test_answer_skew_flagged():
     assert validate_quiz({"questions": qs})["stats"]["answer_skew"] == "B"
     qs[0]["correctAnswer"] = qs[1]["correctAnswer"] = "C"
     assert validate_quiz({"questions": qs})["stats"]["answer_skew"] == ""
+
+
+def test_intro_outro_and_thumbnail_lines_become_copy():
+    text = ("QUIZ TITLE: Space\nINTRO TITLE: Space Quiz\nIntro subtitle: Can you get all 2?\nOUTRO TITLE: Done!\nOUTRO MESSAGE: Comment your score\n"
+            "OUTRO CTA: Subscribe\nTHUMBNAIL HEADLINE: Only 1% get 2/2\nThumbnail subtext: Planets\nTHUMBNAIL BADGE: Hard\n\n"
+            "QUESTION 1:\nRed planet?\nA. Mars\nB. Venus\nCORRECT ANSWER: A\n\nQUESTION 2:\nBiggest planet?\nA. Jupiter\nB. Earth\nCORRECT ANSWER: A")
+    quiz = parse_quiz_text(text, llm=None)
+    assert quiz["copy"] == {"intro_title": "Space Quiz", "intro_subtitle": "Can you get all 2?", "outro_title": "Done!",
+                            "outro_subtitle": "Comment your score", "outro_cta": "Subscribe", "thumbnail.headline": "Only 1% get 2/2",
+                            "thumbnail.subline": "Planets", "thumbnail.badge": "Hard"}
+    assert quiz["title"] == "Space" and quiz["stats"]["valid"] == 2
+    plain = parse_quiz_text("QUESTION 1:\nWhich intro title is best?\nA. One\nB. Two\nCORRECT ANSWER: A", llm=None)
+    assert plain["copy"] == {} and plain["questions"][0]["question"] == "Which intro title is best?"

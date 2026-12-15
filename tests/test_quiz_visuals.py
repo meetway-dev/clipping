@@ -43,9 +43,9 @@ BG_ON = {"ai_visuals": {"background": True}}
 def good_llm(prompt):
     return {"background": "A softly blurred eucalyptus forest at dawn. No text or logos anywhere.",
             "thumbnail": "A shocked young man pointing left, placed in the lower half, bright yellow background.",
-            "questions": [{"i": 0, "image": True, "prompt": "A sleepy koala curled up in a eucalyptus tree."},
-                          {"i": 1, "image": False, "prompt": ""},
-                          {"i": 2, "image": True, "prompt": "A waving national flag on a pole."}]}
+            "questions": [{"i": 1, "image": True, "prompt": "A sleepy koala curled up in a eucalyptus tree."},
+                          {"i": 2, "image": False, "prompt": ""},
+                          {"i": 3, "image": True, "prompt": "A waving national flag on a pole."}]}
 
 
 def test_settings_defaults_and_normalization():

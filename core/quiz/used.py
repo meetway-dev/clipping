@@ -53,3 +53,8 @@ def mark(quiz: Dict[str, Any], path: Path = QUIZ_USED_FILE) -> Dict[str, Any]:
         if hit:
             q["usedBefore"] = used[hit]["question"]
     return quiz
+
+
+def questions(path: Path = QUIZ_USED_FILE, limit: int = 300) -> list:
+    used = sorted(_load(path).values(), key=lambda v: v.get("used_at") or 0, reverse=True)
+    return [v["question"] for v in used[:limit] if v.get("question")]

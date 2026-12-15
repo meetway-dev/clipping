@@ -32,7 +32,7 @@ def test_open_narration_and_reveal_frames():
     es = narration_lines(quiz, normalize_settings({"voice": {"voice": "kokoro:ef_dora"}}))
     assert es["a0"] == "La respuesta es: A piano."
     c = QuizComposer(quiz, {"voice": {"enabled": False}}, size=(270, 480))
-    P = c.timeline["segments"][1]["phases"]
+    P = next(s for s in c.timeline["segments"] if s["kind"] == "question")["phases"]
     assert c.render_frame(P["countdown"][0] + 1).tobytes() != c.render_frame(P["reveal"][0] + 0.8).tobytes()
     assert c._qdata(0)["badge"] is not None
 
@@ -46,7 +46,7 @@ def test_image_reveal_hides_until_reveal(tmp_path):
         img = c._qdata(0)["image"]
         assert c._image_reveal(img, mode, 0.3).tobytes() != img.tobytes()
         assert c._image_reveal(img, mode, 1.0) is img
-        P = c.timeline["segments"][1]["phases"]
+        P = next(s for s in c.timeline["segments"] if s["kind"] == "question")["phases"]
         t = P["reveal"][0] + 0.5
         assert c.render_frame(t).tobytes() == plain.render_frame(t).tobytes()
 
@@ -59,5 +59,5 @@ def test_colour_shade_grids():
     assert clean_grid({**g, "odd": g["base"].lower()}) is None
     assert "odd shade" in narration_lines(quiz, normalize_settings({}))["a0"]
     c = QuizComposer(quiz, {"voice": {"enabled": False}}, size=(270, 480))
-    P = c.timeline["segments"][1]["phases"]
+    P = next(s for s in c.timeline["segments"] if s["kind"] == "question")["phases"]
     assert c.render_frame(P["countdown"][0] + 1).tobytes() != c.render_frame(P["reveal"][0] + 0.8).tobytes()

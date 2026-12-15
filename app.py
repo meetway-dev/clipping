@@ -65,25 +65,32 @@ from core.config import QUIZ_DIR
 from core.audio_enhancer import MediaEnhancer
 from core.quiz.parser import parse_quiz_text, validate_quiz
 from core.quiz.cleaner import clean_quiz_text
-from core.quiz.generator import generate_quiz, fact_check as quiz_fact_check, LEVELS as QUIZ_GEN_LEVELS, MAX_COUNT as QUIZ_GEN_MAX
+from core.quiz.generator import generate_quiz, fact_check as quiz_fact_check, replace_used as quiz_replace_used, LEVELS as QUIZ_GEN_LEVELS, MAX_COUNT as QUIZ_GEN_MAX
 from core.quiz.oddone import generate as generate_odd_one_out, CHARSETS as ODD_ONE_SETS, SIZES as ODD_ONE_SIZES, MAX_PUZZLES as ODD_ONE_MAX
+from core.quiz.wordguess import generate as generate_word_guess, CATEGORIES as WORD_CATEGORIES, HIDE as WORD_LEVELS, MAX_WORDS as WORD_MAX
+from core.quiz.mathquiz import generate as generate_math_quiz, LADDER as MATH_LEVELS, MAX_QUESTIONS as MATH_MAX
 from core.quiz import stickman as quiz_stickman
 from core.quiz import used as quiz_used
 from core.quiz import defaults as quiz_defaults
 from core.quiz.timeline import (
-    FORMATS as QUIZ_FORMATS, SPLIT_COPY as QUIZ_SPLIT_COPY, RESOLUTIONS as QUIZ_RESOLUTIONS, FPS_CHOICES as QUIZ_FPS, TIMER_POSITIONS, THUMBNAIL_STYLES as QUIZ_THUMBNAIL_STYLES,
+    FORMATS as QUIZ_FORMATS, SPLIT_COPY as QUIZ_SPLIT_COPY, RESOLUTIONS as QUIZ_RESOLUTIONS, FPS_CHOICES as QUIZ_FPS, TIMER_POSITIONS,
+    THUMBNAIL_FONTS as QUIZ_THUMB_FONTS, THUMBNAIL_OUTLINES as QUIZ_THUMB_OUTLINES,
     build_timeline as build_quiz_timeline, frame_size as quiz_frame_size, normalize_settings as normalize_quiz_settings,
 )
 from core.quiz.templates import list_templates, get_template as get_quiz_template, COUNTDOWN_STYLES, REVEAL_STYLES, TRANSITION_STYLES
 from core.quiz import publish as quiz_publish
 from core.quiz.riddles import RIDDLES, PACK_VERSION as RIDDLE_PACK_VERSION
+from core.quiz.wordtemplates import WORD_TEMPLATES, WORD_SAMPLE, PACK_VERSION as WORD_PACK_VERSION, word_templates
+from core.quiz.mathtemplates import MATH_TEMPLATES, MATH_SAMPLE, PACK_VERSION as MATH_PACK_VERSION, math_templates
 from core.quiz import creators as quiz_creators
 from core.quiz.composer import QuizComposer
 from core.quiz.render import (
     cleanup as quiz_render_cleanup, kill_tree as kill_quiz_render, missing_answers as quiz_missing_answers,
     start_process as start_quiz_render_process,
 )
-from core.quiz.thumbnail import ai_copy as quiz_thumbnail_copy, render_thumbnail as render_quiz_thumbnail
+from core.quiz.thumbnail import ai_copy as quiz_thumbnail_copy, render_thumbnail as render_quiz_thumbnail, LAYOUTS as QUIZ_THUMB_LAYOUTS, STYLES as QUIZ_THUMB_STYLES
+from core.visual_style import rgb_to_hex
+from core.quiz.hooks import ai_hook as quiz_ai_hook, batch_quiz as quiz_batch
 from core.quiz.tts import list_voices as list_quiz_voices, preview as preview_quiz_voice, warm as warm_quiz_voice
 from core.quiz import visuals as quiz_visuals
 from core.image_studio import ImageStudio
@@ -3409,6 +3416,32 @@ def start_quiz_generate(payload: Dict[str, Any] = Body(...)):
     return _start_quiz_job("generate", _run_quiz_generate, spec)
 
 
+def _run_quiz_replace_used(job_id: str, quiz: Dict[str, Any], only):
+    _set_quiz_job(job_id, status="running", stage="AI is writing new questions", progress=5)
+    try:
+        swaps = quiz_replace_used(quiz, quiz_used.questions(), only=only, progress=lambda done, total: _set_quiz_job(
+            job_id, progress=5 + 90 * done / max(1, total), stage="AI is writing new questions", detail=f"{done} of {total}"))
+        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result={"swaps": swaps})
+    except Exception as exc:
+        _set_quiz_job(job_id, status="failed", stage="Replace failed", error=str(exc)[:500])
+
+
+@app.post("/api/quiz/replace-used", status_code=202)
+def start_quiz_replace_used(payload: Dict[str, Any] = Body(...)):
+    quiz = payload.get("quiz")
+    if not isinstance(quiz, dict) or not isinstance(quiz.get("questions"), list) or not quiz["questions"]:
+        raise HTTPException(status_code=400, detail="Add questions first")
+    if len(quiz["questions"]) > 500:
+        raise HTTPException(status_code=413, detail="Too many questions (500 max)")
+    only = payload.get("indexes")
+    if only is not None and (not isinstance(only, list) or not all(isinstance(i, int) for i in only) or len(only) > 500):
+        raise HTTPException(status_code=400, detail="indexes must be a list of question numbers")
+    quiz = quiz_used.mark(validate_quiz(quiz))
+    if not any(q.get("usedBefore") for i, q in enumerate(quiz["questions"]) if only is None or i in only):
+        raise HTTPException(status_code=400, detail="No questions were used in earlier videos")
+    return _start_quiz_job("replace_used", _run_quiz_replace_used, quiz, None if only is None else set(only))
+
+
 @app.post("/api/quiz/factcheck", status_code=202)
 def start_quiz_fact_check(payload: Dict[str, Any] = Body(...)):
     quiz = payload.get("quiz")
@@ -3436,6 +3469,49 @@ def generate_odd_one_out_route(payload: Dict[str, Any] = Body(...)):
     return validate_quiz(generate_odd_one_out(count, difficulty, charset))
 
 
+@app.post("/api/quiz/wordguess")
+def generate_word_guess_route(payload: Dict[str, Any] = Body(...)):
+    try:
+        count = int(payload.get("count") or 20)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="count must be a number")
+    if not 1 <= count <= WORD_MAX:
+        raise HTTPException(status_code=400, detail=f"count must be 1 to {WORD_MAX}")
+    difficulty = payload.get("difficulty") or "ramp"
+    category = payload.get("category") or "mixed"
+    words = str(payload.get("words") or "")
+    if difficulty != "ramp" and difficulty not in WORD_LEVELS:
+        raise HTTPException(status_code=400, detail="Unknown difficulty")
+    if category not in WORD_CATEGORIES:
+        raise HTTPException(status_code=400, detail="Unknown category")
+    if len(words) > 20000:
+        raise HTTPException(status_code=413, detail="Word list is too long")
+    quiz = generate_word_guess(count, difficulty, category, words)
+    if words.strip() and not quiz["questions"]:
+        raise HTTPException(status_code=400, detail="No usable words. Use letters only, one word per line.")
+    return validate_quiz(quiz)
+
+
+@app.post("/api/quiz/math")
+def generate_math_quiz_route(payload: Dict[str, Any] = Body(...)):
+    try:
+        count = int(payload.get("count") or 40)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="count must be a number")
+    if not 1 <= count <= MATH_MAX:
+        raise HTTPException(status_code=400, detail=f"count must be 1 to {MATH_MAX}")
+    difficulty = payload.get("difficulty") or "ramp"
+    if difficulty != "ramp" and difficulty not in MATH_LEVELS:
+        raise HTTPException(status_code=400, detail="Unknown difficulty")
+    text = str(payload.get("text") or "")
+    if len(text) > 20000:
+        raise HTTPException(status_code=413, detail="Question list is too long")
+    quiz = generate_math_quiz(count, difficulty, text=text)
+    if text.strip() and not quiz["questions"]:
+        raise HTTPException(status_code=400, detail="No usable sums. Use one sum per line, like 12 x 6, or add the answer after |.")
+    return validate_quiz(quiz)
+
+
 @app.post("/api/quiz/clean")
 def clean_quiz_route(payload: Dict[str, Any] = Body(...)):
     text = payload.get("text")
@@ -3457,6 +3533,8 @@ def validate_quiz_route(payload: Dict[str, Any] = Body(...)):
 def quiz_options():
     return {
         "templates": list_templates(),
+        "word_templates": word_templates(),
+        "math_templates": math_templates(),
         "template_choices": quiz_creators.CHOICES,
         "countdown_styles": list(COUNTDOWN_STYLES),
         "reveal_styles": list(REVEAL_STYLES),
@@ -3467,7 +3545,11 @@ def quiz_options():
                      "explain_modes": [{"id": k, "label": v["label"], "about": v["about"]} for k, v in quiz_stickman.EXPLAIN_MODES.items()],
                      "explain_sides": list(quiz_stickman.EXPLAIN_SIDES), "explain_bubbles": list(quiz_stickman.EXPLAIN_BUBBLES),
                      "characters": [{"id": k, "label": v["label"], "about": v["about"]} for k, v in quiz_stickman.CHARACTERS.items()]},
-        "thumbnail_styles": list(QUIZ_THUMBNAIL_STYLES),
+        "thumbnail_styles": [{"id": k, "label": v["label"], "ink": rgb_to_hex(v["headline"]), "accent": rgb_to_hex(v["accent"]), "badge": rgb_to_hex(v["badge"][0])}
+                             for k, v in QUIZ_THUMB_STYLES.items()],
+        "thumbnail_fonts": list(QUIZ_THUMB_FONTS),
+        "thumbnail_outlines": list(QUIZ_THUMB_OUTLINES),
+        "thumbnail_layouts": [{"id": k, "label": v} for k, v in QUIZ_THUMB_LAYOUTS.items()],
         "formats": list(QUIZ_FORMATS),
         "resolutions": list(QUIZ_RESOLUTIONS),
         "fps": list(QUIZ_FPS),
@@ -3803,7 +3885,7 @@ def quiz_template_sample_video(template_id: str):
     return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
 
-QUIZ_THUMB_REV = 2
+QUIZ_THUMB_REV = 3
 
 
 @app.get("/api/quiz/templates/{template_id}/thumb")
@@ -3813,6 +3895,15 @@ def quiz_template_thumb(template_id: str):
         if tpl is None:
             raise HTTPException(status_code=404, detail="Template not found")
         return _quiz_spec_thumb(tpl)
+    if template_id in WORD_TEMPLATES or template_id in MATH_TEMPLATES:
+        word = template_id in WORD_TEMPLATES
+        path = QUIZ_DIR / "_thumbs" / f"{template_id}_{'w' if word else 'm'}{WORD_PACK_VERSION if word else MATH_PACK_VERSION}r{QUIZ_THUMB_REV}.jpg"
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            c = QuizComposer(WORD_SAMPLE if word else MATH_SAMPLE, {"template": template_id, "format": "9:16", "hook": False}, size=(270, 480))
+            seg = next(x for x in c.timeline["segments"] if x["kind"] == "question")
+            c.render_frame(seg["phases"]["countdown"][0] + 1).save(path, quality=88)
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
     if template_id not in {t["id"] for t in list_templates()} and template_id not in RIDDLES:
         raise HTTPException(status_code=404, detail="Template not found")
     edited = quiz_creators.load_builtin(template_id)
@@ -3821,8 +3912,8 @@ def quiz_template_thumb(template_id: str):
     path = QUIZ_DIR / "_thumbs" / f"{template_id}_v{RIDDLE_PACK_VERSION if template_id in RIDDLES else 1}r{QUIZ_THUMB_REV}.jpg"
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
-        c = QuizComposer(QUIZ_SAMPLE, {"template": template_id, "format": "9:16"}, size=(270, 480))
-        seg = c.timeline["segments"][1]
+        c = QuizComposer(QUIZ_SAMPLE, {"template": template_id, "format": "9:16", "hook": False}, size=(270, 480))
+        seg = next(x for x in c.timeline["segments"] if x["kind"] == "question")
         c.render_frame(seg["phases"]["reveal"][0] + 0.8).save(path, quality=88)
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
@@ -3859,6 +3950,21 @@ async def save_quiz_project(payload: Dict[str, Any] = Body(...)):
 @app.get("/api/quiz/projects/{quiz_id}")
 async def get_quiz_project(quiz_id: str):
     return _quiz_project_or_404(quiz_id)
+
+
+@app.post("/api/quiz/projects/{quiz_id}/duplicate")
+async def duplicate_quiz_project(quiz_id: str):
+    project = _quiz_project_or_404(quiz_id)
+    copy = HistoryManager.save_quiz_project({
+        "title": f"{project['title']} (copy)"[:200],
+        "raw_input": project.get("raw_input") or "",
+        "quiz": project.get("quiz"),
+        "settings": project.get("settings") or {},
+        "exports": [],
+    })
+    if (QUIZ_DIR / quiz_id).is_dir():
+        shutil.copytree(QUIZ_DIR / quiz_id, QUIZ_DIR / copy["id"])
+    return copy
 
 
 @app.delete("/api/quiz/projects/{quiz_id}")
@@ -3953,9 +4059,9 @@ def quiz_stickman_preview(character: str = "classic", gesture: str = "", celebra
 
 @app.get("/api/quiz/stickman/explain-preview")
 def quiz_stickman_explain_preview(character: str = "classic", mode: str = "teacher", side: str = "left", bubble: str = "none"):
-    if character not in quiz_stickman.CHARACTERS or mode not in quiz_stickman.EXPLAIN_MODES:
+    if (character not in quiz_stickman.CHARACTERS and character != "mix") or mode not in quiz_stickman.EXPLAIN_MODES:
         raise HTTPException(status_code=400, detail="Unknown stickman character or pose")
-    st = quiz_stickman.normalize({"character": character, "explain": mode, "explain_side": side[:10], "explain_bubble": bubble[:40]})
+    st = quiz_stickman.pick(quiz_stickman.normalize({"character": character, "explain": mode, "explain_side": side[:10], "explain_bubble": bubble[:40]}), 0)
     data = quiz_stickman.explain_preview(st["character"], st["explain"], st["explain_side"], st["explain_bubble"])
     return Response(content=data, media_type="image/webp", headers={"Cache-Control": "max-age=3600"})
 
@@ -3970,7 +4076,7 @@ def quiz_frame(quiz_id: str, payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail="t and width must be numbers")
     composer = _quiz_composer(quiz_id, quiz, settings, width)
     at = payload.get("at")
-    if isinstance(at, dict) and at.get("segment") in ("intro", "outro"):
+    if isinstance(at, dict) and at.get("segment") in ("hook", "intro", "outro"):
         seg = next((s for s in composer.timeline["segments"] if s["kind"] == at["segment"]), None)
         if seg:
             t = min(seg["end"] - 0.05, seg["start"] + float(at.get("offset") or 0))
@@ -3999,7 +4105,7 @@ def _quiz_export_thumbnail(job_spec: Dict[str, Any]):
     thumb = dict(job_spec["settings"]["thumbnail"])
     settings = {**job_spec["settings"], "thumbnail": thumb}
     if not thumb["headline"]:
-        thumb.update({k: v for k, v in quiz_thumbnail_copy(job_spec["quiz"]).items() if not thumb[k]})
+        thumb.update({k: v for k, v in quiz_thumbnail_copy(quiz_batch(job_spec["quiz"], job_spec["settings"])).items() if not thumb[k]})
     return render_quiz_thumbnail(job_spec["quiz"], settings, Path(job_spec["assets_dir"]))
 
 
@@ -4018,8 +4124,14 @@ def quiz_thumbnail_preview(quiz_id: str, payload: Dict[str, Any] = Body(...)):
 
 @app.post("/api/quiz/projects/{quiz_id}/thumbnail/ai")
 def quiz_thumbnail_ai(quiz_id: str, payload: Dict[str, Any] = Body(default={})):
-    quiz, _ = _quiz_preview_input(quiz_id, payload)
-    return quiz_thumbnail_copy(quiz)
+    quiz, settings = _quiz_preview_input(quiz_id, payload)
+    return quiz_thumbnail_copy(quiz_batch(quiz, normalize_quiz_settings(settings)))
+
+
+@app.post("/api/quiz/projects/{quiz_id}/hook/ai")
+def quiz_hook_ai(quiz_id: str, payload: Dict[str, Any] = Body(default={})):
+    quiz, settings = _quiz_preview_input(quiz_id, payload)
+    return quiz_ai_hook(quiz, normalize_quiz_settings(settings))
 
 
 @app.get("/api/quiz/projects/{quiz_id}/thumbnail")
@@ -4240,7 +4352,7 @@ def _launch_quiz_render(job_id: str, project: Dict[str, Any], preview: bool):
     quiz_id, quiz = project["id"], project["quiz"]
     settings = normalize_quiz_settings(project["settings"])
     n = len(quiz.get("questions") or [])
-    group = 1 if settings["split"] == "multiple" else settings["series_size"] if settings["split"] == "series" and settings["series_size"] < n else 0
+    group = settings["shorts_size"] if settings["split"] == "multiple" else settings["series_size"] if settings["split"] == "series" and settings["series_size"] < n else 0
     split = not preview and group > 0
     if settings["split"] == "multiple":
         for part in ("intro", "outro"):
