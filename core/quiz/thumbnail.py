@@ -1,6 +1,7 @@
 import logging
 import math
 import re
+import zlib
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
@@ -61,9 +62,23 @@ STYLES: Dict[str, Dict[str, Any]] = {
                      "badge": ((255, 0, 120), WHITE), "sticker": ((0, 240, 255), DARK), "card": (15, 5, 35), "band": None, "bg": "grid"},
     "chalkboard": {"label": "Chalkboard", "font": "luckiest", "headline": WHITE, "accent": YELLOW, "rays": ((44, 86, 64), (10, 30, 20)), "dark_bg": True,
                    "badge": (WHITE, (20, 60, 40)), "sticker": (YELLOW, DARK), "card": (14, 40, 28), "band": None, "bg": "gradient"},
+    "clean_white": {"label": "Clean White", "font": "poppins_black", "headline": (255, 60, 60), "accent": (60, 140, 255), "rays": ((255, 255, 255), (220, 226, 236)),
+                    "dark_bg": False, "badge": ((235, 28, 36), WHITE), "sticker": ((30, 110, 245), WHITE), "card": (20, 24, 40), "band": None, "bg": "gradient"},
+    "black_red": {"label": "Black & Red", "font": "anton", "headline": WHITE, "accent": (255, 40, 40), "rays": ((40, 40, 44), (0, 0, 0)), "dark_bg": True,
+                  "badge": ((255, 40, 40), WHITE), "sticker": ((255, 40, 40), WHITE), "card": (10, 10, 12), "band": None, "bg": "rays"},
+    "electric_lime": {"label": "Electric Lime", "font": "luckiest", "headline": (200, 255, 0), "accent": WHITE, "rays": ((40, 40, 60), (6, 6, 14)), "dark_bg": True,
+                      "badge": ((200, 255, 0), DARK), "sticker": ((200, 255, 0), DARK), "card": (16, 16, 28), "band": None, "bg": "dots"},
+    "ocean_teal": {"label": "Ocean Teal", "font": "lilita", "headline": WHITE, "accent": (255, 214, 0), "rays": ((0, 170, 200), (0, 50, 90)), "dark_bg": True,
+                   "badge": ((255, 120, 0), WHITE), "sticker": ((255, 214, 0), DARK), "card": (0, 40, 70), "band": None},
+    "candy_pop": {"label": "Candy Pop", "font": "bangers", "headline": WHITE, "accent": (255, 240, 60), "rays": ((255, 110, 200), (120, 60, 255)), "dark_bg": False,
+                  "badge": ((30, 200, 255), DARK), "sticker": ((255, 240, 60), DARK), "card": (60, 20, 90), "band": None, "bg": "split"},
+    "cyber_cyan": {"label": "Cyber Cyan", "font": "archivo", "headline": (0, 240, 255), "accent": (255, 214, 0), "rays": ((10, 30, 70), (2, 4, 12)), "dark_bg": True,
+                   "badge": ((255, 214, 0), DARK), "sticker": ((0, 240, 255), DARK), "card": (4, 14, 34), "band": None, "bg": "grid"},
 }
 LAYOUTS = {"classic": "Question + answers", "frame": "Video frame", "big_question": "Big question", "score": "Score challenge", "versus": "This or that",
-           "levels": "Difficulty levels", "percent": "Only 1% pass", "list": "Question list", "circled": "Circled answer", "timer": "Beat the timer"}
+           "levels": "Difficulty levels", "percent": "Only 1% pass", "list": "Question list", "circled": "Circled answer", "timer": "Beat the timer",
+           "headline": "Big bold text", "count": "Number of questions", "true_false": "True or false", "reveal": "Right vs wrong", "iq": "IQ meter"}
+EFFECTS = {"shadow": "Soft shadow", "3d": "3D block", "glow": "Glow", "flat": "Flat outline"}
 LEVELS = (("EASY", (22, 170, 80)), ("MEDIUM", (255, 176, 0)), ("HARD", (255, 100, 30)), ("IMPOSSIBLE", (235, 28, 36)))
 TILE_COLORS = ((235, 28, 36), (30, 110, 245), (255, 176, 0), (22, 170, 80), (150, 60, 230), (255, 100, 30))
 
@@ -73,10 +88,18 @@ def _clean(value: Any, words: int, chars: int) -> str:
     return " ".join(text.split()[:words])[:chars].strip()
 
 
+HEADLINES = ("ONLY 1% GET {n}/{n}", "CAN YOU GET {n}/{n}?", "99% FAIL THIS QUIZ", "ONLY GENIUSES PASS", "SCORE {n}/{n} = GENIUS",
+             "BET YOU CAN'T PASS", "TEST YOUR BRAIN", "MOST PEOPLE FAIL")
+BADGES = ("QUIZ TIME", "HARD MODE", "BRAIN TEST", "CHALLENGE", "IQ TEST", "GENIUS LEVEL")
+
+
 def fallback_copy(quiz: Dict[str, Any]) -> Dict[str, str]:
     n = len(quiz.get("questions") or [])
     title = _clean(quiz.get("title"), 6, 40) or "Quiz"
-    return {"headline": f"ONLY 1% GET {n}/{n}" if n else "CAN YOU PASS?", "subline": title.upper(), "badge": "QUIZ TIME"}
+    key = zlib.crc32(title.encode("utf-8"))
+    pool = [h for h in HEADLINES if n > 1 or "{n}" not in h]
+    head = pool[key % len(pool)] if n else "CAN YOU PASS?"
+    return {"headline": head.format(n=n), "subline": title.upper(), "badge": BADGES[key // 7 % len(BADGES)]}
 
 
 def _default_llm(prompt: str) -> Any:
@@ -167,15 +190,19 @@ def _shadowed(canvas: Image.Image, layer: Image.Image, x: float, y: float, s: fl
     canvas.alpha_composite(layer, (int(x), int(y)))
 
 
-def _headline(canvas: Image.Image, box, text: str, st: Dict[str, Any], first, s: float, align: str):
+def _headline(canvas: Image.Image, box, text: str, st: Dict[str, Any], first, s: float, align: str, top: float = 250):
     x0, y0, x1, y1 = box
     k = st.get("scale", 1.0)
     grow = (y1 - y0) * (k - 1) / 2
     y0, y1 = max(0, y0 - grow), min(canvas.height, y1 + grow)
-    font, lines, lh = fit_text(text, st["font"], x1 - x0, y1 - y0, 250 * s * k, 64 * s * k, 1.02)
-    d = ImageDraw.Draw(canvas)
+    font, lines, lh = fit_text(text, st["font"], x1 - x0, y1 - y0, top * s * k, 64 * s * k, 1.08)
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
     stroke = max(2, int(font.size * st.get("stroke", 0.075)))
-    y = y0 + (y1 - y0 - len(lines) * lh) / 2
+    effect = st.get("effect", "shadow")
+    depth = max(3, int(font.size * 0.06)) if effect == "3d" else 0
+    asc, desc = font.getmetrics()
+    y = y0 + (y1 - y0 - len(lines) * lh) / 2 + (lh - asc - desc) / 2
     words = [ln.split(" ") for ln in lines]
     total = sum(len(ws) for ws in words)
     cut = sum(len(ws) for ws in words[:len(lines) // 2]) if len(lines) > 1 else math.ceil(total / 2)
@@ -184,11 +211,16 @@ def _headline(canvas: Image.Image, box, text: str, st: Dict[str, Any], first, s:
         x = x0 if align == "left" else x0 + (x1 - x0 - font.getlength(line)) / 2
         for word in ws:
             fill = first if n < cut or total == 1 else st["accent"]
-            d.text((x + stroke * 0.9, y + stroke * 1.4), word, font=font, fill=(0, 0, 0, 200), stroke_width=stroke, stroke_fill=(0, 0, 0, 200))
+            for z in range(depth, 0, -1):
+                d.text((x + z * 0.5, y + z), word, font=font, fill=(0, 0, 0, 255), stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
             d.text((x, y), word, font=font, fill=fill + (255,), stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
             x += font.getlength(word) + space
             n += 1
         y += lh
+    if effect == "flat":
+        canvas.alpha_composite(layer)
+    else:
+        _shadowed(canvas, layer, 0, 0, s, glow=st["accent"] if effect == "glow" else None)
 
 
 def _pill(text: str, font_key: str, h: float, fill, ink, s: float, tilt: float = 0, play: bool = False) -> Image.Image:
@@ -291,6 +323,7 @@ def style_for(t: Dict[str, Any]) -> Dict[str, Any]:
         st["badge"] = (fill, readable_ink(fill))
     st["stroke"] = {"thin": 0.05, "bold": 0.075, "heavy": 0.11}.get(t.get("outline"), 0.075)
     st["scale"] = float(t.get("text_size") or 1.0)
+    st["effect"] = t.get("effect") or "shadow"
     return st
 
 
@@ -319,14 +352,15 @@ def render_thumbnail(quiz: Dict[str, Any], settings: Dict[str, Any], assets_dir:
     teaser = _teaser(quiz)
     hero = QuizComposer(quiz, norm, assets_dir, None, (w, h)).asset(norm.get("thumbnail_image") or "")
     layout = norm["thumbnail"].get("layout") or "classic"
-    if layout in ("versus", "circled") and len(teaser["options"]) < 2:
+    if layout in ("versus", "circled", "reveal") and len(teaser["options"]) < 2:
         layout = "big_question"
     if layout != "classic":
         canvas = _photo(hero, w, h) if hero is not None else _backdrop(w, h, st, w * (0.5 if tall else 0.7), h * 0.55)
         G = {"quiz": quiz, "norm": norm, "assets": assets_dir, "w": w, "h": h, "s": s, "st": st, "copy": copy, "first": first,
              "teaser": teaser, "tall": tall, "wide": wide, "layout": layout}
         canvas = {"frame": _lay_frame, "big_question": _lay_big, "score": _lay_score, "versus": _lay_versus,
-                  "levels": _lay_levels, "percent": _lay_percent, "list": _lay_list, "circled": _lay_circled, "timer": _lay_timer}[layout](canvas, G)
+                  "levels": _lay_levels, "percent": _lay_percent, "list": _lay_list, "circled": _lay_circled, "timer": _lay_timer,
+                  "headline": _lay_headline, "count": _lay_count, "true_false": _lay_true_false, "reveal": _lay_reveal, "iq": _lay_iq}[layout](canvas, G)
         _badge_brand(canvas, G)
         return canvas.convert("RGB")
 
@@ -554,7 +588,7 @@ def _lay_percent(canvas: Image.Image, G: Dict[str, Any]) -> Image.Image:
     pct = m.group(0).replace(" ", "") if m else "1%"
     rest = re.sub(r"\s+", " ", re.sub(r"(?i)\bonly\b|\d+(?:\.\d+)?\s*%", "", G["copy"]["headline"])).strip() if m else G["copy"]["headline"]
     only, num, head, sub = ((0.1, 0.13, 0.9, 0.21), (0.04, 0.2, 0.96, 0.56), (0.05, 0.58, 0.95, 0.78), (0.06, 0.8, 0.94, 0.88)) if G["tall"] else \
-        ((0.03, 0.13, 0.49, 0.26), (0.02, 0.24, 0.5, 0.9), (0.52, 0.18, 0.97, 0.66), (0.52, 0.69, 0.97, 0.81)) if G["wide"] else \
+        ((0.03, 0.2, 0.49, 0.31), (0.02, 0.3, 0.5, 0.94), (0.52, 0.16, 0.97, 0.64), (0.52, 0.7, 0.97, 0.82)) if G["wide"] else \
         ((0.1, 0.12, 0.9, 0.2), (0.05, 0.19, 0.95, 0.6), (0.05, 0.62, 0.95, 0.88), None)
     layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
@@ -646,4 +680,115 @@ def _lay_timer(canvas: Image.Image, G: Dict[str, Any]) -> Image.Image:
     _headline(canvas, _box(G, (0.05, 0.08, 0.95, 0.27 if G["tall"] else 0.32)), G["copy"]["headline"], st, G["first"], s, "center")
     if G["tall"]:
         _sub(canvas, G, (0.06, 0.8, 0.94, 0.88))
+    return canvas
+
+
+def _lay_headline(canvas: Image.Image, G: Dict[str, Any]) -> Image.Image:
+    head, sub = ((0.06, 0.16, 0.94, 0.74), (0.06, 0.77, 0.94, 0.86)) if G["tall"] else \
+        ((0.05, 0.16, 0.95, 0.74), (0.08, 0.76, 0.92, 0.88)) if G["wide"] else ((0.05, 0.15, 0.95, 0.74), (0.06, 0.76, 0.94, 0.86))
+    _headline(canvas, _box(G, head), G["copy"]["headline"], G["st"], G["first"], G["s"], "center", 420)
+    _sub(canvas, G, sub)
+    return canvas
+
+
+def _lay_count(canvas: Image.Image, G: Dict[str, Any]) -> Image.Image:
+    s, st = G["s"], G["st"]
+    n = len(G["quiz"].get("questions") or []) or 10
+    head, num, label, sub = ((0.05, 0.08, 0.95, 0.26), (0.04, 0.28, 0.96, 0.64), (0.1, 0.64, 0.9, 0.73), (0.06, 0.79, 0.94, 0.87)) if G["tall"] else \
+        ((0.52, 0.18, 0.97, 0.66), (0.03, 0.15, 0.48, 0.76), (0.03, 0.75, 0.48, 0.88), (0.52, 0.7, 0.97, 0.82)) if G["wide"] else \
+        ((0.05, 0.1, 0.95, 0.3), (0.05, 0.3, 0.95, 0.72), (0.1, 0.72, 0.9, 0.84), None)
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    draw_text(d, _box(G, num), str(n), "anton", 900 * s, 120 * s, st["accent"], stroke=max(4, int(18 * s)), stroke_fill=(0, 0, 0), spacing=1.0)
+    draw_text(d, _box(G, label), "QUESTIONS" if n != 1 else "QUESTION", "anton", 150 * s, 40 * s, WHITE, stroke=max(2, int(8 * s)), stroke_fill=(0, 0, 0))
+    _shadowed(canvas, layer, 0, 0, s, glow=st["accent"])
+    _headline(canvas, _box(G, head), G["copy"]["headline"], st, G["first"], s, "center")
+    if sub:
+        _sub(canvas, G, sub)
+    return canvas
+
+
+def _mark(d_px: int, ok: bool, s: float) -> Image.Image:
+    def paint(img, d, W, H, k):
+        d.ellipse((0, 0, W - 1, H - 1), fill=(255, 255, 255, 255))
+        b = 8 * s * k
+        d.ellipse((b, b, W - 1 - b, H - 1 - b), fill=((22, 170, 80) if ok else (235, 28, 36)) + (255,))
+        lw = int(W * 0.13)
+        if ok:
+            d.line([(W * 0.27, H * 0.52), (W * 0.44, H * 0.68), (W * 0.74, H * 0.34)], fill=(255, 255, 255, 255), width=lw, joint="curve")
+        else:
+            d.line([(W * 0.32, H * 0.32), (W * 0.68, H * 0.68)], fill=(255, 255, 255, 255), width=lw)
+            d.line([(W * 0.68, H * 0.32), (W * 0.32, H * 0.68)], fill=(255, 255, 255, 255), width=lw)
+    return supersample(d_px, d_px, paint)
+
+
+def _lay_true_false(canvas: Image.Image, G: Dict[str, Any]) -> Image.Image:
+    w, h, s, st = G["w"], G["h"], G["s"], G["st"]
+    head, card, bars = ((0.05, 0.08, 0.95, 0.24), (0.06, 0.27, 0.94, 0.47), ((0.12, 0.53, 0.88, 0.67), (0.12, 0.73, 0.88, 0.87))) if G["tall"] else \
+        ((0.2, 0.05, 0.96, 0.3), (0.08, 0.34, 0.92, 0.56), ((0.08, 0.64, 0.46, 0.88), (0.54, 0.64, 0.92, 0.88))) if G["wide"] else \
+        ((0.05, 0.08, 0.95, 0.26), (0.06, 0.29, 0.94, 0.5), ((0.06, 0.6, 0.47, 0.84), (0.53, 0.6, 0.94, 0.84)))
+    x0, y0, x1, y1 = _box(G, card)
+    _shadowed(canvas, _question_card(int(x1 - x0), int(y1 - y0), G["teaser"]["question"] or G["copy"]["subline"], st, s, 40 * s), x0, y0, s, glow=st["accent"])
+    for (label, color, ok), b in zip((("TRUE", (22, 170, 80), True), ("FALSE", (235, 28, 36), False)), bars):
+        bx0, by0, bx1, by1 = _box(G, b)
+        _shadowed(canvas, _bar(int(bx1 - bx0), int(by1 - by0), label, color, s), bx0, by0, s)
+        m = _mark(int((by1 - by0) * 0.9), ok, s)
+        _shadowed(canvas, m, bx0 - m.width * 0.35, (by0 + by1 - m.height) / 2, s)
+    _headline(canvas, _box(G, head), G["copy"]["headline"], st, G["first"], s, "center")
+    return canvas
+
+
+def _lay_reveal(canvas: Image.Image, G: Dict[str, Any]) -> Image.Image:
+    s, st = G["s"], G["st"]
+    opts = G["teaser"]["options"]
+    head, card, tiles = ((0.05, 0.075, 0.95, 0.24), (0.05, 0.27, 0.95, 0.43), (0.12, 0.47, 0.95, 0.9)) if G["tall"] else \
+        ((0.03, 0.2, 0.42, 0.7), (0.46, 0.06, 0.97, 0.3), (0.5, 0.34, 0.97, 0.96)) if G["wide"] else \
+        ((0.06, 0.1, 0.94, 0.28), (0.06, 0.31, 0.94, 0.47), (0.12, 0.51, 0.94, 0.93))
+    x0, y0, x1, y1 = _box(G, card)
+    _shadowed(canvas, _question_card(int(x1 - x0), int(y1 - y0), G["teaser"]["question"], st, s, 36 * s), x0, y0, s, glow=st["accent"])
+    rects = _answers(canvas, _box(G, tiles), opts, s, 1)
+    wrong = [i for i, o in enumerate(opts) if o.get("id") != G["teaser"].get("answer")]
+    for i, (rx0, ry0, rx1, ry1) in enumerate(rects):
+        if i not in wrong[:2]:
+            continue
+        m = _mark(int(min(ry1 - ry0, 140 * s) * 0.85), i == wrong[0], s)
+        _shadowed(canvas, m, rx0 - m.width * 0.9, (ry0 + ry1 - m.height) / 2, s)
+    if G["wide"]:
+        _headline(canvas, _box(G, head), G["copy"]["headline"], st, G["first"], s, "left")
+        _sub(canvas, G, (0.03, 0.72, 0.42, 0.84))
+    else:
+        _headline(canvas, _box(G, head), G["copy"]["headline"], st, G["first"], s, "center")
+    return canvas
+
+
+def _gauge(d_px: int, st: Dict[str, Any], s: float) -> Image.Image:
+    def paint(img, d, W, H, k):
+        cx, cy, r = W / 2, H * 0.92, W * 0.46
+        band = r * 0.3
+        d.pieslice((cx - r - 10 * s * k, cy - r - 10 * s * k, cx + r + 10 * s * k, cy + r + 10 * s * k), 180, 360, fill=(255, 255, 255, 255))
+        for i, (_, color) in enumerate(LEVELS):
+            d.pieslice((cx - r, cy - r, cx + r, cy + r), 180 + 45 * i, 180 + 45 * (i + 1), fill=color + (255,))
+        d.pieslice((cx - r + band, cy - r + band, cx + r - band, cy + r - band), 180, 360, fill=(20, 20, 30, 255))
+        a = math.radians(180 + 160)
+        d.line((cx, cy, cx + r * 0.92 * math.cos(a), cy + r * 0.92 * math.sin(a)), fill=(255, 255, 255, 255), width=int(16 * s * k))
+        hub = r * 0.1
+        d.ellipse((cx - hub, cy - hub, cx + hub, cy + hub), fill=(255, 255, 255, 255))
+        d.text((cx, cy - r * 0.38), "IQ 150+", font=load_font(FONT_FILES["anton"], int(r * 0.32)), fill=st["accent"] + (255,), anchor="mm",
+               stroke_width=int(5 * s * k), stroke_fill=(0, 0, 0))
+    return supersample(d_px, int(d_px * 0.56), paint)
+
+
+def _lay_iq(canvas: Image.Image, G: Dict[str, Any]) -> Image.Image:
+    w, h, s, st = G["w"], G["h"], G["s"], G["st"]
+    if G["wide"]:
+        g = _gauge(int(w * 0.46), st, s)
+        _shadowed(canvas, g, w * 0.03, (h - g.height) / 2 + h * 0.05, s, glow=st["accent"])
+        _headline(canvas, _box(G, (0.52, 0.18, 0.97, 0.66)), G["copy"]["headline"], st, G["first"], s, "center")
+        _sub(canvas, G, (0.52, 0.7, 0.97, 0.82))
+        return canvas
+    g = _gauge(int(w * 0.88), st, s)
+    _shadowed(canvas, g, (w - g.width) / 2, h * (0.36 if G["tall"] else 0.38), s, glow=st["accent"])
+    _headline(canvas, _box(G, (0.05, 0.08, 0.95, 0.3 if G["tall"] else 0.34)), G["copy"]["headline"], st, G["first"], s, "center")
+    if G["tall"]:
+        _sub(canvas, G, (0.06, 0.74, 0.94, 0.84))
     return canvas

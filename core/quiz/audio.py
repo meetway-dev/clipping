@@ -1,4 +1,5 @@
 import math
+import re
 import subprocess
 import wave
 from pathlib import Path
@@ -88,6 +89,53 @@ OPEN_REVEAL = {"en": "The answer is: {text}.", "es": "La respuesta es: {text}.",
                "it": "La risposta è: {text}.", "pt": "A resposta é: {text}.", "hi": "सही जवाब है: {text}."}
 
 
+SPOKEN = {
+    "en": {"of": "{a} out of {b}", "pct": " percent", "and": " and ", "num": "number ", "deg": " degrees", "money": "{n} dollars"},
+    "es": {"of": "{a} de {b}", "pct": " por ciento", "and": " y ", "num": "número ", "deg": " grados", "money": "{n} dólares"},
+    "fr": {"of": "{a} sur {b}", "pct": " pour cent", "and": " et ", "num": "numéro ", "deg": " degrés", "money": "{n} dollars"},
+    "it": {"of": "{a} su {b}", "pct": " per cento", "and": " e ", "num": "numero ", "deg": " gradi", "money": "{n} dollari"},
+    "pt": {"of": "{a} de {b}", "pct": " por cento", "and": " e ", "num": "número ", "deg": " graus", "money": "{n} dólares"},
+    "hi": {"of": "{b} में से {a}", "pct": " प्रतिशत", "and": " और ", "num": "नंबर ", "deg": " डिग्री", "money": "{n} डॉलर"},
+}
+EN_FRACTIONS = {(1, 2): "one half", (1, 3): "one third", (2, 3): "two thirds", (1, 4): "one quarter", (3, 4): "three quarters"}
+EN_WORDS = ((r"\bvs\.?(?=\s)", "versus"), (r"\be\.g\.", "for example"), (r"\bi\.e\.", "that is"), (r"\betc\.", "et cetera"),
+            (r"\bapprox\.", "about"), (r"\bno\.\s*(?=\d)", "number "))
+EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\u2B50\u2B06\u2B07\u2934\u2935\u25B6\u23E9-\u23FA]")
+
+
+def _ratio(m: "re.Match", lang: str) -> str:
+    a, b = int(m.group(1)), int(m.group(2))
+    if lang == "en" and (a, b) in EN_FRACTIONS:
+        return EN_FRACTIONS[(a, b)]
+    return SPOKEN[lang]["of"].format(a=a, b=b)
+
+
+def _calm(sentence: str) -> str:
+    letters = [c for c in sentence if c.isalpha()]
+    if len(sentence.split()) < 2 or not letters or sum(c.isupper() for c in letters) / len(letters) < 0.7:
+        return sentence
+    low = sentence.lower()
+    i = next((k for k, c in enumerate(low) if c.isalpha()), 0)
+    return re.sub(r"\bi\b", "I", low[:i] + low[i:i + 1].upper() + low[i + 1:])
+
+
+def humanize(text: str, lang: str = "en") -> str:
+    w = SPOKEN.get(lang, SPOKEN["en"])
+    lang = lang if lang in SPOKEN else "en"
+    t = "".join(_calm(part) for part in re.split(r"(?<=[.!?])(\s+)", EMOJI_RE.sub("", str(text or ""))))
+    t = re.sub(r"(?<![\d/])(\d+)\s*/\s*(\d+)(?![\d/])", lambda m: _ratio(m, lang), t)
+    t = re.sub(r"(\d)\s*%", lambda m: m.group(1) + w["pct"], t)
+    t = re.sub(r"\$\s?(\d[\d,]*(?:\.\d+)?)", lambda m: w["money"].format(n=m.group(1)), t)
+    t = re.sub(r"\s*°\s*([CF])\b", lambda m: w["deg"] + (" Celsius" if m.group(1) == "C" else " Fahrenheit"), t)
+    t = t.replace("°", w["deg"])
+    t = re.sub(r"#\s?(?=\d)", w["num"], t)
+    t = re.sub(r"\s*&\s*", w["and"], t)
+    if lang == "en":
+        for pat, rep in EN_WORDS:
+            t = re.sub(pat, rep, t, flags=re.IGNORECASE)
+    return re.sub(r"\s+([,.!?])", r"\1", re.sub(r"\s{2,}", " ", t)).strip()
+
+
 def _sentences(*parts: Any) -> str:
     out = [str(p).strip() for p in parts if str(p or "").strip()]
     return " ".join(p if p[-1] in ".!?" else f"{p}." for p in out)
@@ -130,7 +178,8 @@ def narration_lines(quiz: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str,
             lines["q0"] = f"{said} {lines.get('q0', '')}".strip()
     if settings["timing"]["outro"] > 0:
         lines["outro"] = _sentences(settings["outro_title"], settings["outro_subtitle"], settings["outro_cta"])
-    return {k: t for k, t in lines.items() if t.strip()}
+    lang = narration_language(v["voice"])
+    return {k: h for k, h in ((k, humanize(t, lang)) for k, t in lines.items()) if h}
 
 
 def audio_events(timeline: Dict[str, Any], settings: Dict[str, Any], narration: Dict[str, Path]) -> List[Tuple[float, str, float]]:

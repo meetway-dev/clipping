@@ -565,3 +565,166 @@ def test_lengthy_top_caption_is_condensed_to_a_readable_title_on_video(tmp_path)
         else:
             assert "TopicHeaderBg,," not in content
 
+
+
+def test_pipeline_renders_clips_concurrently_in_order_with_monotonic_progress(monkeypatch, tmp_path):
+    import threading
+    import time
+    from pathlib import Path
+    from core.pipeline import ClipForgePipeline
+    from core.thumbnail_designer import TikTokThumbnailDesigner
+    from core.ollama_manager import OllamaManager
+    from core.viral_detector import ViralDetector
+    import core.pipeline as pipeline_mod
+
+    fake_video = tmp_path / "talk.mp4"
+    fake_video.write_bytes(b"FAKE")
+    monkeypatch.setattr(pipeline_mod, "OUTPUTS_DIR", tmp_path / "outputs")
+    monkeypatch.setattr(pipeline_mod, "TEMP_DIR", tmp_path / "temp")
+    (tmp_path / "outputs").mkdir()
+    (tmp_path / "temp").mkdir()
+
+    pipe = object.__new__(ClipForgePipeline)
+    pipe.config = {"target_width": 1080, "target_height": 1920}
+
+    class FakeTranscriber:
+        def transcribe(self, *_args, **_kwargs):
+            return {"duration": 400.0, "language": "en",
+                    "segments": [{"start": 0.0, "end": 400.0, "text": "Talk about many topics."}],
+                    "words": [{"word": "Talk", "start": 1.0, "end": 1.5}]}
+
+    class FakeFaceTracker:
+        def build_layout_filter(self, **_kwargs):
+            return "scale=1080:1920", "fit_canvas"
+
+    active, peak, lock = [0], [0], threading.Lock()
+
+    class FakeRenderer:
+        def render_clip(self, output_filename, **_kwargs):
+            with lock:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            time.sleep(0.2)
+            with lock:
+                active[0] -= 1
+            out = tmp_path / "outputs" / output_filename
+            out.write_bytes(b"MP4")
+            return out
+
+        def generate_thumbnail(self, _src, dst, **_kwargs):
+            Path(dst).write_bytes(b"JPG")
+
+    class FakeBrief:
+        def create_brief(self, **_kwargs):
+            return {"summary": "s", "key_points": [], "source": "test"}
+
+    pipe.transcriber = FakeTranscriber()
+    pipe.face_tracker = FakeFaceTracker()
+    pipe.renderer = FakeRenderer()
+    pipe.clip_brief_agent = FakeBrief()
+    pipe.viral_detector = ViralDetector()
+    topics = ["Alpha Topic", "Beta Topic", "Gamma Topic", "Delta Topic"]
+    monkeypatch.setattr(pipe.viral_detector, "find_viral_clips", lambda **_kw: [
+        {"start": i * 60.0, "end": i * 60.0 + 40.0, "duration": 40.0, "title": t, "hook": t,
+         "virality_score": 90, "full_transcript": t, "part_info": "", "series_id": ""}
+        for i, t in enumerate(topics)
+    ])
+    ollama = OllamaManager.get_instance()
+    monkeypatch.setattr(ollama, "summarize_podcast", lambda *_a, **_k: {"main_topic": "Talk"})
+    monkeypatch.setattr(ollama, "select_best_humanized_top_title",
+                        lambda **kw: {"selected_title": kw["topic_title"], "score": 96, "candidates": [], "source": "test"})
+    monkeypatch.setattr(ollama, "generate_social_distribution_kit", lambda **_kw: {})
+    monkeypatch.setattr(TikTokThumbnailDesigner, "generate_ai_copy_variations", classmethod(lambda cls, **_kw: {"curiosity": {}}))
+    monkeypatch.setattr(TikTokThumbnailDesigner, "create_tiktok_thumbnail",
+                        classmethod(lambda cls, output_jpg_path, **_kw: Path(output_jpg_path).write_bytes(b"JPG")))
+
+    percents = []
+    result = pipe.process_video(str(fake_video), max_clips=4, progress_cb=lambda msg, pct: percents.append(pct))
+
+    assert [c["title"] for c in result["clips"]] == topics
+    assert peak[0] > 1
+    assert percents == sorted(percents)
+
+
+def test_pipeline_skips_a_failing_clip_and_keeps_the_rest(monkeypatch, tmp_path):
+    import threading
+    import time
+    from pathlib import Path
+    from core.pipeline import ClipForgePipeline
+    from core.thumbnail_designer import TikTokThumbnailDesigner
+    from core.ollama_manager import OllamaManager
+    from core.viral_detector import ViralDetector
+    import core.pipeline as pipeline_mod
+
+    active, peak, lock = [0], [0], threading.Lock()
+    fake_video = tmp_path / "talk.mp4"
+    fake_video.write_bytes(b"FAKE")
+    monkeypatch.setattr(pipeline_mod, "OUTPUTS_DIR", tmp_path / "outputs")
+    monkeypatch.setattr(pipeline_mod, "TEMP_DIR", tmp_path / "temp")
+    (tmp_path / "outputs").mkdir()
+    (tmp_path / "temp").mkdir()
+
+    pipe = object.__new__(ClipForgePipeline)
+    pipe.config = {"target_width": 1080, "target_height": 1920}
+
+    class FakeTranscriber:
+        def transcribe(self, *_args, **_kwargs):
+            return {"duration": 400.0, "language": "en",
+                    "segments": [{"start": 0.0, "end": 400.0, "text": "Talk about many topics."}],
+                    "words": [{"word": "Talk", "start": 1.0, "end": 1.5}]}
+
+    calls = [0]
+
+    class FakeFaceTracker:
+        def build_layout_filter(self, **_kwargs):
+            with lock:
+                calls[0] += 1
+                if calls[0] == 1:
+                    raise TypeError("slice indices must be integers")
+            return "scale=1080:1920", "fit_canvas"
+
+
+    class FakeRenderer:
+        def render_clip(self, output_filename, **_kwargs):
+            with lock:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            time.sleep(0.2)
+            with lock:
+                active[0] -= 1
+            out = tmp_path / "outputs" / output_filename
+            out.write_bytes(b"MP4")
+            return out
+
+        def generate_thumbnail(self, _src, dst, **_kwargs):
+            Path(dst).write_bytes(b"JPG")
+
+    class FakeBrief:
+        def create_brief(self, **_kwargs):
+            return {"summary": "s", "key_points": [], "source": "test"}
+
+    pipe.transcriber = FakeTranscriber()
+    pipe.face_tracker = FakeFaceTracker()
+    pipe.renderer = FakeRenderer()
+    pipe.clip_brief_agent = FakeBrief()
+    pipe.viral_detector = ViralDetector()
+    topics = ["Alpha Topic", "Beta Topic", "Gamma Topic", "Delta Topic"]
+    monkeypatch.setattr(pipe.viral_detector, "find_viral_clips", lambda **_kw: [
+        {"start": i * 60.0, "end": i * 60.0 + 40.0, "duration": 40.0, "title": t, "hook": t,
+         "virality_score": 90, "full_transcript": t, "part_info": "", "series_id": ""}
+        for i, t in enumerate(topics)
+    ])
+    ollama = OllamaManager.get_instance()
+    monkeypatch.setattr(ollama, "summarize_podcast", lambda *_a, **_k: {"main_topic": "Talk"})
+    monkeypatch.setattr(ollama, "select_best_humanized_top_title",
+                        lambda **kw: {"selected_title": kw["topic_title"], "score": 96, "candidates": [], "source": "test"})
+    monkeypatch.setattr(ollama, "generate_social_distribution_kit", lambda **_kw: {})
+    monkeypatch.setattr(TikTokThumbnailDesigner, "generate_ai_copy_variations", classmethod(lambda cls, **_kw: {"curiosity": {}}))
+    monkeypatch.setattr(TikTokThumbnailDesigner, "create_tiktok_thumbnail",
+                        classmethod(lambda cls, output_jpg_path, **_kw: Path(output_jpg_path).write_bytes(b"JPG")))
+
+    percents = []
+    result = pipe.process_video(str(fake_video), max_clips=4, progress_cb=lambda msg, pct: percents.append(pct))
+
+    assert len(result["clips"]) == 3
+    assert set(c["title"] for c in result["clips"]) < set(topics)

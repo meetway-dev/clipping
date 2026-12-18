@@ -5,16 +5,22 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable
+from typing import Any, Dict, Iterable, Optional
 
-from core.config import QUIZ_USED_FILE
+from core import config
 
 _LOCK = threading.Lock()
 SIMILAR = 0.85
+STOP = {"a", "an", "the", "is", "are", "was", "were", "of", "in", "on", "to", "for", "by", "at", "and", "or",
+        "which", "what", "who", "whom", "do", "does", "did"}
 
 
 def _key(text: Any) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", str(text or "").lower()).split())
+
+
+def _words(key: str) -> set:
+    return {w.rstrip("s") for w in key.split() if w not in STOP}
 
 
 def _load(path: Path) -> Dict[str, Dict[str, Any]]:
@@ -25,7 +31,8 @@ def _load(path: Path) -> Dict[str, Dict[str, Any]]:
         return {}
 
 
-def record(questions: Iterable[Dict[str, Any]], path: Path = QUIZ_USED_FILE) -> int:
+def record(questions: Iterable[Dict[str, Any]], path: Optional[Path] = None) -> int:
+    path = path or config.QUIZ_USED_FILE
     with _LOCK:
         used = _load(path)
         added = 0
@@ -41,20 +48,26 @@ def record(questions: Iterable[Dict[str, Any]], path: Path = QUIZ_USED_FILE) -> 
         return added
 
 
-def mark(quiz: Dict[str, Any], path: Path = QUIZ_USED_FILE) -> Dict[str, Any]:
-    used = _load(path)
+def find(text: Any, keys: list) -> Optional[str]:
+    key = _key(text)
+    if not key or not keys:
+        return None
+    if key in keys:
+        return key
+    return next((k for k in difflib.get_close_matches(key, keys, n=3, cutoff=SIMILAR) if _words(k) <= _words(key) or _words(key) <= _words(k)), None)
+
+
+def mark(quiz: Dict[str, Any], path: Optional[Path] = None) -> Dict[str, Any]:
+    used = _load(path or config.QUIZ_USED_FILE)
     keys = list(used)
     for q in (quiz or {}).get("questions") or []:
         q.pop("usedBefore", None)
-        key = _key(q.get("question"))
-        if not key or not used:
-            continue
-        hit = key if key in used else next(iter(difflib.get_close_matches(key, keys, n=1, cutoff=SIMILAR)), None)
+        hit = find(q.get("question"), keys)
         if hit:
             q["usedBefore"] = used[hit]["question"]
     return quiz
 
 
-def questions(path: Path = QUIZ_USED_FILE, limit: int = 300) -> list:
-    used = sorted(_load(path).values(), key=lambda v: v.get("used_at") or 0, reverse=True)
+def questions(path: Optional[Path] = None, limit: int = 300) -> list:
+    used = sorted(_load(path or config.QUIZ_USED_FILE).values(), key=lambda v: v.get("used_at") or 0, reverse=True)
     return [v["question"] for v in used[:limit] if v.get("question")]

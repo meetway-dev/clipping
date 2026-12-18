@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from core.ai_engine import AIEngineError, MultiModelAIEngine
 from core.cloud_providers import BaseCloudProvider, CloudProviderError, CloudProviderRegistry, ProviderSpec
-from tests.test_ai_engine import FakeOllamaClient
+from tests.test_ai_engine import ROLE_ASSIGNMENTS, FakeOllamaClient
 
 
 class FakeCloudProvider(BaseCloudProvider):
@@ -75,11 +75,13 @@ def make_routed_engine(tmp_path, ollama_client=None, gemini_provider=None):
     registry = CloudProviderRegistry()
     if gemini_provider is not None:
         registry.register_provider(gemini_provider)
-    return MultiModelAIEngine(
+    engine = MultiModelAIEngine(
         config_path=tmp_path / "ai_engine_config.json",
         client=ollama_client or FakeOllamaClient(),
         cloud_registry=registry,
     )
+    engine.update_settings({"model_assignments": dict(ROLE_ASSIGNMENTS)})
+    return engine
 
 
 def test_decision_engine_uses_gemini_when_healthy(tmp_path):

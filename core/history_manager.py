@@ -716,6 +716,16 @@ class HistoryManager:
         return cls._quiz_row(row) if row else None
 
     @classmethod
+    def _quiz_kind(cls, questions: List[Dict[str, Any]]) -> str:
+        if any(q.get("grid") for q in questions):
+            return "odd"
+        if any(q.get("kind") == "math" for q in questions):
+            return "math"
+        if any(q.get("type") == "open" and "_" in str(q.get("question") or "") for q in questions):
+            return "word"
+        return "quiz"
+
+    @classmethod
     def list_quiz_projects(cls) -> List[Dict[str, Any]]:
         cls.init_db()
         with cls._get_connection() as conn:
@@ -726,7 +736,8 @@ class HistoryManager:
             questions = (item["quiz"] or {}).get("questions") or []
             out.append({k: item[k] for k in ("id", "title", "created_at", "updated_at")} | {
                 "question_count": len(questions), "export_count": len(item["exports"]),
-                "template": (item["settings"] or {}).get("template")
+                "template": (item["settings"] or {}).get("template"),
+                "kind": cls._quiz_kind(questions)
             })
         return out
 

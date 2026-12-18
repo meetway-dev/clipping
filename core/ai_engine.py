@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
@@ -20,9 +21,9 @@ from .config import STORAGE_DIR
 logger = logging.getLogger("ClipForge.AIEngine")
 
 DEFAULT_ASSIGNMENTS = {
-    "primary": "qwen3.5:4b",
-    "reviewer": "qwen2.5:7b",
-    "fallback": "llama3.2:latest",
+    "primary": "qwen3.5:9b",
+    "reviewer": "qwen3.5:9b",
+    "fallback": "qwen3.5:9b",
     "embedding": "nomic-embed-text:latest",
 }
 PROCESSING_MODES = {"fast", "balanced", "maximum_quality"}
@@ -30,6 +31,22 @@ ROUTING_MODES = {"auto", "cloud_only", "offline_only"}
 MODEL_ROUTING_MODES = {"per_task", "single"}
 LOCAL_MIN_TIMEOUT = 240.0
 CLOUD_MODEL_LIST_TTL = 900.0
+CHUNK_WORKERS = 3
+SCORE_BATCH_CHUNKS = 4
+REPLAY_HOT = 0.5
+REPLAY_SKIP_SECONDS = 30.0
+VISUAL_HOT = 0.7
+PANEL_AGENTS = (
+    ("hook", "Hook Analyst",
+     "Judge ONLY the opening: would the first 2 seconds and the hook line stop a cold viewer scrolling? "
+     "Suggest a sharper hook when you have one."),
+    ("story", "Story Editor",
+     "Judge whether the clip stands alone: a clear setup, a complete payoff, no references to earlier parts of "
+     "the video, and a clean ending."),
+    ("audience", "Audience Strategist",
+     "Judge shareability on TikTok, Reels and Shorts: emotion, surprise, usefulness, controversy, relatability, "
+     "and what would make people comment, save or share."),
+)
 
 # Once-per-video heavy reasoning gets the strongest model; high-volume per-clip copy and chat get a fast, quota-friendly one.
 TASK_PROFILES = {
@@ -211,10 +228,10 @@ class OllamaClient:
             "stream": False,
             "keep_alive": keep_alive,
             "options": {"num_ctx": context_window_for(formatted)},
+            "think": False,
         }
         if json_mode:
             payload["format"] = "json"
-            payload["think"] = False
         return self._request("POST", "/api/chat", timeout, payload)
 
     def chat(
@@ -320,6 +337,7 @@ class MultiModelAIEngine:
             "processing_mode": "maximum_quality",
             "routing_mode": "auto",
             "model_routing": "per_task",
+            "video_analysis": True,
             "model_assignments": dict(DEFAULT_ASSIGNMENTS),
             "cloud_providers": self._default_cloud_providers(),
         }
@@ -410,6 +428,8 @@ class MultiModelAIEngine:
             model_routing = payload.get("model_routing")
             if model_routing is not None:
                 updated["model_routing"] = str(model_routing).strip().lower()
+            if payload.get("video_analysis") is not None:
+                updated["video_analysis"] = bool(payload.get("video_analysis"))
             assignments = dict(updated["model_assignments"])
             supplied = payload.get("model_assignments")
             if isinstance(supplied, dict):
@@ -684,6 +704,7 @@ class MultiModelAIEngine:
             "processing_mode": settings["processing_mode"],
             "routing_mode": settings.get("routing_mode", "auto"),
             "model_routing": settings.get("model_routing", "per_task"),
+            "video_analysis": bool(settings.get("video_analysis", True)),
             "model_assignments": assignments,
             "configured_primary": assignments["primary"],
             "models": models,
@@ -773,8 +794,11 @@ class MultiModelAIEngine:
                 model["name"] == assignments["primary"],
             ),
         )["name"]
-        if primary != assignments["primary"]:
+        installed = {model.get("name") for model in models}
+        stale = [role for role in ("reviewer", "fallback") if assignments.get(role) not in installed]
+        if primary != assignments["primary"] or stale:
             assignments["primary"] = primary
+            assignments.update({role: primary for role in stale})
             self.update_settings({"model_assignments": assignments})
 
         with self._inference_lock:
@@ -801,6 +825,9 @@ class MultiModelAIEngine:
         fallback = assignments.get("fallback")
         if role != "fallback" and fallback in installed:
             return fallback, True, f"Assigned {role} model '{model}' is not installed; using configured fallback '{fallback}'."
+        primary = assignments.get("primary")
+        if role != "primary" and primary in installed:
+            return primary, True, f"Assigned {role} model '{model}' is not installed; using primary '{primary}'."
         raise AIEngineError(
             f"Assigned {role} model '{model}' is not installed, and the configured fallback is unavailable."
         )
@@ -1166,6 +1193,37 @@ class MultiModelAIEngine:
         result = self.generate_text(prompt, json_mode=True, **kwargs)
         return self.parse_json_response(result["text"]), result
 
+    def video_analysis_available(self) -> bool:
+        settings = self.get_settings()
+        cfg = settings.get("cloud_providers", {}).get("gemini", {})
+        return (
+            bool(settings.get("video_analysis", True))
+            and settings.get("routing_mode", "auto") != "offline_only"
+            and bool(cfg.get("enabled"))
+            and bool(str(cfg.get("api_key", "") or "").strip())
+            and self.cloud_registry.get("gemini") is not None
+            and time.monotonic() >= self._cloud_cooldown_until.get("gemini", 0.0)
+        )
+
+    def analyze_video_json(self, video_path: str, prompt: str, timeout: float = 900.0) -> Tuple[Any, Dict[str, Any]]:
+        if not self.video_analysis_available():
+            raise AIEngineError("Gemini video analysis is turned off or unavailable.")
+        cfg = self.get_settings().get("cloud_providers", {}).get("gemini", {})
+        provider = self.cloud_registry.get("gemini")
+        model = self.task_model("gemini", "analysis") or str(cfg.get("model") or provider.spec.default_model)
+        try:
+            result = provider.analyze_video(
+                api_key=str(cfg.get("api_key", "") or "").strip(),
+                video_path=str(video_path),
+                prompt=prompt,
+                model=model,
+                timeout=timeout,
+            )
+        except CloudProviderError as exc:
+            self._record_cloud_failure("gemini", exc)
+            raise AIEngineError(str(exc)) from exc
+        return self.parse_json_response(result["text"]), result
+
     def embed_texts(self, texts: Sequence[str], timeout: float = 90.0) -> Tuple[List[List[float]], str]:
         if not texts:
             return [], ""
@@ -1190,6 +1248,9 @@ class MultiModelAIEngine:
         top_k: int,
         processing_mode: Optional[str] = None,
         progress_cb: Optional[Callable[[str, float], None]] = None,
+        replay_heatmap: Optional[List[Dict[str, Any]]] = None,
+        visual_moments: Optional[List[Dict[str, Any]]] = None,
+        brief: str = "",
     ) -> Dict[str, Any]:
         mode = processing_mode or self.get_settings()["processing_mode"]
         if mode not in PROCESSING_MODES:
@@ -1200,30 +1261,44 @@ class MultiModelAIEngine:
         used_models: List[str] = []
         used_sources: List[str] = []
         warnings: List[str] = []
+        heat = [self._chunk_signals(chunk, replay_heatmap, visual_moments) for chunk in chunks]
+        chunks, window_scores, heat = self._shortlist_chunks(
+            chunks, top_k, warnings, heat=heat, progress_cb=progress_cb, brief=brief
+        )
 
         pickers = [("primary", True)] + ([("reviewer", False)] if mode == "maximum_quality" else [])
         for picker_role, picker_cloud in pickers:
-            for index, chunk in enumerate(chunks):
-                if progress_cb:
-                    progress_cb(
-                        f"Analyzing transcript chunk {index + 1}/{len(chunks)} with the {picker_role} model...",
-                        33.0 + 5.0 * (index + 1) / max(1, len(chunks)),
-                    )
-                prompt = self._candidate_prompt(chunk, min_seconds, max_seconds, min(3, max(1, top_k)))
+            def run_chunk(chunk, picker_role=picker_role, picker_cloud=picker_cloud):
+                prompt = self._candidate_prompt(chunk, min_seconds, max_seconds, min(3, max(1, top_k)), brief=brief)
                 try:
-                    parsed, result = self.generate_json(
+                    return self.generate_json(
                         prompt,
                         system_prompt="You identify self-contained podcast clips and return only valid JSON.",
                         role=picker_role,
                         allow_cloud=picker_cloud,
                         task="analysis",
                         timeout=180.0,
-                    )
+                    ), None
                 except AIEngineError as exc:
+                    return None, exc
+
+            # Cloud chunks run concurrently; local Ollama calls still queue on _inference_lock.
+            pool = ThreadPoolExecutor(max_workers=CHUNK_WORKERS)
+            outcomes = pool.map(run_chunk, chunks)
+            for index, chunk in enumerate(chunks):
+                if progress_cb:
+                    progress_cb(
+                        f"Analyzing transcript chunk {index + 1}/{len(chunks)} with the {picker_role} model...",
+                        33.0 + 5.0 * (index + 1) / max(1, len(chunks)),
+                    )
+                outcome, exc = next(outcomes)
+                if exc is not None:
+                    pool.shutdown(wait=False, cancel_futures=True)
                     if picker_role == "primary":
-                        raise
+                        raise exc
                     warnings.append(f"Second-opinion clip picker skipped: {exc}")
                     break
+                parsed, result = outcome
                 used_models.append(result["model"])
                 used_sources.append(result.get("source", "ollama"))
                 if result.get("warning"):
@@ -1239,7 +1314,21 @@ class MultiModelAIEngine:
                     candidate = self._validate_candidate(entry, chunk, min_seconds, max_seconds)
                     if candidate:
                         candidate["selection_model"] = result["model"]
+                        signal = heat[index]
+                        if window_scores[index] is not None:
+                            window_value = max(window_scores[index], 100.0 * self._hot_signal(signal))
+                            candidate["picker_score"] = candidate["virality_score"]
+                            candidate["window_score"] = int(round(window_value))
+                            candidate["virality_score"] = int(round(
+                                0.6 * candidate["virality_score"] + 0.4 * window_value
+                            ))
+                        if signal.get("replay") is not None:
+                            candidate["audience_replay"] = round(signal["replay"], 2)
+                        if signal.get("visual") is not None:
+                            candidate["visual_score"] = int(round(signal["visual"] * 100))
+                            candidate["visual_reason"] = signal.get("visual_reason", "")
                         candidates.append(candidate)
+            pool.shutdown(wait=False)
 
         primary_source = used_sources[0] if used_sources else "ollama"
         candidates = self._dedupe_by_overlap(candidates)
@@ -1262,7 +1351,7 @@ class MultiModelAIEngine:
                     38.5,
                 )
             candidates, reviewer_models, review_warning = self._review_candidates(
-                candidates, sentences, top_k, mode, progress_cb=progress_cb
+                candidates, sentences, top_k, mode, progress_cb=progress_cb, brief=brief
             )
             used_models.extend(reviewer_models)
             if review_warning:
@@ -1303,6 +1392,170 @@ class MultiModelAIEngine:
             },
         }
 
+    def _shortlist_chunks(
+        self,
+        chunks: List[List[Dict[str, Any]]],
+        top_k: int,
+        warnings: List[str],
+        heat: Optional[List[Dict[str, Any]]] = None,
+        progress_cb: Optional[Callable[[str, float], None]] = None,
+        brief: str = "",
+    ) -> Tuple[List[List[Dict[str, Any]]], List[Optional[float]], List[Dict[str, Any]]]:
+        heat = heat or [{} for _ in chunks]
+        unscored: List[Optional[float]] = [None] * len(chunks)
+        keep = max(3, -(-top_k // 2) + 2)
+        if len(chunks) <= keep:
+            return chunks, unscored, heat
+        if progress_cb:
+            progress_cb(f"Scoring {len(chunks)} transcript windows to find the strongest moments...", 33.0)
+        offsets = list(range(0, len(chunks), SCORE_BATCH_CHUNKS))
+
+        def run_batch(offset):
+            prompt = self._score_prompt(
+                chunks[offset:offset + SCORE_BATCH_CHUNKS], offset, heat[offset:offset + SCORE_BATCH_CHUNKS], brief=brief
+            )
+            try:
+                return self.generate_json(
+                    prompt,
+                    system_prompt="You rank podcast transcript windows for short-form potential and return only valid JSON.",
+                    role="primary",
+                    allow_cloud=True,
+                    task="analysis",
+                    timeout=120.0,
+                )[0], None
+            except AIEngineError as exc:
+                return None, exc
+
+        scores: Dict[int, float] = {}
+        with ThreadPoolExecutor(max_workers=CHUNK_WORKERS) as pool:
+            for parsed, exc in pool.map(run_batch, offsets):
+                if exc is not None:
+                    warnings.append(f"Window scoring batch skipped: {exc}")
+                    continue
+                entries = parsed.get("windows", []) if isinstance(parsed, dict) else parsed
+                for item in entries if isinstance(entries, list) else []:
+                    if not isinstance(item, dict):
+                        continue
+                    index = self._sentence_id(item.get("id"))
+                    try:
+                        score = float(item.get("score"))
+                    except (TypeError, ValueError):
+                        continue
+                    if index is not None and 0 <= index < len(chunks):
+                        scores[index] = score
+        if not scores:
+            warnings.append("Window scoring returned nothing; every transcript window was analyzed.")
+            return chunks, unscored, heat
+        ranked = sorted(range(len(chunks)), key=lambda i: -scores.get(i, 50.0))
+        picked = ranked[:keep]
+        hot = sorted(
+            (i for i in ranked[keep:] if self._hot_signal(heat[i])),
+            key=lambda i: -self._hot_signal(heat[i]),
+        )[:max(1, keep // 3)]
+        for i in hot:
+            cold = [j for j in picked if not self._hot_signal(heat[j])]
+            if not cold:
+                break
+            picked.remove(cold[-1])
+            picked.append(i)
+        picked.sort()
+        return [chunks[i] for i in picked], [scores.get(i) for i in picked], [heat[i] for i in picked]
+
+    @staticmethod
+    def _hot_signal(signal: Dict[str, Any]) -> float:
+        replay = signal.get("replay") or 0.0
+        visual = signal.get("visual") or 0.0
+        return max(replay if replay >= REPLAY_HOT else 0.0, visual if visual >= VISUAL_HOT else 0.0)
+
+    @classmethod
+    def _chunk_signals(
+        cls,
+        chunk: List[Dict[str, Any]],
+        heatmap: Optional[List[Dict[str, Any]]],
+        visual_moments: Optional[List[Dict[str, Any]]],
+    ) -> Dict[str, Any]:
+        signal: Dict[str, Any] = {}
+        # The opening seconds replay highest on most videos only because every viewer starts there.
+        replay = cls._chunk_peak(chunk, heatmap, REPLAY_SKIP_SECONDS)
+        if replay:
+            signal["replay"] = float(replay["value"])
+        visual = cls._chunk_peak(chunk, visual_moments, 0.0)
+        if visual:
+            signal["visual"] = float(visual["value"])
+            signal["visual_reason"] = str(visual.get("reason", "") or "").strip()[:160]
+        return signal
+
+    @staticmethod
+    def _chunk_peak(
+        chunk: List[Dict[str, Any]],
+        points: Optional[List[Dict[str, Any]]],
+        skip_seconds: float,
+    ) -> Optional[Dict[str, Any]]:
+        if not points or not chunk:
+            return None
+        start = float(chunk[0].get("start", 0))
+        end = float(chunk[-1].get("end", 0))
+        best = None
+        for point in points:
+            try:
+                mid = (float(point["start"]) + float(point["end"])) / 2.0
+                value = float(point["value"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if mid >= skip_seconds and start <= mid <= end and (best is None or value > float(best["value"])):
+                best = point
+        return best
+
+    @staticmethod
+    def _score_prompt(
+        chunks: List[List[Dict[str, Any]]],
+        offset: int,
+        heat: Optional[List[Dict[str, Any]]] = None,
+        brief: str = "",
+    ) -> str:
+        blocks = []
+        for pos, chunk in enumerate(chunks):
+            text = " ".join(str(item.get("text", "")).strip() for item in chunk)
+            signal = heat[pos] if heat and pos < len(heat) else {}
+            tags = []
+            if signal.get("replay") is not None:
+                tags.append(f"audience replay {signal['replay']:.2f}")
+            if signal.get("visual") is not None:
+                reason = f": {signal['visual_reason']}" if signal.get("visual_reason") else ""
+                tags.append(f"on-camera moment {signal['visual']:.2f}{reason}")
+            tag = f" ({'; '.join(tags)})" if tags else ""
+            blocks.append(
+                f"W{offset + pos} [{float(chunk[0].get('start', 0)):.1f}-{float(chunk[-1].get('end', 0)):.1f}]{tag} {text}"
+            )
+        return (
+            "You are a senior short-form video strategist. Score EVERY window below by how well its best moment "
+            "would work as a standalone TikTok, Reel or Short.\n"
+            "Rules:\n"
+            "1. score is an integer 0 to 100. Use the whole range; most windows of a normal video are not clippable.\n"
+            "2. The main test: would the first 2 seconds of its best moment stop a cold viewer who has seen nothing else? "
+            "Windows that only work with earlier context score low.\n"
+            "3. Reward strong hooks, conflict, surprise, emotion, novelty, big numbers and a clear payoff.\n"
+            "4. Put intros, outros, sponsor reads, housekeeping and rambling transitions under 30.\n"
+            "5. audience replay (0 to 1) shows how often real YouTube viewers rewatched that stretch. A high value is "
+            "strong evidence the moment lands, so weigh it up, but the window must still work for a cold viewer.\n"
+            "6. on-camera moment (0 to 1) comes from a model that watched and heard the video: reactions, laughter, "
+            "gestures, demonstrations or reveals the transcript cannot show. Weigh it up the same way.\n"
+            "7. Return exactly one entry per window, using its id.\n"
+            'Return JSON only: {"windows":[{"id":"W0","score":72,"reason":"Very short reason"}]}\n\n'
+            + MultiModelAIEngine._brief_block(brief, "Score each window on how well it delivers the brief AND works as a standalone short.")
+            + "Windows:\n" + "\n".join(blocks)
+        )
+
+    @staticmethod
+    def _brief_block(brief: str, instruction: str) -> str:
+        brief = str(brief or "").strip()
+        if not brief:
+            return ""
+        return (
+            "CREATOR BRIEF (the creator's own notes: topics, questions, an outline or a doc about this video). "
+            f"{instruction}\n<brief>\n{brief}\n</brief>\n\n"
+        )
+
     @staticmethod
     def _chunk_sentences(sentences: List[Dict[str, Any]], max_chars: int = 3000) -> List[List[Dict[str, Any]]]:
         chunks: List[List[Dict[str, Any]]] = []
@@ -1330,6 +1583,7 @@ class MultiModelAIEngine:
         min_seconds: float,
         max_seconds: float,
         count: int,
+        brief: str = "",
     ) -> str:
         lines = []
         for pos, item in enumerate(sentences):
@@ -1344,19 +1598,32 @@ class MultiModelAIEngine:
             "Rules:\n"
             "1. Pick clips by sentence id. start_id is the first sentence, end_id is the last sentence (inclusive).\n"
             "2. Best clips are a question and its full answer, a surprising claim with its proof, or a short story with its payoff.\n"
-            "3. start_id must make sense with no context: prefer the question itself or a bold opening line. Never start on "
+            "3. start_id must make sense with no context: prefer the question itself or a bold opening line. In an interview or podcast, when the clip "
+            "is a guest's answer, start_id is the host's question that prompted it (its core sentence, not the small talk before it), "
+            "never the first sentence of the answer. Never start on "
             "a sentence that begins with and, but, so, because, that, which, or refers back with it/this/that.\n"
             "4. end_id must be the sentence that lands the answer or punchline. Never end mid-explanation or on a new question.\n"
             "5. Clips must not overlap each other.\n"
             "6. hook: a scroll-stopping caption of 4 to 10 words written by you for the top of the video, grounded in what is said. "
-            "No emojis, no hashtags, no quotes.\n"
+            "No emojis, no hashtags, no quotes. Use the strongest fitting pattern: open question (Why does everyone get "
+            "this wrong?), hot take (Stop doing this. Seriously.), number shock (97% of people miss this.), story loop "
+            "(This one email almost ruined me.) or POV (POV: you finally understand it.). Name the concrete thing that "
+            "happens in THIS clip: the number, claim, name or action. A hook that could fit any clip of this video is "
+            "wrong; if nothing concrete can be named, quote the clip's strongest line. Write it in the transcript's language.\n"
             "7. question: the question the clip answers, in under 12 words.\n"
+            "8. 2-second test: the start_id sentence must stop a cold viewer from scrolling. If it would not, "
+            "move start_id or skip the clip.\n"
+            "9. If the opening needs earlier context, move start_id earlier. Never cut the payoff to make room.\n"
+            "10. Every clip must land a different point. Never return two clips with the same story, claim or joke.\n"
+            "11. Skip intros, outros, sponsor reads and housekeeping unless they are the hook.\n"
             "Return JSON only:\n"
             '{"clips":[{"start_id":12,"end_id":19,"type":"qa","question":"Why do creators burn out?",'
             '"hook":"He worked 14 hours a day until this happened","title":"Clear descriptive title of 8-14 words",'
             '"virality_score":92,"reason":"Complete question and answer with a strong payoff"}]}\n'
             "type is one of qa, story, insight, hot_take.\n\n"
-            "Transcript:\n" + "\n".join(lines)
+            + MultiModelAIEngine._brief_block(brief, "Prefer clips that deliver what the brief asks for; a clip that "
+                                              "matches the brief beats a generic viral moment. Every rule above still applies.")
+            + "Transcript:\n" + "\n".join(lines)
         )
 
     @staticmethod
@@ -1443,6 +1710,72 @@ class MultiModelAIEngine:
                 kept.append(candidate)
         return kept
 
+    def _panel_discussion(
+        self,
+        candidates_text: List[str],
+        count: int,
+        brief: str,
+    ) -> Tuple[Dict[int, Dict[str, Any]], List[str], List[str]]:
+        def ask(agent):
+            key, name, focus = agent
+            prompt = (
+                f"You are the {name} on a short-form video editorial panel. {focus} Score every one of the {count} "
+                "clips 0 to 100 from your angle only and give one blunt sentence each. Use the whole range. Return JSON only: "
+                '{"notes":[{"index":0,"score":80,"note":"One blunt sentence","hook":"Optional sharper hook"}]}\n\n'
+                + self._brief_block(brief, "Judge each clip against the brief too.")
+                + "Clips:\n" + "\n".join(candidates_text)
+            )
+            try:
+                parsed, result = self.generate_json(
+                    prompt,
+                    system_prompt=f"You are a {name} for viral short-form video. Return only valid JSON.",
+                    role="reviewer",
+                    task="review",
+                    timeout=120.0,
+                )
+                return key, name, parsed, result, None
+            except AIEngineError as exc:
+                return key, name, None, None, exc
+
+        panel: Dict[int, Dict[str, Any]] = {}
+        models: List[str] = []
+        warnings: List[str] = []
+        with ThreadPoolExecutor(max_workers=CHUNK_WORKERS) as pool:
+            for key, name, parsed, result, exc in pool.map(ask, PANEL_AGENTS):
+                if exc is not None:
+                    warnings.append(f"{name} skipped: {exc}")
+                    continue
+                models.append(result["model"])
+                notes = parsed.get("notes", []) if isinstance(parsed, dict) else parsed
+                for item in notes if isinstance(notes, list) else []:
+                    if not isinstance(item, dict):
+                        continue
+                    try:
+                        index = int(item.get("index"))
+                        score = max(0, min(100, int(float(item.get("score")))))
+                    except (TypeError, ValueError):
+                        continue
+                    if not 0 <= index < count:
+                        continue
+                    entry = {"score": score, "note": str(item.get("note", "") or "").strip()[:200]}
+                    hook = " ".join(str(item.get("hook") or "").split())
+                    if hook:
+                        entry["hook"] = hook[:120]
+                    panel.setdefault(index, {})[key] = entry
+        return panel, list(dict.fromkeys(models)), warnings
+
+    @staticmethod
+    def _panel_text(panel: Dict[int, Dict[str, Any]]) -> str:
+        names = {key: name for key, name, _ in PANEL_AGENTS}
+        lines = []
+        for index in sorted(panel):
+            views = []
+            for key, entry in panel[index].items():
+                hook = f" (suggests hook: {entry['hook']})" if entry.get("hook") else ""
+                views.append(f"{names.get(key, key)} {entry['score']}: {entry['note']}{hook}")
+            lines.append(f"Clip {index}: " + " | ".join(views))
+        return "\n".join(lines)
+
     def _review_candidates(
         self,
         candidates: List[Dict[str, Any]],
@@ -1450,6 +1783,7 @@ class MultiModelAIEngine:
         top_k: int,
         mode: str,
         progress_cb: Optional[Callable[[str, float], None]] = None,
+        brief: str = "",
     ) -> Tuple[List[Dict[str, Any]], List[str], Optional[str]]:
         shortlist_size = max(top_k * (4 if mode == "maximum_quality" else 2), 8 if mode == "maximum_quality" else 5)
         shortlist = candidates[: min(len(candidates), shortlist_size)]
@@ -1472,13 +1806,34 @@ class MultiModelAIEngine:
                     f"{index}: {candidate['title']} | {candidate['start']:.1f}-{candidate['end']:.1f}s | "
                     f"Hook: {candidate['hook']} | Draft reason: {candidate['reason']} | Transcript: {context[:3000]}"
                 )
-            prompt = (
-                f"Review candidate clips for completeness, context, factual support, and distinctiveness. "
-                f"Mode: {mode}. Rank each of the {len(batch)} candidates from strongest to weakest. "
-                "Do not change timestamps or invent information. Return JSON only: "
-                '{"ranking":[{"index":0,"score":90,"reason":"Short reason"}]}\n\n'
-                + "\n".join(candidates_text)
-            )
+            panel: Dict[int, Dict[str, Any]] = {}
+            if mode == "maximum_quality":
+                if progress_cb:
+                    names = ", ".join(agent[1] for agent in PANEL_AGENTS)
+                    progress_cb(f"Editorial panel ({names}) is debating batch {batch_index + 1}/{len(batches)}...", 38.8)
+                panel, panel_models, panel_warnings = self._panel_discussion(candidates_text, len(batch), brief)
+                models_used.extend(panel_models)
+                warnings.extend(panel_warnings)
+            if panel:
+                prompt = (
+                    "You are the producer of a short-form channel. Your editorial panel argued about the clips below. "
+                    "Weigh their arguments, settle the disagreements, and give the final ranking. A clip that fails the "
+                    "Story Editor (needs earlier context or has no payoff) cannot rank high whatever its hook. If a "
+                    "clearly stronger hook (4 to 10 words, grounded in what is said) came out of the discussion, return "
+                    "it as hook; otherwise leave hook out. Do not change timestamps or invent information. Return JSON only: "
+                    '{"ranking":[{"index":0,"score":90,"reason":"Short reason","hook":"Optional sharper hook"}]}\n\n'
+                    + self._brief_block(brief, "Clips that deliver the brief should rank higher.")
+                    + "Clips:\n" + "\n".join(candidates_text)
+                    + "\n\nPanel discussion:\n" + self._panel_text(panel)
+                )
+            else:
+                prompt = (
+                    f"Review candidate clips for completeness, context, factual support, and distinctiveness. "
+                    f"Mode: {mode}. Rank each of the {len(batch)} candidates from strongest to weakest. "
+                    "Do not change timestamps or invent information. Return JSON only: "
+                    '{"ranking":[{"index":0,"score":90,"reason":"Short reason"}]}\n\n'
+                    + "\n".join(candidates_text)
+                )
             try:
                 parsed, result = self.generate_json(
                     prompt,
@@ -1509,6 +1864,12 @@ class MultiModelAIEngine:
                         )
                         reviewed_candidate["review_reason"] = str(item.get("reason", "")).strip()
                         reviewed_candidate["review_model"] = result["model"]
+                        if index in panel:
+                            reviewed_candidate["panel"] = panel[index]
+                            hook = " ".join(str(item.get("hook") or "").split())
+                            if 3 <= len(hook.split()) <= 16 and hook != candidate["hook"]:
+                                reviewed_candidate["draft_hook"] = candidate["hook"]
+                                reviewed_candidate["hook"] = hook
                         reviewed.append(reviewed_candidate)
                     except (IndexError, TypeError, ValueError):
                         continue

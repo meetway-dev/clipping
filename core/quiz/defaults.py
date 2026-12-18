@@ -16,6 +16,7 @@ def _strip(s: Dict[str, Any]) -> Dict[str, Any]:
     for key in PER_QUIZ:
         s[key] = ""
     s["ai_visuals"]["generated"] = {}
+    s["explanation_style"] = {}
     s["ai_visuals"]["background_prompt"] = ""
     for key in ("headline", "subline", "badge"):
         s["thumbnail"][key] = ""

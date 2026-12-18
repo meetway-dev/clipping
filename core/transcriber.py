@@ -1,3 +1,4 @@
+import os
 import subprocess
 import wave
 import ctypes
@@ -18,6 +19,28 @@ except Exception:
     pass
 
 from .config import FFMPEG_PATH, TEMP_DIR
+
+CPU_THREADS = max(4, (os.cpu_count() or 8) // 2)
+
+
+def _register_nvidia_dlls() -> None:
+    try:
+        import nvidia
+    except ImportError:
+        return
+    for root in getattr(nvidia, "__path__", []):
+        for bin_dir in Path(root).glob("*/bin"):
+            if not bin_dir.is_dir():
+                continue
+            try:
+                os.add_dll_directory(str(bin_dir))
+            except (AttributeError, OSError):
+                pass
+            if str(bin_dir) not in os.environ.get("PATH", ""):
+                os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+
+
+_register_nvidia_dlls()
 
 class AudioTranscriber:
     """
@@ -90,6 +113,7 @@ class AudioTranscriber:
                             self.model_size,
                             device=target_device,
                             compute_type=comp_type,
+                            cpu_threads=CPU_THREADS,
                             download_root=str(TEMP_DIR / "whisper_cache")
                         )
                     except Exception as e:
@@ -98,6 +122,7 @@ class AudioTranscriber:
                             self.model_size,
                             device="cpu",
                             compute_type="int8",
+                            cpu_threads=CPU_THREADS,
                             download_root=str(TEMP_DIR / "whisper_cache")
                         )
                     AudioTranscriber._shared_models.clear()
@@ -142,7 +167,7 @@ class AudioTranscriber:
             audio_data = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
             return audio_data
 
-    def transcribe(self, video_path: str, language: Optional[str] = None) -> Dict[str, Any]:
+    def transcribe(self, video_path: str, language: Optional[str] = None, progress_cb=None) -> Dict[str, Any]:
         """
         Transcribes the video audio and returns structured segments
         with full word-level timestamps.
@@ -192,18 +217,21 @@ class AudioTranscriber:
                     "text": seg.text.strip(),
                     "words": words_data
                 })
+                if progress_cb:
+                    progress_cb(seg.end, info.duration)
 
         except RuntimeError as run_err:
             # If cublas or CUDA runtime DLL error occurs during generator evaluation
             err_msg = str(run_err).lower()
-            if "cublas" in err_msg or "cudnn" in err_msg or "cannot be loaded" in err_msg:
+            if "cublas" in err_msg or "cudnn" in err_msg or "cannot be loaded" in err_msg or "out of memory" in err_msg:
                 print(f"[Transcriber Warning] CUDA runtime exception ({run_err}). Automatically recovering on CPU (int8)...")
                 from faster_whisper import WhisperModel
                 self._model = WhisperModel(
                     self.model_size,
                     device="cpu",
                     compute_type="int8",
-                    download_root=str(TEMP_DIR / "whisper_cache")
+                    cpu_threads=CPU_THREADS,
+                            download_root=str(TEMP_DIR / "whisper_cache")
                 )
                 with AudioTranscriber._shared_lock:
                     AudioTranscriber._shared_models.clear()
@@ -238,6 +266,8 @@ class AudioTranscriber:
                         "text": seg.text.strip(),
                         "words": words_data
                     })
+                    if progress_cb:
+                        progress_cb(seg.end, info.duration)
             else:
                 raise run_err
 

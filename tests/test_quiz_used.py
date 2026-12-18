@@ -50,3 +50,40 @@ def test_replace_used_swaps_only_used_questions_with_fresh_ones(tmp_path):
     dup = lambda p: {"questions": [{"n": 1, "question": "Fresh one?", "options": ["a", "b", "c"], "correctAnswer": "A"}]}
     assert replace_used(quiz, [], llm=dup, only={0}) == []
     assert replace_used(quiz, [], llm=lambda p: 1 / 0) == []
+    near = lambda p: {"questions": [{"n": 1, "question": "What planet is red", "options": ["a", "b", "c"], "correctAnswer": "A"}]}
+    assert replace_used(quiz, questions(path), llm=near, only={0}) == []
+
+
+def test_replace_used_retries_rejects_and_sends_quiz_category():
+    from core.quiz.generator import replace_used
+    opts = [{"id": "A", "text": "Paris"}, {"id": "B", "text": "Rome"}, {"id": "C", "text": "Oslo"}]
+    quiz = {"title": "World capitals", "questions": [
+        {"question": "Capital of France?", "options": opts, "correctAnswer": "A", "usedBefore": "x"},
+        {"question": "Capital of Italy?", "options": opts, "correctAnswer": "B"}]}
+    replies = iter(["Capital of Italy?", "Capital of Norway?"])
+    prompts = []
+
+    def llm(prompt):
+        prompts.append(prompt)
+        return {"questions": [{"n": 1, "question": next(replies), "options": ["Oslo", "Bern", "Rome"], "correctAnswer": "A"}]}
+
+    swaps = replace_used(quiz, [], llm=llm, seed=1)
+    assert [s["replacement"]["question"] for s in swaps] == ["Capital of Norway?"]
+    assert "World capitals" in prompts[0] and "Capital of Italy?" in prompts[0].split("match its category")[1]
+    assert "- Capital of Italy?" in prompts[1].split("The quiz")[0]
+
+
+def test_one_changed_word_is_a_different_question(tmp_path):
+    path = tmp_path / "used.json"
+    used.record([{"question": "Which planet is known as the Red Planet?"}, {"question": "Which is the largest ocean on Earth?"}], path)
+    quiz = {"questions": [{"question": "Which planet is known as the Blue Planet?"}, {"question": "Which is the smallest ocean on Earth?"},
+                          {"question": "What planet is known as the red planet"}, {"question": "Which is the largest oceans on Earth"}]}
+    flags = [bool(q.get("usedBefore")) for q in used.mark(quiz, path)["questions"]]
+    assert flags == [False, False, True, True]
+
+
+def test_default_history_file_follows_config(tmp_path, monkeypatch):
+    from core import config
+    monkeypatch.setattr(config, "QUIZ_USED_FILE", tmp_path / "h.json")
+    used.record([{"question": "Only here?"}])
+    assert (tmp_path / "h.json").exists() and used.questions() == ["Only here?"]

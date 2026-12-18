@@ -1,12 +1,13 @@
 import math
 from typing import Any, Dict
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from core.visual_style import contrast_ratio, readable_ink
 
 from .templates import (
-    FONT_FILES, GREEN, GREEN_DEEP, Template, draw_check, draw_text, load_font, particles, paste, radial_gradient, supersample, vertical_gradient,
+    FONT_FILES, GREEN, GREEN_DEEP, RED, Template, draw_check, draw_text, fit_text, load_font, noise_texture, particles, paste, radial_gradient,
+    supersample, vertical_gradient,
 )
 
 WHITE = (255, 255, 255)
@@ -189,6 +190,74 @@ class Studio(Template):
         return supersample(w, h, paint)
 
 
+class Whiteboard(Template):
+    id, label, group = "whiteboard", "Whiteboard Class", "clean"
+    description = "Plaster wall, coloured numbered question, red marker underline, radio answers and a picture on the side. Long 16:9 quizzes."
+    display = text_font = expl_font = "segoe_b"
+    countdown, card_entrance, side_list = "template", "fade", True
+    text_color, muted, accent, accent2 = INK, (90, 96, 110), (214, 51, 132), (214, 51, 132)
+    timer_track = (0, 0, 0, 30)
+    INKS = ((124, 58, 237), (21, 128, 61), (29, 78, 216), (194, 65, 12), (190, 24, 93))
+
+    def __init__(self):
+        self._bg: Dict[Any, Image.Image] = {}
+
+    def background(self, ctx):
+        key = (ctx.w, ctx.h)
+        if key not in self._bg:
+            self._bg[key] = noise_texture(ctx.w, ctx.h, (224, 222, 216), 16, 7).filter(ImageFilter.GaussianBlur(max(1, 2 * ctx.s)))
+        return self._bg[key].copy()
+
+    def header(self, frame, ctx, box, number, total, alpha):
+        return None
+
+    def question_panel(self, ctx, w, h, text):
+        n = getattr(ctx, "number", 1)
+        text = f"{n}. {text}"
+        ink = self.INKS[(n - 1) % len(self.INKS)]
+
+        def paint(img, d, W, H, k):
+            u = ctx.s * k
+            font, lines, line_h = fit_text(text, self.text_font, W, H - 30 * u, 64 * u, 30 * u, 1.2)
+            for j, line in enumerate(lines):
+                d.text((0, j * line_h), line, font=font, fill=ink)
+            y = len(lines) * line_h + 6 * u
+            d.line((0, y, max(font.getlength(x) for x in lines), y), fill=RED + (255,), width=max(1, int(5 * u)))
+        return supersample(w, h, paint)
+
+    def card(self, ctx, w, h, label, text, state, index, image=None):
+        good = state == "correct"
+
+        def paint(img, d, W, H, k):
+            u = ctx.s * k
+            r = min(H * 0.2, 20 * u)
+            cx, cy = r + 4 * u, H / 2
+            d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=RED + (255,), width=max(1, int(4 * u)))
+            if good:
+                ri = r * 0.55
+                d.ellipse((cx - ri, cy - ri, cx + ri, cy + ri), fill=GREEN_DEEP + (255,))
+            x0 = cx + r * 2
+            if image is not None:
+                self._card_text(d, k, x0, H * 0.1, W, H * 0.9, text, ctx, INK, image, img)
+            else:
+                draw_text(d, (x0, H * 0.1, W, H * 0.9), text, "segoe_sb", min(H * 0.42, 46 * u), 22 * u,
+                          (GREEN_DEEP if good else INK), align="left")
+        return supersample(w, h, paint)
+
+    def draw_countdown(self, frame, ctx, box, value, frac, t, style, alpha=1.0):
+        if style not in ("", "template"):
+            return super().draw_countdown(frame, ctx, box, value, frac, t, style, alpha)
+        x0, y0, x1, y1 = box
+        size = int(min(x1 - x0, y1 - y0, 150 * ctx.s))
+
+        def paint(img, d, W, H, k):
+            p = W * 0.06
+            d.ellipse((p, p, W - p, H - p), fill=WHITE + (255,), outline=(0, 0, 0, 40), width=max(1, int(W * 0.015)))
+            d.arc((p, p, W - p, H - p), -90, -90 + 360 * frac, fill=(RED if value <= 3 else self.accent) + (255,), width=max(1, int(W * 0.05)))
+            d.text((W / 2, H / 2), str(value), font=load_font(FONT_FILES[self.display], int(H * 0.42)), fill=INK, anchor="mm")
+        paste(frame, supersample(size, size, paint), (x0 + x1) / 2 - size / 2, (y0 + y1) / 2 - size / 2, alpha)
+
+
 def _s(id, label, description, group, **cfg) -> Studio:
     return Studio(id, label, description, group, cfg)
 
@@ -285,4 +354,5 @@ CLEAN = [
        bg=((76, 110, 245), (30, 42, 120), "radial"), motif="blobs", motif_color=(255, 255, 255, 14), accent=(255, 212, 59), accent2=(116, 192, 252),
        countdown="ring", entrance="fade",
        panel={"fill": WHITE, "text": INK}, card={"fill": WHITE, "text": INK, "chips": (59, 91, 219), "shape": "round"}),
+    Whiteboard(),
 ]

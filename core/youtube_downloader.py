@@ -69,7 +69,7 @@ class YouTubeDownloader:
         if for_download:
             opts["ffmpeg_location"] = FFMPEG_PATH
             opts["merge_output_format"] = "mp4"
-            opts["format"] = "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[height<=1080]/best"
+            opts["format"] = "bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[height<=1080]/best"
             opts["overwrites"] = True
 
             if output_template:
@@ -127,8 +127,23 @@ class YouTubeDownloader:
             "thumbnail": thumbnail,
             "channel": info.get("uploader") or info.get("channel", "Unknown Channel"),
             "view_count": info.get("view_count", 0),
+            "heatmap": cls._replay_heatmap(info),
             "url": url.strip()
         }
+
+    @staticmethod
+    def _replay_heatmap(info: Dict[str, Any]) -> list:
+        points = []
+        for item in info.get("heatmap") or []:
+            try:
+                points.append({
+                    "start": float(item["start_time"]),
+                    "end": float(item["end_time"]),
+                    "value": max(0.0, min(1.0, float(item["value"]))),
+                })
+            except (KeyError, TypeError, ValueError):
+                continue
+        return points
 
     @classmethod
     def get_research_context(cls, url: str) -> Dict[str, Any]:

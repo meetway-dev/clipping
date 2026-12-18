@@ -258,3 +258,52 @@ class TestPaddingAndCameraLayouts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _face(cx, cy=450, w=200, score=0.9):
+    return {"x": cx - w / 2, "y": cy - w / 2, "w": w, "h": w, "cx": cx, "cy": cy, "score": score}
+
+
+def _contains(box, cx):
+    return box["x"] <= cx <= box["x"] + box["w"]
+
+
+def test_split_boxes_center_each_speaker_and_exclude_the_other():
+    frames = [[_face(480), _face(1440)] for _ in range(20)]
+    top, bottom = SmartFaceTracker.plan_split_boxes(frames, 1920, 1080, 1080 / 960)
+    assert _contains(top, 480) and not _contains(top, 1440)
+    assert _contains(bottom, 1440) and not _contains(bottom, 480)
+    assert abs(top["x"] + top["w"] / 2 - 480) <= 2
+    assert abs(bottom["x"] + bottom["w"] / 2 - 1440) <= 2
+    assert top["y"] <= 450 - 0.3 * top["h"] <= top["y"] + top["h"]
+    assert abs(top["w"] / top["h"] - 1080 / 960) < 0.02
+
+
+def test_split_boxes_handle_one_speaker_detected_more_often():
+    frames = [[_face(500), _face(1400)] for _ in range(12)] + [[_face(500)] for _ in range(4)]
+    top, bottom = SmartFaceTracker.plan_split_boxes(frames, 1920, 1080, 1080 / 960)
+    assert _contains(top, 500) and not _contains(top, 1400)
+    assert _contains(bottom, 1400) and not _contains(bottom, 500)
+
+
+def test_split_falls_back_for_alternating_closeups_or_solo():
+    closeups = [[_face(700 if i % 2 else 1200, w=400)] for i in range(30)]
+    assert SmartFaceTracker.plan_split_boxes(closeups, 1920, 1080, 1080 / 960) is None
+    solo = [[_face(960 + (i % 3) * 20)] for i in range(30)]
+    assert SmartFaceTracker.plan_split_boxes(solo, 1920, 1080, 1080 / 960) is None
+
+
+def test_split_boxes_keep_faces_centered_near_frame_edges():
+    frames = [[_face(400, w=214), _face(1500, w=214)] for _ in range(20)]
+    top, bottom = SmartFaceTracker.plan_split_boxes(frames, 1920, 1080, 1080 / 960)
+    assert abs(top["x"] + top["w"] / 2 - 400) <= 2
+    assert abs(bottom["x"] + bottom["w"] / 2 - 1500) <= 2
+
+
+def test_mouth_activity_accepts_scaled_float_face_boxes():
+    import numpy as np
+    from core.face_tracker import SmartFaceTracker
+    tracker = SmartFaceTracker.__new__(SmartFaceTracker)
+    frames = [np.zeros((120, 160, 3), np.uint8), np.full((120, 160, 3), 40, np.uint8)]
+    face = SmartFaceTracker._scale_face({"x": 20, "y": 10, "w": 50, "h": 60, "cx": 45, "cy": 40}, 1 / 1.5)
+    assert tracker.compute_mouth_activity(frames, face) > 0

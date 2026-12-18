@@ -38,7 +38,7 @@ from starlette.background import BackgroundTask
 
 from core.config import BASE_DIR, UPLOADS_DIR, OUTPUTS_DIR, TEMP_DIR, FFMPEG_PATH, DEFAULT_CONFIG
 from core.pipeline import ClipForgePipeline, sanitize_topic_filename, cached_transcribe
-from core.clip_hints import parse_clip_hints, hint_requests, merge_scan_clips
+from core.clip_hints import parse_clip_notes, hint_requests, merge_scan_clips, snap_hints_to_cues
 from core.sentence_aligner import SemanticSentenceAligner
 from core.transcriber import AudioTranscriber
 from core.viral_detector import ViralDetector
@@ -70,8 +70,10 @@ from core.quiz.oddone import generate as generate_odd_one_out, CHARSETS as ODD_O
 from core.quiz.wordguess import generate as generate_word_guess, CATEGORIES as WORD_CATEGORIES, HIDE as WORD_LEVELS, MAX_WORDS as WORD_MAX
 from core.quiz.mathquiz import generate as generate_math_quiz, LADDER as MATH_LEVELS, MAX_QUESTIONS as MATH_MAX
 from core.quiz import stickman as quiz_stickman
+from core.quiz import explain_style as quiz_explain
 from core.quiz import used as quiz_used
 from core.quiz import defaults as quiz_defaults
+from core.quiz import copydeck as quiz_copydeck
 from core.quiz.timeline import (
     FORMATS as QUIZ_FORMATS, SPLIT_COPY as QUIZ_SPLIT_COPY, RESOLUTIONS as QUIZ_RESOLUTIONS, FPS_CHOICES as QUIZ_FPS, TIMER_POSITIONS,
     THUMBNAIL_FONTS as QUIZ_THUMB_FONTS, THUMBNAIL_OUTLINES as QUIZ_THUMB_OUTLINES,
@@ -88,7 +90,7 @@ from core.quiz.render import (
     cleanup as quiz_render_cleanup, kill_tree as kill_quiz_render, missing_answers as quiz_missing_answers,
     start_process as start_quiz_render_process,
 )
-from core.quiz.thumbnail import ai_copy as quiz_thumbnail_copy, render_thumbnail as render_quiz_thumbnail, LAYOUTS as QUIZ_THUMB_LAYOUTS, STYLES as QUIZ_THUMB_STYLES
+from core.quiz.thumbnail import ai_copy as quiz_thumbnail_copy, render_thumbnail as render_quiz_thumbnail, LAYOUTS as QUIZ_THUMB_LAYOUTS, STYLES as QUIZ_THUMB_STYLES, EFFECTS as QUIZ_THUMB_EFFECTS
 from core.visual_style import rgb_to_hex
 from core.quiz.hooks import ai_hook as quiz_ai_hook, batch_quiz as quiz_batch
 from core.quiz.tts import list_voices as list_quiz_voices, preview as preview_quiz_voice, warm as warm_quiz_voice
@@ -1342,6 +1344,8 @@ def get_ai_config():
         "model_assignments": st.get("model_assignments", {}),
         "processing_mode": st.get("processing_mode", "maximum_quality"),
         "routing_mode": st.get("routing_mode", "auto"),
+        "model_routing": st.get("model_routing", "per_task"),
+        "video_analysis": st.get("video_analysis", True),
         "decision": decision,
         "cloud_providers": st.get("cloud_providers", {}),
         "provider_catalog": st.get("provider_catalog", []),
@@ -2145,7 +2149,12 @@ def run_pipeline_task(job_id: str, video_path: Optional[str], youtube_url: Optio
                 JOBS[job_id]["step_detail"] = detail or message
 
         # Step 0: Download from YouTube if URL provided
+        yt_info: Dict[str, Any] = {}
         if youtube_url:
+            try:
+                yt_info = YouTubeDownloader.get_info(youtube_url)
+            except Exception as exc:
+                print(f"[YouTube] Metadata lookup failed: {exc}")
             on_progress("Connecting to YouTube and downloading video stream...", 5, step=1, step_name="Download", detail="Fetching video stream from YouTube")
             def yt_progress(msg: str, pct: float):
                 scaled_pct = 5 + (pct * 0.15)  # 5% to 20%
@@ -2164,7 +2173,7 @@ def run_pipeline_task(job_id: str, video_path: Optional[str], youtube_url: Optio
         # Run ClipForge Pipeline
         pipeline = ClipForgePipeline(config={
             "device": "auto",
-            "whisper_model": "base"
+            "whisper_model": DEFAULT_CONFIG["whisper_model"]
         })
 
         result = pipeline.process_video(
@@ -2203,6 +2212,7 @@ def run_pipeline_task(job_id: str, video_path: Optional[str], youtube_url: Optio
             language=options.get("language", "en"),
             ai_processing_mode=options.get("ai_processing_mode"),
             selected_clips=options.get("selected_clips"),
+            replay_heatmap=yt_info.get("heatmap"),
             progress_cb=on_progress
         )
 
@@ -2218,13 +2228,9 @@ def run_pipeline_task(job_id: str, video_path: Optional[str], youtube_url: Optio
         source_type = "youtube" if source_url else "upload"
         source_identifier = source_url or project_title
 
-        if youtube_url:
-            try:
-                yt_info = YouTubeDownloader.get_info(youtube_url)
-                project_title = yt_info.get("title") or project_title
-                thumbnail_url = yt_info.get("thumbnail") or thumbnail_url
-            except Exception:
-                pass
+        if yt_info:
+            project_title = yt_info.get("title") or project_title
+            thumbnail_url = yt_info.get("thumbnail") or thumbnail_url
         elif not source_url:
             clean_name = Path(project_title).stem.replace("_", " ").replace("-", " ").title()
             project_title = clean_name
@@ -2265,12 +2271,14 @@ def _run_viral_scan(job_id: str, youtube_url: Optional[str], video_path: Optiona
     try:
         title = options.get("title") or ""
         thumbnail = ""
+        heatmap: List[Dict[str, Any]] = []
         if youtube_url:
             _set_scan_job(job_id, status="running", progress=2, stage="Download", detail="Reading the video details.")
             try:
                 info = YouTubeDownloader.get_info(youtube_url)
                 title = info.get("title") or title
                 thumbnail = info.get("thumbnail") or ""
+                heatmap = info.get("heatmap") or []
             except Exception as exc:
                 print(f"[ViralScan] Metadata lookup failed: {exc}")
 
@@ -2284,8 +2292,14 @@ def _run_viral_scan(job_id: str, youtube_url: Optional[str], video_path: Optiona
         _set_scan_job(job_id, status="running", progress=32, stage="Transcribe",
                       detail="Transcribing speech. This is saved, so clipping later skips this step.")
         language = options.get("language")
-        transcriber = AudioTranscriber(model_size="base", device="auto")
-        transcript = cached_transcribe(transcriber, video_path, None if not language or language == "auto" else language)
+        transcriber = AudioTranscriber(model_size=DEFAULT_CONFIG["whisper_model"], device="auto")
+
+        def on_transcribe(done: float, total: float):
+            if total > 0:
+                _set_scan_job(job_id, progress=round(32 + 23 * min(1.0, done / total), 1),
+                              detail=f"Transcribing speech... {int(done) // 60}:{int(done) % 60:02d} of {int(total) // 60}:{int(total) % 60:02d}")
+
+        transcript = cached_transcribe(transcriber, video_path, None if not language or language == "auto" else language, on_transcribe)
         segments = transcript.get("segments") or []
         duration = float(transcript.get("duration") or 0.0)
         if not segments:
@@ -2295,26 +2309,42 @@ def _run_viral_scan(job_id: str, youtube_url: Optional[str], video_path: Optiona
         max_s = float(options["max_clip_seconds"])
         detector = ViralDetector()
         note_clips: List[Dict[str, Any]] = []
-        hints = parse_clip_hints(options.get("hints"))
+        notes = parse_clip_notes(options.get("hints"))
+        hints = snap_hints_to_cues(notes["hints"], segments)
         if hints:
             _set_scan_job(job_id, progress=62, stage="Your notes", detail=f"Matching {len(hints)} pasted timestamps to complete sentences.")
             sentences = SemanticSentenceAligner.reconstruct_sentences(segments)
             requests = hint_requests(hints, duration, min_s, max_s)
+            notes["warnings"] += [f"{h.get('title') or h['start']}: starts after the video ends, skipped."
+                                  for h in hints if duration and h["start"] >= duration]
             if sentences and requests:
-                snapped = detector._snap_llm_clips(sentences, requests, min_s * 0.5, max_s)
+                longest = max(r["end"] - r["start"] for r in requests)
+                snapped = detector._snap_llm_clips(sentences, requests, min_s * 0.5, max(max_s, longest))
                 note_clips = detector._finalize_clip_edges(sentences, snapped, max_overlap_ratio=0.6)
 
         def on_ai(msg: str, pct: float):
             _set_scan_job(job_id, progress=round(65 + max(0.0, pct - 30.0) * 2.0, 1), stage="AI analysis", detail=msg)
 
-        _set_scan_job(job_id, progress=65, stage="AI analysis", detail="AI is reading the whole transcript for complete, standalone moments.")
-        ai_clips = detector.find_viral_clips(
-            segments=segments, min_seconds=min_s, max_seconds=max_s, top_k=20,
-            clip_mode="highlights", progress_cb=on_ai, processing_mode=options.get("ai_processing_mode"),
-        )
+        ai_clips: List[Dict[str, Any]] = []
+        brief = notes.get("brief", "")
+        if options.get("include_ai", True) or brief:
+            detail = ("AI is reading your notes and the whole transcript to find the moments you described."
+                      if brief else "AI is reading the whole transcript for complete, standalone moments.")
+            _set_scan_job(job_id, progress=65, stage="AI analysis", detail=detail)
+            ai_clips = detector.find_viral_clips(
+                segments=segments, min_seconds=min_s, max_seconds=max_s, top_k=20,
+                clip_mode="highlights", progress_cb=on_ai, processing_mode=options.get("ai_processing_mode"),
+                replay_heatmap=heatmap,
+                video_path=video_path,
+                brief=brief,
+            )
+        elif not note_clips:
+            raise ValueError("Nothing in your notes could be used. Paste timestamps inside the video's length, or describe the topics you want.")
         for clip in ai_clips:
             if (clip.get("model_provenance") or {}).get("source") == "heuristic":
                 clip["origin"] = "auto"
+            elif brief:
+                clip["origin"] = "brief"
         clips = merge_scan_clips(note_clips, ai_clips)
 
         _set_scan_job(job_id, progress=92, stage="Overview", detail="Writing a short overview of the video.")
@@ -2325,7 +2355,7 @@ def _run_viral_scan(job_id: str, youtube_url: Optional[str], video_path: Optiona
             summary = {}
 
         keep = ("start", "end", "duration", "title", "hook", "virality_score", "reason", "origin", "full_transcript",
-                "narrative_breakdown", "part_info", "series_id", "type", "question")
+                "narrative_breakdown", "part_info", "series_id", "type", "question", "top_caption", "cue", "row")
         result = {
             "title": title or Path(video_path).stem,
             "thumbnail": thumbnail,
@@ -2336,6 +2366,8 @@ def _run_viral_scan(job_id: str, youtube_url: Optional[str], video_path: Optiona
             "main_topic": summary.get("main_topic") or "",
             "overview": summary.get("overview") or "",
             "hint_count": len(hints),
+            "hint_sections": notes["sections"],
+            "hint_warnings": notes["warnings"],
             "clips": [{k: c[k] for k in keep if k in c} for c in clips],
         }
         _set_scan_job(job_id, status="completed", progress=100, stage="Done",
@@ -2354,7 +2386,8 @@ def start_viral_scan(
     language: Optional[str] = Form("en"),
     min_clip_seconds: float = Form(25.0),
     max_clip_seconds: float = Form(65.0),
-    ai_processing_mode: Optional[str] = Form(None)
+    ai_processing_mode: Optional[str] = Form(None),
+    include_ai: bool = Form(True)
 ):
     """Downloads the source, transcribes it once, and lists every clip-worthy moment for the user to pick."""
     has_file = file is not None and bool(file.filename)
@@ -2367,6 +2400,9 @@ def start_viral_scan(
         raise HTTPException(status_code=422, detail="AI processing mode must be fast, balanced, or maximum_quality.")
     if hints and len(hints) > 50000:
         raise HTTPException(status_code=400, detail="Pasted notes are too long (50,000 characters max).")
+    parsed_notes = parse_clip_notes(hints) if not include_ai else None
+    if parsed_notes is not None and not parsed_notes["hints"] and not parsed_notes["brief"]:
+        raise HTTPException(status_code=400, detail="Nothing in your notes could be used. Add timestamps like 'Topic 2:30', or describe the topics you want in a few words.")
     min_s = min(180.0, max(5.0, float(min_clip_seconds)))
     max_s = min(240.0, max(min_s + 5.0, float(max_clip_seconds)))
 
@@ -2390,6 +2426,7 @@ def start_viral_scan(
     options = {
         "title": title, "hints": hints or "", "language": language,
         "min_clip_seconds": min_s, "max_clip_seconds": max_s, "ai_processing_mode": ai_processing_mode,
+        "include_ai": include_ai,
     }
     threading.Thread(target=_run_viral_scan, args=(job_id, yt_url or None, upload_dest, options), daemon=True).start()
     return {"job_id": job_id, "status": "queued"}
@@ -2775,7 +2812,7 @@ def apply_timeline_edits(project_id: str, payload: Dict[str, Any] = Body(...)):
             progress_job_id, 7, "Transcribing audio",
             "Creating word-level captions for your selected clips."
         )
-        transcript_result = AudioTranscriber(model_size="base", device="auto").transcribe(source_video)
+        transcript_result = AudioTranscriber(model_size=DEFAULT_CONFIG["whisper_model"], device="auto").transcribe(source_video)
         segments = transcript_result.get("segments", [])
         if not HistoryManager.save_project_transcript(project_id, segments):
             raise HTTPException(status_code=500, detail="Could not save the generated transcript.")
@@ -3419,7 +3456,7 @@ def start_quiz_generate(payload: Dict[str, Any] = Body(...)):
 def _run_quiz_replace_used(job_id: str, quiz: Dict[str, Any], only):
     _set_quiz_job(job_id, status="running", stage="AI is writing new questions", progress=5)
     try:
-        swaps = quiz_replace_used(quiz, quiz_used.questions(), only=only, progress=lambda done, total: _set_quiz_job(
+        swaps = quiz_replace_used(quiz, quiz_used.questions(limit=100000), only=only, progress=lambda done, total: _set_quiz_job(
             job_id, progress=5 + 90 * done / max(1, total), stage="AI is writing new questions", detail=f"{done} of {total}"))
         _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result={"swaps": swaps})
     except Exception as exc:
@@ -3540,6 +3577,8 @@ def quiz_options():
         "reveal_styles": list(REVEAL_STYLES),
         "transition_styles": list(TRANSITION_STYLES),
         "timer_positions": list(TIMER_POSITIONS),
+        "explanation": {"fonts": list(quiz_explain.FONTS), "aligns": list(quiz_explain.ALIGNS), "positions": list(quiz_explain.POSITIONS),
+                        "entrances": list(quiz_explain.ENTRANCES)},
         "stickman": {"gestures": list(quiz_stickman.GESTURES), "celebrations": list(quiz_stickman.CELEBRATIONS),
                      "phrases": list(quiz_stickman.PHRASES), "duration": list(quiz_stickman.DURATION), "explain": list(quiz_stickman.EXPLAIN),
                      "explain_modes": [{"id": k, "label": v["label"], "about": v["about"]} for k, v in quiz_stickman.EXPLAIN_MODES.items()],
@@ -3549,6 +3588,7 @@ def quiz_options():
                              for k, v in QUIZ_THUMB_STYLES.items()],
         "thumbnail_fonts": list(QUIZ_THUMB_FONTS),
         "thumbnail_outlines": list(QUIZ_THUMB_OUTLINES),
+        "thumbnail_effects": [{"id": k, "label": v} for k, v in QUIZ_THUMB_EFFECTS.items()],
         "thumbnail_layouts": [{"id": k, "label": v} for k, v in QUIZ_THUMB_LAYOUTS.items()],
         "formats": list(QUIZ_FORMATS),
         "resolutions": list(QUIZ_RESOLUTIONS),
@@ -3787,6 +3827,35 @@ def reset_quiz_builtin_override(template_id: str):
     out = _creator_call(quiz_creators.reset_override, template_id)
     _creator_changed()
     return out
+
+
+def _quiz_explain_tpl(template_id: str):
+    tpl = get_quiz_template(template_id) if quiz_explain.TID.fullmatch(template_id or "") else None
+    if tpl is None or tpl.id != template_id:
+        raise HTTPException(status_code=404, detail="Template not found")
+    return tpl
+
+
+@app.get("/api/quiz/templates/{template_id}/explanation")
+def get_quiz_explanation_style(template_id: str):
+    tpl = _quiz_explain_tpl(template_id)
+    return {"id": template_id, "default": quiz_explain.default_style(tpl), "saved": quiz_explain.saved(template_id)}
+
+
+@app.put("/api/quiz/templates/{template_id}/explanation")
+def save_quiz_explanation_style(template_id: str, payload: Dict[str, Any] = Body(...)):
+    tpl = _quiz_explain_tpl(template_id)
+    if not isinstance(payload.get("style"), dict) or not payload["style"]:
+        raise HTTPException(status_code=400, detail="style must be a non-empty object")
+    style = quiz_explain.normalize(payload["style"], quiz_explain.default_style(tpl))
+    return {"id": template_id, "saved": quiz_explain.save(template_id, style, payload.get("blur", True), payload.get("duration", 4.0))}
+
+
+@app.delete("/api/quiz/templates/{template_id}/explanation")
+def reset_quiz_explanation_style(template_id: str):
+    tpl = _quiz_explain_tpl(template_id)
+    quiz_explain.reset(template_id)
+    return {"id": template_id, "default": quiz_explain.default_style(tpl), "saved": None}
 
 
 @app.post("/api/quiz/templates/{template_id}/ai/edit")
@@ -4126,6 +4195,27 @@ def quiz_thumbnail_preview(quiz_id: str, payload: Dict[str, Any] = Body(...)):
 def quiz_thumbnail_ai(quiz_id: str, payload: Dict[str, Any] = Body(default={})):
     quiz, settings = _quiz_preview_input(quiz_id, payload)
     return quiz_thumbnail_copy(quiz_batch(quiz, normalize_quiz_settings(settings)))
+
+
+@app.post("/api/quiz/copy")
+def quiz_copy_align(payload: Dict[str, Any] = Body(...)):
+    text = payload.get("text") or ""
+    if not isinstance(text, str):
+        raise HTTPException(status_code=400, detail="text must be a string")
+    if len(text) > 20000:
+        raise HTTPException(status_code=413, detail="Text is too long (20,000 characters max)")
+    if text.strip():
+        out = quiz_copydeck.align_copy(text)
+        return {**out, "source": "ai" if out["ai"] else "paste"}
+    quiz, settings = payload.get("quiz"), payload.get("settings")
+    if not isinstance(quiz, dict) or not isinstance(settings, dict):
+        raise HTTPException(status_code=400, detail="quiz and settings are required")
+    return {"copy": quiz_copydeck.fresh_copy(quiz, normalize_quiz_settings(settings)), "unmatched": [], "ai": False, "source": "auto"}
+
+
+@app.get("/api/quiz/copy/example")
+def quiz_copy_example():
+    return {"text": quiz_copydeck.EXAMPLE}
 
 
 @app.post("/api/quiz/projects/{quiz_id}/hook/ai")

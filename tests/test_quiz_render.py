@@ -114,7 +114,7 @@ def test_encoder_choice(monkeypatch):
     s = normalize_settings({"encoder": "bogus"})
     assert s["encoder"] == "auto"
     assert R.video_codec_args(s, 2160, 3840, False)[0] == "h264_nvenc"
-    assert R.video_codec_args(s, 1080, 1920, False)[0] == "libx264"
+    assert R.video_codec_args(s, 1080, 1920, False)[0] == "h264_nvenc"
     assert R.video_codec_args(s, 2160, 3840, True)[0] == "libx264"
     assert R.video_codec_args({**s, "encoder": "cpu"}, 2160, 3840, False)[0] == "libx264"
 

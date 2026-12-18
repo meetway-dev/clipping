@@ -10,7 +10,7 @@ from .templates import (
     GREEN, Ctx, clamp, contain, draw_check, ease_back, ease_in, ease_out, get_template, load_font, make_glow,
     paste, particles, FONT_FILES, OVERFLOW, REVEAL_STYLES, TEMPLATES, font_path_for, fit_text, draw_text, supersample,
 )
-from . import stickman
+from . import explain_style, stickman
 from .oddone import grid_answer
 from .wordguess import puzzle as word_puzzle
 from .hooks import batch_count, hook_mode, hook_sub, hook_text, teaser_index
@@ -36,7 +36,8 @@ SAFE_PORTRAIT = (0.08, 0.055, 0.92, 0.75)
 SAFE_LANDSCAPE = (0.05, 0.07, 0.95, 0.88)
 
 
-def compute_layout(w: int, h: int, n_opts: int, has_image: bool, timer_pos: str = "middle", safe_area: bool = True, wide_cols: int = 0) -> Dict[str, Any]:
+def compute_layout(w: int, h: int, n_opts: int, has_image: bool, timer_pos: str = "middle", safe_area: bool = True, wide_cols: int = 0,
+                   side_list: bool = False) -> Dict[str, Any]:
     s = min(w, h) / 1080
     portrait = h > w * 1.2
     if safe_area:
@@ -56,9 +57,19 @@ def compute_layout(w: int, h: int, n_opts: int, has_image: bool, timer_pos: str 
         bands[key] = (sx0, sy0 + sh * y, sx1, sy0 + sh * (y + sizes[key] * fit))
         y += sizes[key] * fit + 0.015
     qr, timer, orr = bands["q"], bands["t"], bands["o"]
-    cols = 1 if portrait else (wide_cols or (2 if n_opts > 1 else 1))
+    side_list = side_list and not portrait
+    if side_list:
+        sw = sx1 - sx0
+        qr = (sx0, sy0 + sh * 0.1, sx0 + sw * 0.64, sy0 + sh * 0.34)
+        orr = (sx0, sy0 + sh * 0.37, sx0 + sw * (0.56 if has_image else 0.8), sy0 + sh * 0.78)
+        timer = (sx0, sy0 + sh * 0.8, sx1, sy1)
+    cols = 1 if portrait or side_list else (wide_cols or (2 if n_opts > 1 else 1))
+    if n_opts == 3 and cols == 2:
+        cols = 3 if w >= h * 1.5 else 1
     image_box = None
-    if has_image:
+    if has_image and side_list:
+        image_box = (sx0 + sw * 0.62, sy0 + sh * 0.34, sx1, sy0 + sh * 0.76)
+    elif has_image:
         x0, y0, x1, y1 = qr
         if portrait:
             image_box = (x0, y0, x1, y0 + (y1 - y0) * 0.55)
@@ -97,6 +108,7 @@ class QuizComposer:
         self.w, self.h = size or frame_size(self.settings)
         self.ctx = Ctx(self.w, self.h)
         self.tpl = get_template(self.settings["template"])
+        self.expl_style = explain_style.resolve(self.settings, self.tpl)
         self.assets_dir = Path(assets_dir) if assets_dir else None
         self.timeline = build_timeline(quiz, self.settings, narration)
         mode = hook_mode(quiz, self.settings)
@@ -198,7 +210,9 @@ class QuizComposer:
         qimg = self.asset(q.get("image") or "")
         after = q.get("visual") == "ai"
         L = compute_layout(self.w, self.h, len(opts), qimg is not None and not after, self.settings["timer_position"], self.settings["safe_area"],
-                           len(opts) if getattr(self.tpl, "row_options", False) and len(opts) <= 3 else 0)
+                           len(opts) if getattr(self.tpl, "row_options", False) and len(opts) <= 3 else 0,
+                           getattr(self.tpl, "side_list", False))
+        self.ctx.number = i + 1
         wp = word_puzzle(q) if hasattr(self.tpl, "word_tile") else None
         if wp:
             L = self._word_layout(L, wp)
@@ -233,9 +247,17 @@ class QuizComposer:
         expl = clean_explanation(q.get("explanation"))
         if expl:
             s = ec.s
-            _, lines, line_h = fit_text(expl, self.tpl.expl_font, ew - 80 * s, eh - 170 * s, self.tpl.expl_size * s, 30 * s)
-            eh = int(min(eh, 170 * s + len(lines) * line_h))
-            data["explanation"] = self.tpl.explanation_panel(ec, ew, eh, expl)
+            st = self.expl_style
+            if st:
+                ew = int(ew * st["width"] / 100)
+                head = explain_style.header_height(st, s)
+                _, lines, line_h = fit_text(expl, st["font"], ew - 80 * s, eh - head, st["text_size"] * s, 30 * s)
+                eh = int(min(eh, head + len(lines) * line_h))
+                data["explanation"] = explain_style.panel(st, ec, ew, eh, expl)
+            else:
+                _, lines, line_h = fit_text(expl, self.tpl.expl_font, ew - 80 * s, eh - 170 * s, self.tpl.expl_size * s, 30 * s)
+                eh = int(min(eh, 170 * s + len(lines) * line_h))
+                data["explanation"] = self.tpl.explanation_panel(ec, ew, eh, expl)
             data["stack"] = self._stack(L, data["badge"], data["explanation"], qimg if after else None, i)
         self._cache = {k: v for k, v in self._cache.items() if not (isinstance(k, tuple) and k[0] == "q" and abs(k[1] - i) > 1)}
         self._cache[key] = data
@@ -644,14 +666,19 @@ class QuizComposer:
                 self._blur_into(frame, xp2 * (1 - xp), seg["index"])
             sx0, sy0, sx1, sy1 = L["safe"]
             badge, panel, stack = data["badge"], data["explanation"], data["stack"]
-            slide = (1 - xp2) * 70 * s
+            ent = self.expl_style["entrance"] if self.expl_style else "slide"
+            if ent == "none":
+                xp2 = 1.0
+            slide = (1 - xp2) * 70 * s if ent == "slide" else 0.0
+            pop = 0.85 + 0.15 * ease_back((t - ex[0]) / 0.45) if ent == "pop" else 1.0
             cx = stack["cx"]
             if stack["fig"] and not stack["beside"]:
                 self._explainer(frame, stack, t - ex[0], panel, slide, xp2, L["safe"])
             if stack["pic"] is not None:
                 self._put(frame, stack["pic"], cx, stack["pic_y"] + slide, xp2)
-            self._put(frame, badge, cx, stack["badge_y"] + slide, xp2)
-            self._put(frame, panel, cx, stack["panel_y"] + slide, xp2)
+            if stack["badge"]:
+                self._put(frame, badge, cx, stack["badge_y"] + slide, xp2, pop)
+            self._put(frame, panel, cx, stack["panel_y"] + slide, xp2, pop)
             if stack["fig"] and stack["beside"]:
                 self._explainer(frame, stack, t - ex[0], panel, slide, xp2, L["safe"])
         if i == 0 and self.hook:
@@ -728,7 +755,8 @@ class QuizComposer:
         gap = 48 * s
         st = stickman.pick(self.settings["stickman"], index)
         mode = st["explain"] if st["explain"] in stickman.EXPLAIN_MODES else ""
-        used = badge.height + gap + panel.height
+        show_badge = not self.expl_style or self.expl_style["show_answer"]
+        used = (badge.height + gap if show_badge else 0) + panel.height
         H, beside, col = 0.0, False, 0.0
         if mode and not L["portrait"] and mode != "hold":
             H = min(0.5 * sh, 380 * s, (sx1 - sx0 - panel.width) / 1.05, used * 0.92)
@@ -749,13 +777,14 @@ class QuizComposer:
                 img = contain(pic, panel.width, int(room))
                 used += img.height + gap
         shift = (col / 2 if st["explain_side"] == "left" else -col / 2) if beside else 0.0
-        top = sy0 + (sh - used) / 2
-        out = {"st": st, "fig": mode if H else "", "H": H, "beside": beside, "col": col if beside else 0.0, "pic": img, "cx": (sx0 + sx1) / 2 + shift}
+        pos = self.expl_style["position"] if self.expl_style else "center"
+        top = sy0 + {"top": gap / 2, "bottom": sh - used - gap / 2}.get(pos, (sh - used) / 2)
+        out = {"badge": show_badge, "st": st, "fig": mode if H else "", "H": H, "beside": beside, "col": col if beside else 0.0, "pic": img, "cx": (sx0 + sx1) / 2 + shift}
         if img is not None:
             out["pic_y"] = top + img.height / 2
             top += img.height + gap
         out["badge_y"] = top + badge.height / 2
-        top += badge.height + gap
+        top += badge.height + gap if show_badge else 0
         out["panel_y"] = top + panel.height / 2
         out["panel_bottom"] = top + panel.height
         return out

@@ -104,6 +104,12 @@ def test_layout_fits_frame_for_all_formats():
                 assert sx0 - 1 <= cx - cw / 2 and cx + cw / 2 <= sx1 + 1 and sy0 <= cy - ch / 2 and cy + ch / 2 <= sy1 + 1
 
 
+def test_three_options_never_split_two_plus_one():
+    for w, h in ((1920, 1080), (1080, 1080), (1080, 1920)):
+        rows = {round(cy) for _, cy, _, _ in compute_layout(w, h, 3, False)["cards"]}
+        assert len(rows) in (1, 3)
+
+
 def test_composer_frames_and_reveal_state():
     s = {"format": "1:1", "resolution": 720, "template": "knowledge"}
     c = QuizComposer(QUIZ, s, size=(240, 240))

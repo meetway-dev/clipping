@@ -53,7 +53,7 @@ FFMPEG_PATH = get_ffmpeg_binary()
 
 # Default Pipeline Config
 DEFAULT_CONFIG = {
-    "whisper_model": "base",       # tiny, base, small, medium, large-v3-turbo
+    "whisper_model": "large-v3-turbo",     # tiny, base, small, medium, large-v3-turbo
     "device": "auto",              # cuda, cpu, auto
     "compute_type": "float16",     # float16 for GPU, int8/float32 for CPU
     "min_clip_seconds": 25,

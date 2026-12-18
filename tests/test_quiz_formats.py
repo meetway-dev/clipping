@@ -61,3 +61,27 @@ def test_colour_shade_grids():
     c = QuizComposer(quiz, {"voice": {"enabled": False}}, size=(270, 480))
     P = next(s for s in c.timeline["segments"] if s["kind"] == "question")["phases"]
     assert c.render_frame(P["countdown"][0] + 1).tobytes() != c.render_frame(P["reveal"][0] + 0.8).tobytes()
+
+
+def test_narration_reads_symbols_like_speech():
+    from core.quiz.audio import humanize
+    assert humanize("ONLY 1% GET 40/40! 👇") == "Only 1 percent get 40 out of 40!"
+    assert humanize("What is 1/2 of 10?") == "What is one half of 10?"
+    assert humanize("Cats vs. dogs & #1 at 25°C for $5") == "Cats versus dogs and number 1 at 25 degrees Celsius for 5 dollars"
+    assert humanize("Born on 12/25/2026, NASA said.") == "Born on 12/25/2026, NASA said."
+    assert humanize("Solo 10/10", "es") == "Solo 10 de 10"
+    quiz = validate_quiz({"title": "QUIZ", "questions": [{"question": "Who scored 10/10?", "options": [{"id": "A", "text": "Me"}, {"id": "B", "text": "You"}], "correctAnswer": "A"}]})
+    assert "10 out of 10" in narration_lines(quiz, normalize_settings({"voice": {"enabled": True}}))["q0"]
+
+
+def test_whiteboard_side_list_layout():
+    from core.quiz.composer import compute_layout
+    L = compute_layout(1280, 720, 3, True, side_list=True)
+    assert len({round(c[0]) for c in L["cards"]}) == 1
+    assert L["image"][0] > max(c[0] + c[2] / 2 for c in L["cards"])
+    assert compute_layout(720, 1280, 3, True, side_list=True) == compute_layout(720, 1280, 3, True)
+    q = {"question": "Which organ pumps blood?", "options": [{"id": "A", "text": "Heart"}, {"id": "B", "text": "Liver"}], "correctAnswer": "A"}
+    for size in ((320, 180), (180, 320)):
+        c = QuizComposer({"questions": [q]}, {"template": "whiteboard", "voice": {"enabled": False}}, size=size)
+        seg = next(s for s in c.timeline["segments"] if "phases" in s)
+        c.render_frame(seg["phases"]["reveal"][0] + 0.5)

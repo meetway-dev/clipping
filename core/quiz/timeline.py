@@ -3,7 +3,7 @@ import math
 import re
 from typing import Any, Dict, List, Optional
 
-from . import stickman
+from . import explain_style, stickman
 from .hooks import hook_mode
 
 FORMATS = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1)}
@@ -13,8 +13,10 @@ TIMER_POSITIONS = ("middle", "top", "bottom")
 ENCODERS = ("auto", "cpu")
 THUMBNAIL_STYLES = ("viral_yellow", "dark_cinematic", "yellow_black", "red_alert", "premium", "blue_burst", "money_green", "comic_pop", "notebook",
                     "neon_night", "sunset_pop", "ice_blue", "fire_orange", "purple_hype", "brain_pink", "mint_fresh", "gold_luxury",
-                    "split_duel", "retro_arcade", "chalkboard")
-THUMBNAIL_LAYOUTS = ("classic", "frame", "big_question", "score", "versus", "levels", "percent", "list", "circled", "timer")
+                    "split_duel", "retro_arcade", "chalkboard", "clean_white", "black_red", "electric_lime", "ocean_teal", "candy_pop", "cyber_cyan")
+THUMBNAIL_LAYOUTS = ("classic", "frame", "big_question", "score", "versus", "levels", "percent", "list", "circled", "timer",
+                     "headline", "count", "true_false", "reveal", "iq")
+THUMBNAIL_EFFECTS = ("shadow", "3d", "glow", "flat")
 THUMBNAIL_FONTS = ("", "anton", "bangers", "luckiest", "lilita", "poppins_black", "archivo")
 THUMBNAIL_OUTLINES = ("thin", "bold", "heavy")
 THUMBNAIL_COLORS = ("headline_color", "accent_color", "subline_color", "badge_color")
@@ -40,6 +42,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "timer_position": "middle",
     "safe_area": True,
     "blur_explanation": True,
+    "explanation_style": {},
     "encoder": "auto",
     "timing": {
         "intro": 3.0,
@@ -81,6 +84,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "font": "",
         "text_size": 1.0,
         "outline": "bold",
+        "effect": "shadow",
         "uppercase": True,
     },
     "ai_visuals": {
@@ -142,6 +146,7 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     for flag in ("background", "questions", "thumbnail"):
         s["ai_visuals"][flag] = bool(s["ai_visuals"][flag])
     s["stickman"] = stickman.normalize(raw.get("stickman"))
+    s["explanation_style"] = explain_style.normalize(raw.get("explanation_style"))
     s["ai_visuals"]["background_prompt"] = re.sub(r"\s+", " ", str(s["ai_visuals"]["background_prompt"] or "")).strip()[:600]
     gen = s["ai_visuals"]["generated"]
     s["ai_visuals"]["generated"] = {k: str(gen[k] or "")[:300] for k in ("background_image", "thumbnail_image")
@@ -180,6 +185,8 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         s["thumbnail"]["font"] = ""
     if s["thumbnail"]["outline"] not in THUMBNAIL_OUTLINES:
         s["thumbnail"]["outline"] = "bold"
+    if s["thumbnail"]["effect"] not in THUMBNAIL_EFFECTS:
+        s["thumbnail"]["effect"] = "shadow"
     s["thumbnail"]["text_size"] = round(_num(s["thumbnail"]["text_size"], 1.0, 0.85, 1.25), 2)
     s["thumbnail"]["uppercase"] = bool(s["thumbnail"]["uppercase"])
     for text_key in ("hook_text", "hook_sub"):

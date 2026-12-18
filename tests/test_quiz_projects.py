@@ -16,6 +16,8 @@ SAMPLE = "QUIZ TITLE: Space\nQ1. Red planet?\nA. Earth\nB. Mars\nC. Venus\nAnswe
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(hm, "DB_PATH", tmp_path / "test.db")
     monkeypatch.setattr(app_module, "QUIZ_DIR", tmp_path / "quiz")
+    defaults_load = app_module.quiz_defaults.load
+    monkeypatch.setattr(app_module.quiz_defaults, "load", lambda path=tmp_path / "quiz_defaults.json": defaults_load(path))
     monkeypatch.setattr(app_module, "parse_quiz_text", lambda text, progress=None: __import__("core.quiz.parser", fromlist=["x"]).parse_quiz_text(text, llm=None))
     return TestClient(app_module.app)
 
@@ -87,7 +89,7 @@ def test_duplicate_copies_quiz_and_assets(client):
 
 def test_options_and_thumbnails(client):
     opts = client.get("/api/quiz/options").json()
-    assert len(opts["templates"]) == 44 and opts["defaults"]["template"] == "notebook" and opts["defaults"]["timing"]["countdown"] == 8
+    assert len(opts["templates"]) == 45 and opts["defaults"]["template"] == "notebook" and opts["defaults"]["timing"]["countdown"] == 8
     r = client.get("/api/quiz/templates/cartoon/thumb")
     assert r.status_code == 200 and Image.open(io.BytesIO(r.content)).size == (270, 480)
 

@@ -1,10 +1,11 @@
 import json
+import multiprocessing
 import os
 import shutil
 import subprocess
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_EXCEPTION, ProcessPoolExecutor, wait
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -14,7 +15,7 @@ from core.quiz.oddone import clean_grid
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PREVIEW_SHORT_SIDE = 480
-CHUNK = 6
+PARTS_PER_WORKER = 3
 
 GPU_ENCODERS = {
     "h264_nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0"],
@@ -71,21 +72,39 @@ def gpu_encoder(w: int, h: int) -> Optional[str]:
 def video_codec_args(settings: Dict[str, Any], w: int, h: int, preview: bool) -> tuple:
     if preview:
         return "libx264", ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28"]
-    # shortcut: below 1440p frame drawing is the bottleneck and GPU files come out larger; revisit if drawing gets faster
-    gpu = gpu_encoder(w, h) if settings.get("encoder", "auto") == "auto" and min(w, h) >= 1440 else None
+    # GPU encoding frees the CPU for frame drawing (~30% faster at 1080p) at the cost of ~2x larger files
+    gpu = gpu_encoder(w, h) if settings.get("encoder", "auto") == "auto" else None
     if gpu:
         return gpu, GPU_ENCODERS[gpu]
     return "libx264", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19"]
 
 
-def _init_worker(quiz, settings, assets_dir, narration, size):
+def _init_worker(quiz, settings, assets_dir, narration, size, counter=None):
     from core.quiz.composer import QuizComposer
     _W["c"] = QuizComposer(quiz, settings, Path(assets_dir) if assets_dir else None, narration, size)
+    _W["n"] = counter
 
 
-def _render_chunk(start: int, count: int, fps: int) -> bytes:
-    c = _W["c"]
-    return b"".join(c.render_frame(f / fps).tobytes() for f in range(start, start + count))
+def _render_part(start: int, count: int, fps: int, cmd: List[str], log: str) -> tuple:
+    c, counter = _W["c"], _W["n"]
+    with open(log, "wb") as err:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=err, creationflags=NO_WINDOW)
+        try:
+            for f in range(start, start + count):
+                proc.stdin.write(c.render_frame(f / fps).tobytes())
+                with counter.get_lock():
+                    counter.value += 1
+            proc.stdin.close()
+            code = proc.wait()
+        except OSError:
+            if proc.poll() in (None, 0):
+                proc.kill()
+                raise
+            code = proc.returncode
+        except BaseException:
+            proc.kill()
+            raise
+    return code, Path(log).read_bytes()[-600:].decode("utf-8", "replace")
 
 
 def run(job: Dict[str, Any]) -> Dict[str, Any]:
@@ -150,58 +169,48 @@ def run(job: Dict[str, Any]) -> Dict[str, Any]:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     w, h = size
     codec, codec_args = video_codec_args(settings, w, h, preview)
-    cmd = [
-        FFMPEG_PATH, "-y", "-v", "error",
-        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
-        "-i", str(mix_path),
-        "-map", "0:v", "-map", "1:a",
-        *codec_args,
-        "-pix_fmt", "yuv420p", "-r", str(fps),
-        "-c:a", "aac", "-b:a", "128k" if preview else "192k", "-ar", "48000",
-        "-t", f"{frames / fps:.3f}", "-movflags", "+faststart", str(part),
-    ]
-    err_log = open(temp / "ffmpeg.log", "wb")
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=err_log, creationflags=NO_WINDOW)
     workers = max(1, min(int(job.get("workers") or 0) or (os.cpu_count() or 2) - 2, 6))
+    step = max(fps, -(-frames // (workers * PARTS_PER_WORKER)))
+    parts = []
+    for i, start in enumerate(range(0, frames, step)):
+        path = temp / f"video{i:03d}.ts"
+        cmd = [FFMPEG_PATH, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
+               *codec_args, "-pix_fmt", "yuv420p", "-f", "mpegts", str(path)]
+        parts.append((start, min(step, frames - start), cmd, str(temp / f"video{i:03d}.log"), path))
+    counter = multiprocessing.Value("i", 0)
     started = time.time()
-    try:
-        with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker,
-                                 initargs=(quiz, settings, assets_dir, durations, size)) as pool:
-            pending = []
-            next_frame = 0
-            written = 0
-            last_emit = 0.0
-            while written < frames:
-                while next_frame < frames and len(pending) < workers * 3:
-                    n = min(CHUNK, frames - next_frame)
-                    pending.append((next_frame, n, pool.submit(_render_chunk, next_frame, n, fps)))
-                    next_frame += n
-                start, n, fut = pending.pop(0)
-                proc.stdin.write(fut.result())
-                written += n
-                now = time.time()
-                if now - last_emit > 0.5 or written >= frames:
-                    last_emit = now
-                    rate = written / max(1e-6, now - started)
-                    q = composer.question_at(written / fps)
-                    emit("progress", stage="Rendering frames", progress=13 + 82 * written / frames,
-                         question=(q + 1) if q is not None else (total_q if written / fps > tl["duration"] / 2 else 0),
-                         total=total_q, frame=written, frames=frames, eta=round((frames - written) / max(rate, 1e-6), 1))
+    with ProcessPoolExecutor(max_workers=min(workers, len(parts)), initializer=_init_worker,
+                             initargs=(quiz, settings, assets_dir, durations, size, counter)) as pool:
+        futs = [pool.submit(_render_part, start, n, fps, cmd, log) for start, n, cmd, log, _ in parts]
+        pending = futs
+        while pending:
+            done, pending = wait(pending, timeout=0.5, return_when=FIRST_EXCEPTION)
+            failed = next((f.exception() for f in done if f.exception()), None)
+            if failed:
+                for f in pending:
+                    f.cancel()
+                raise failed
+            written = counter.value
+            rate = written / max(1e-6, time.time() - started)
+            q = composer.question_at(written / fps)
+            emit("progress", stage="Rendering frames", progress=13 + 82 * written / frames,
+                 question=(q + 1) if q is not None else (total_q if written / fps > tl["duration"] / 2 else 0),
+                 total=total_q, frame=written, frames=frames, eta=round((frames - written) / max(rate, 1e-6), 1))
+        results = [f.result() for f in futs]
+    code, tail = next(((c, t) for c, t in results if c != 0), (0, ""))
+    if code == 0:
         emit("progress", stage="Encoding video", progress=96, question=total_q, total=total_q)
-        proc.stdin.close()
-        code = proc.wait()
-    except OSError:
-        if proc.poll() in (None, 0):
-            proc.kill()
-            raise
-        code = proc.returncode
-    except BaseException:
-        proc.kill()
-        raise
-    finally:
-        err_log.close()
+        listing = temp / "video.txt"
+        listing.write_text("".join("file '{}'\n".format(p.as_posix().replace("'", "'\\''")) for *_, p in parts), encoding="utf-8")
+        cmd = [
+            FFMPEG_PATH, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(mix_path),
+            "-map", "0:v", "-map", "1:a", "-c:v", "copy",
+            "-c:a", "aac", "-b:a", "128k" if preview else "192k", "-ar", "48000",
+            "-t", f"{frames / fps:.3f}", "-movflags", "+faststart", str(part),
+        ]
+        done_proc = subprocess.run(cmd, capture_output=True, creationflags=NO_WINDOW)
+        code, tail = done_proc.returncode, done_proc.stderr[-600:].decode("utf-8", "replace")
     if code != 0:
-        tail = (temp / "ffmpeg.log").read_bytes()[-600:].decode("utf-8", "replace")
         part.unlink(missing_ok=True)
         if codec != "libx264":
             emit("progress", stage="GPU encoder failed, retrying on CPU", progress=12, question=0, total=total_q)

@@ -35,7 +35,8 @@ class TestTimelineEditor(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.test_vid = root_dir / "storage" / "uploads" / "yt_uslV_dz6APY.mp4"
-        assert cls.test_vid.exists(), f"Source test video not found at {cls.test_vid}"
+        if not cls.test_vid.exists():
+            raise unittest.SkipTest(f"Source test video not found at {cls.test_vid}")
 
         cls._original_db_path = history_manager.DB_PATH
         cls._db_temp_dir = tempfile.TemporaryDirectory()

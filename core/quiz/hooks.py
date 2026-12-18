@@ -10,23 +10,27 @@ HOOKS = {
     "word": ("CAN YOU GUESS THIS WORD?", "ONLY 1% GET THIS ONE!", "GUESS IT IN {n} SECONDS!", "THIS ONE IS TRICKY!"),
     "odd": ("FIND THE ODD ONE OUT!", "ONLY EAGLE EYES SEE IT!", "99% CAN'T FIND IT!", "SPOT IT IN {n} SECONDS!"),
     "quiz": ("99% GET THIS WRONG!", "ONLY GENIUSES KNOW THIS!", "BET YOU CAN'T ANSWER THIS!", "YOU HAVE {n} SECONDS!",
-             "CAN YOU PASS THIS QUIZ?", "99% OVERTHINK THIS ONE!", "ONLY 1% KNOW THIS!"),
+             "CAN YOU PASS THIS QUIZ?", "99% OVERTHINK THIS ONE!", "ONLY 1% KNOW THIS!",
+             "THIS ONE FOOLS EVERYONE!", "THINK BEFORE YOU ANSWER!", "TOO EASY? PROVE IT!", "YOUR TEACHER GOT THIS WRONG!"),
 }
 MULTI_HOOKS = {
     "math": ("SOLVE ALL {q} IN {n} SECONDS EACH!", "ONLY 1% SOLVE ALL {q}!", "{q} SUMS. NO CALCULATOR!", "SCORE {q}/{q} = GENIUS!"),
     "word": ("CAN YOU GUESS ALL {q}?", "ONLY 1% GET ALL {q}!", "{q} WORDS. {n} SECONDS EACH!", "SCORE {q}/{q} = GENIUS!"),
     "odd": ("FIND ALL {q} ODD ONES!", "ONLY EAGLE EYES GET ALL {q}!", "{q} PUZZLES. {n} SECONDS EACH!", "SPOT ALL {q} = GENIUS!"),
     "quiz": ("CAN YOU PASS THIS {q}-QUESTION QUIZ?", "99% FAIL AT LEAST ONE!", "ONLY 1% GET ALL {q} RIGHT!", "SCORE {q}/{q} = GENIUS!",
-             "{q} QUESTIONS. {n} SECONDS EACH!"),
+             "{q} QUESTIONS. {n} SECONDS EACH!",
+             "KEEP SCORE: {q} QUESTIONS!", "CAN YOU BEAT {q} IN A ROW?", "ZERO MISTAKES IN {q}?"),
 }
 LONG_HOOKS = {
     "math": ("ONLY 1% SOLVE ALL {q}", "NO CALCULATOR. {q} QUESTIONS.", "YOUR BRAIN VS {q} SUMS", "MOST PEOPLE QUIT BEFORE #{q}"),
     "word": ("ONLY 2% GUESS ALL {q}", "{q} WORDS. CAN YOU GET THEM ALL?", "MOST PEOPLE QUIT BEFORE #{q}", "GUESS ALL {q} = GENIUS"),
     "odd": ("ONLY EAGLE EYES FIND ALL {q}", "{q} PUZZLES. ZERO MISTAKES?", "MOST PEOPLE QUIT BEFORE #{q}", "SPOT ALL {q} = GENIUS"),
-    "quiz": ("ONLY 2% GET ALL {q} RIGHT", "{q} QUESTIONS. ZERO MISTAKES?", "MOST PEOPLE QUIT BEFORE #{q}", "SCORE {q}/{q} = GENIUS"),
+    "quiz": ("ONLY 2% GET ALL {q} RIGHT", "{q} QUESTIONS. ZERO MISTAKES?", "MOST PEOPLE QUIT BEFORE #{q}", "SCORE {q}/{q} = GENIUS",
+             "{q} QUESTIONS TO PROVE YOUR IQ", "HOW FAR CAN YOU GET? {q} QUESTIONS", "THE ULTIMATE {q}-QUESTION TEST"),
 }
 LONG_SUBS = ("The last one is almost impossible.", "It gets harder every round. Keep score!", "Comment your score at the end!",
-             "No pausing, no cheating. Ready?")
+             "No pausing, no cheating. Ready?",
+             "Grab a pen and keep score!", "Only true experts make it to the end.", "Be honest: how many will you get?")
 SYSTEM_PROMPT = (
     "You write the first 3 seconds of viral YouTube quiz videos. Hooks open a curiosity gap and raise the stakes "
     "with a specific number or challenge, are honest about the content, and are in the same language as the quiz. Reply with JSON only."

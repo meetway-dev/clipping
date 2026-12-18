@@ -76,11 +76,21 @@ class EmptyPrimaryOllamaClient(FakeOllamaClient):
         return super().chat(model, prompt, system_prompt, **kwargs)
 
 
+ROLE_ASSIGNMENTS = {
+    "primary": "qwen3.5:4b",
+    "reviewer": "qwen2.5:7b",
+    "fallback": "llama3.2:latest",
+    "embedding": "nomic-embed-text:latest",
+}
+
+
 def make_engine(tmp_path, client=None):
-    return MultiModelAIEngine(
+    engine = MultiModelAIEngine(
         config_path=tmp_path / "ai_engine_config.json",
         client=client or FakeOllamaClient(),
     )
+    engine.update_settings({"model_assignments": dict(ROLE_ASSIGNMENTS)})
+    return engine
 
 
 def test_context_window_grows_with_prompt_size():
@@ -137,7 +147,7 @@ def test_startup_selects_and_loads_largest_installed_chat_model(tmp_path):
         {"name": "qwen2.5:7b", "size": 7},
         {"name": "nomic-embed-text:latest", "size": 100},
     ]
-    engine = make_engine(tmp_path, client)
+    engine = MultiModelAIEngine(config_path=tmp_path / "ai_engine_config.json", client=client)
 
     selected = engine.initialize_primary_model()
 
@@ -259,6 +269,17 @@ def test_unavailable_primary_uses_only_configured_fallback_with_warning(tmp_path
     assert "not installed" in result["warning"]
 
 
+def test_missing_role_and_fallback_use_primary(tmp_path):
+    client = FakeOllamaClient(names=["qwen3.5:9b", "nomic-embed-text:latest"])
+    engine = MultiModelAIEngine(config_path=tmp_path / "ai_engine_config.json", client=client)
+    engine.update_settings({"model_assignments": {**ROLE_ASSIGNMENTS, "primary": "qwen3.5:9b"}})
+
+    result = engine.generate_text("test prompt", role="reviewer")
+
+    assert result["model"] == "qwen3.5:9b"
+    assert result["used_fallback"] is True
+
+
 def test_empty_primary_response_retries_configured_fallback(tmp_path):
     client = EmptyPrimaryOllamaClient()
     engine = make_engine(tmp_path, client)
@@ -324,3 +345,84 @@ def test_startup_keeps_user_chosen_primary_and_skips_coder_models(tmp_path):
 
     engine.update_settings({"model_assignments": {"primary": "llama3.2:latest"}})
     assert engine.initialize_primary_model() == "llama3.2:latest"
+
+
+def test_startup_repoints_missing_roles_to_primary(tmp_path):
+    client = FakeOllamaClient()
+    client.models = [{"name": "qwen3.5:9b", "size": 9}, {"name": "nomic-embed-text:latest", "size": 1}]
+    engine = make_engine(tmp_path, client)
+
+    assert engine.initialize_primary_model() == "qwen3.5:9b"
+    assignments = engine.get_settings()["model_assignments"]
+    assert assignments["reviewer"] == assignments["fallback"] == "qwen3.5:9b"
+    assert assignments["embedding"] == "nomic-embed-text:latest"
+
+
+def test_window_scoring_shortlists_strongest_chunks(tmp_path):
+    engine = make_engine(tmp_path)
+    sentences = [{"start": i * 20.0, "end": i * 20.0 + 20.0, "text": f"Window {i} line."} for i in range(8)]
+    engine._chunk_sentences = lambda items: [[item] for item in items]
+    picker_starts = []
+
+    def fake_generate_json(prompt, **_kwargs):
+        if "Score EVERY window" in prompt:
+            return {"windows": [{"id": f"W{i}", "score": {1: 90, 6: 85, 5: 40}.get(i, 10)} for i in range(8)]}, {"model": "m"}
+        sid = int(prompt.rsplit("\nS", 1)[1].split(" ", 1)[0])
+        picker_starts.append(sid)
+        return {"clips": [{"start_id": sid, "end_id": sid, "title": "T", "hook": "A hook line here",
+                           "virality_score": 80}]}, {"model": "m"}
+
+    engine.generate_json = fake_generate_json
+    result = engine.select_clip_candidates(sentences, 10, 30, 1, "fast")
+
+    assert sorted(picker_starts) == [1, 5, 6]
+    assert result["candidates"]
+
+
+def test_window_scoring_failure_keeps_every_chunk(tmp_path):
+    engine = make_engine(tmp_path)
+    warnings = []
+    chunks = [[{"start": i, "end": i + 1, "text": "x"}] for i in range(6)]
+
+    def failing(*_args, **_kwargs):
+        raise AIEngineError("offline")
+
+    engine.generate_json = failing
+    kept, scores, _heat = engine._shortlist_chunks(chunks, 1, warnings)
+    assert kept == chunks and scores == [None] * 6
+    assert any("Window scoring" in w for w in warnings)
+
+
+def test_most_replayed_window_wins_a_shortlist_slot_and_scores_blend(tmp_path):
+    engine = make_engine(tmp_path)
+    sentences = [{"start": i * 40.0, "end": i * 40.0 + 40.0, "text": f"Window {i} line."} for i in range(8)]
+    engine._chunk_sentences = lambda items: [[item] for item in items]
+    heatmap = [{"start": 5.0, "end": 10.0, "value": 1.0}, {"start": 290.0, "end": 295.0, "value": 0.9}]
+    prompts = []
+
+    def fake_generate_json(prompt, **_kwargs):
+        if "Score EVERY window" in prompt:
+            prompts.append(prompt)
+            return {"windows": [{"id": f"W{i}", "score": {1: 90, 2: 80, 3: 70}.get(i, 10)} for i in range(8)]}, {"model": "m"}
+        sid = int(prompt.rsplit("\nS", 1)[1].split(" ", 1)[0])
+        picked.append(sid)
+        return {"clips": [{"start_id": sid, "end_id": sid, "title": "T", "hook": "A hook line here",
+                           "virality_score": 80 if sid == 1 else 60}]}, {"model": "m"}
+
+    picked = []
+    engine.generate_json = fake_generate_json
+    result = engine.select_clip_candidates(sentences, 10, 50, 1, "fast", replay_heatmap=heatmap)
+
+    best = result["candidates"][0]
+    assert "(audience replay 0.90)" in "".join(prompts)
+    assert "W0 [0.0-40.0] Window" in "".join(prompts)
+    assert sorted(picked) == [1, 2, 7]
+    assert best["start"] == 40.0 and best["virality_score"] == 84 and best["picker_score"] == 80
+
+
+def test_youtube_heatmap_is_normalized():
+    from core.youtube_downloader import YouTubeDownloader
+
+    info = {"heatmap": [{"start_time": 0, "end_time": 5, "value": 1.4}, {"start_time": "x"}]}
+    assert YouTubeDownloader._replay_heatmap(info) == [{"start": 0.0, "end": 5.0, "value": 1.0}]
+    assert YouTubeDownloader._replay_heatmap({}) == []

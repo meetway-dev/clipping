@@ -47,3 +47,52 @@ def test_scan_status_hides_server_path(tmp_path):
     _seed_scan(tmp_path)
     body = TestClient(app_module.app).get("/api/viral-scan/scan-1").json()
     assert "source_video" not in body["result"]
+
+
+def test_timestamps_only_scan_needs_readable_times():
+    client = TestClient(app_module.app)
+    response = client.post("/api/viral-scan/start", data={"youtube_url": "https://youtu.be/dQw4w9WgXcQ", "hints": "hello", "include_ai": "false"})
+    assert response.status_code == 400
+
+
+def test_timestamps_only_scan_skips_ai(tmp_path):
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"MP4")
+    app_module.SCAN_JOBS["scan-notes"] = {"job_id": "scan-notes", "status": "queued", "result": None}
+    segments = [{"start": 0.0, "end": 120.0, "text": "hello world"}]
+    with patch.object(app_module, "AudioTranscriber"), \
+         patch.object(app_module, "cached_transcribe", return_value={"segments": segments, "duration": 120.0}), \
+         patch.object(app_module.SemanticSentenceAligner, "reconstruct_sentences", return_value=[{"start": 0, "end": 120}]), \
+         patch.object(app_module, "ViralDetector") as detector_cls:
+        detector = detector_cls.return_value
+        detector._snap_llm_clips.side_effect = lambda s, reqs, *a: reqs
+        detector._finalize_clip_edges.side_effect = lambda s, clips, **k: clips
+        detector.generate_podcast_summary.return_value = {}
+        app_module._run_viral_scan("scan-notes", None, str(video), {
+            "hints": "Intro 0:10-0:40\nStory 1:00", "min_clip_seconds": 20, "max_clip_seconds": 60, "include_ai": False})
+    job = app_module.SCAN_JOBS["scan-notes"]
+    assert job["status"] == "completed", job
+    detector.find_viral_clips.assert_not_called()
+    assert [c["origin"] for c in job["result"]["clips"]] == ["notes_range", "notes_chapter"]
+
+
+def test_topic_notes_run_ai_with_brief_and_are_preselected(tmp_path):
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"MP4")
+    app_module.SCAN_JOBS["scan-brief"] = {"job_id": "scan-brief", "status": "queued", "result": None}
+    segments = [{"start": 0.0, "end": 120.0, "text": "hello world"}]
+    ai_clip = {"start": 30.0, "end": 70.0, "duration": 40.0, "title": "Failed business", "hook": "h",
+               "virality_score": 88, "model_provenance": {"source": "gemini"}}
+    with patch.object(app_module, "AudioTranscriber"), \
+         patch.object(app_module, "cached_transcribe", return_value={"segments": segments, "duration": 120.0}), \
+         patch.object(app_module, "ViralDetector") as detector_cls:
+        detector = detector_cls.return_value
+        detector.find_viral_clips.return_value = [ai_clip]
+        detector.generate_podcast_summary.return_value = {}
+        app_module._run_viral_scan("scan-brief", None, str(video), {
+            "hints": "Find where he talks about his first failed business", "min_clip_seconds": 20,
+            "max_clip_seconds": 60, "include_ai": False})
+    job = app_module.SCAN_JOBS["scan-brief"]
+    assert job["status"] == "completed", job
+    assert "first failed business" in detector.find_viral_clips.call_args.kwargs["brief"]
+    assert [c["origin"] for c in job["result"]["clips"]] == ["brief"]

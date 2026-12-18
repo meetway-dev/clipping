@@ -1,5 +1,6 @@
 import functools
 import json
+import os
 import re
 import zlib
 import subprocess
@@ -66,10 +67,15 @@ def _kokoro():
     if not (KOKORO_MODEL.exists() and KOKORO_VOICES.exists()):
         return None
     try:
+        import onnxruntime as rt
         from kokoro_onnx import Kokoro
+        from kokoro_onnx.session import resolve_providers
     except ImportError:
         return None
-    return Kokoro(str(KOKORO_MODEL), str(KOKORO_VOICES))
+    opts = rt.SessionOptions()
+    # all logical cores (E-cores and hyperthreads included) run ~2x slower than 4 threads on hybrid laptop CPUs
+    opts.intra_op_num_threads = min(4, os.cpu_count() or 4)
+    return Kokoro.from_session(rt.InferenceSession(str(KOKORO_MODEL), opts, providers=resolve_providers()), str(KOKORO_VOICES))
 
 
 def kokoro_voice_info(vid: str) -> Dict[str, str]:
