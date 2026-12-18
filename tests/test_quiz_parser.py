@@ -238,3 +238,34 @@ def test_intro_outro_and_thumbnail_lines_become_copy():
     assert quiz["title"] == "Space" and quiz["stats"]["valid"] == 2
     plain = parse_quiz_text("QUESTION 1:\nWhich intro title is best?\nA. One\nB. Two\nCORRECT ANSWER: A", llm=None)
     assert plain["copy"] == {} and plain["questions"][0]["question"] == "Which intro title is best?"
+
+
+def test_section_headings_are_not_questions():
+    text = """QUIZ 1
+1. Which planet is red?
+A. Mars
+B. Venus
+Answer: A
+
+QUIZ 2
+What is the largest ocean?
+A. Pacific
+B. Indian
+Answer: A
+
+Round 3: History
+Question 3: Who was the first US president?
+A. Lincoln
+B. Washington
+Answer: B
+
+Round 4: Name the smallest planet
+A. Mercury
+B. Mars
+Answer: A
+"""
+    quiz = parse_quiz_text(text, llm=no_llm)
+    assert quiz["title"] == "QUIZ 1"
+    assert [q["question"] for q in quiz["questions"]] == [
+        "Which planet is red?", "What is the largest ocean?", "Who was the first US president?", "Round 4: Name the smallest planet"]
+    assert quiz["stats"]["needs_attention"] == 0

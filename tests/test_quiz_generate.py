@@ -78,3 +78,45 @@ def test_true_false_keeps_order():
     quiz = generate_quiz("space", count=3, kind="tf", llm=llm, seed=3)
     assert all([o["text"] for o in x["options"]] == ["True", "False"] and x["correctAnswer"] == "B" for x in quiz["questions"])
     assert "true-or-false" in llm.calls[0]
+
+
+def test_detect_category_uses_ai_then_falls_back_to_title():
+    from core.quiz.generator import detect_category
+    quiz = {"title": "Brain Challenge", "questions": [q("Capital of France?")]}
+    assert detect_category(quiz, llm=lambda p: {"category": "World capitals"}) == "World capitals"
+    assert detect_category(quiz, llm=lambda p: 1 / 0) == "Brain Challenge"
+    assert detect_category({"questions": []}) == "General knowledge"
+
+
+def test_add_more_skips_existing_and_used_and_matches_deck():
+    from core.quiz.generator import add_more
+    quiz = {"title": "Capitals", "category": "World capitals", "language": "English",
+            "questions": [q("Capital of France?"), q("Capital of Italy?", "Rome", ("Paris", "Oslo", "Bern"))]}
+    llm = make_llm([{"questions": [q("What is the capital of France?"), q("Capital of Spain?", "Madrid", ("Rome", "Oslo", "Bern")),
+                                   q("Capital of Norway?", "Oslo", ("Rome", "Paris", "Bern"))]}])
+    made = add_more(quiz, 2, ["Capital of Norway"], llm=llm, seed=1)
+    assert made["category"] == "World capitals"
+    assert [x["question"] for x in made["questions"]] == ["Capital of Spain?"]
+    assert "World capitals" in llm.calls[0] and "Easy" not in llm.calls[0] and "Difficulty: easy" in llm.calls[0]
+    assert "Match the category and style" in llm.calls[0] and "- Capital of Norway" in llm.calls[0]
+
+
+def test_fix_questions_keeps_user_text_and_fills_the_rest():
+    from core.quiz.generator import fix_questions
+    quiz = {"questions": [
+        {"question": "Capital of France?", "options": [{"id": "A", "text": "Rome"}, {"id": "B", "text": "Paris"}, {"id": "C", "text": ""}], "correctAnswer": None},
+        q("Already fine?"),
+        {"question": "QUIZ 2", "options": [], "correctAnswer": None},
+        {"question": "Capital of Peru?", "options": [{"id": "A", "text": "Lima"}], "correctAnswer": None},
+    ]}
+    llm = make_llm([{"questions": [
+        {"n": 1, "question": "changed?", "options": ["Rome", "Paris", "Berlin", "Oslo"], "correctAnswer": "B", "explanation": "France."},
+        {"n": 2, "skip": True},
+        {"n": 3, "question": "x", "options": ["Quito", "Bogota", "Santiago"], "correctAnswer": "A"},
+    ]}])
+    swaps = fix_questions(quiz, llm=llm)
+    assert [s["index"] for s in swaps] == [0]
+    rep = swaps[0]["replacement"]
+    assert rep["question"] == "Capital of France?" and rep["aiFixed"]
+    assert [o["text"] for o in rep["options"]] == ["Rome", "Paris", "Berlin", "Oslo"] and rep["correctAnswer"] == "B"
+    assert '"want_options": 4' in llm.calls[0]

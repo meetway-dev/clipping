@@ -65,7 +65,7 @@ from core.config import QUIZ_DIR
 from core.audio_enhancer import MediaEnhancer
 from core.quiz.parser import parse_quiz_text, validate_quiz
 from core.quiz.cleaner import clean_quiz_text
-from core.quiz.generator import generate_quiz, fact_check as quiz_fact_check, replace_used as quiz_replace_used, LEVELS as QUIZ_GEN_LEVELS, MAX_COUNT as QUIZ_GEN_MAX
+from core.quiz.generator import generate_quiz, fact_check as quiz_fact_check, replace_used as quiz_replace_used, detect_category as quiz_detect_category, add_more as quiz_add_more, fix_questions as quiz_fix_questions, topic_words as quiz_topic_words, LEVELS as QUIZ_GEN_LEVELS, MAX_COUNT as QUIZ_GEN_MAX
 from core.quiz.oddone import generate as generate_odd_one_out, CHARSETS as ODD_ONE_SETS, SIZES as ODD_ONE_SIZES, MAX_PUZZLES as ODD_ONE_MAX
 from core.quiz.wordguess import generate as generate_word_guess, CATEGORIES as WORD_CATEGORIES, HIDE as WORD_LEVELS, MAX_WORDS as WORD_MAX
 from core.quiz.mathquiz import generate as generate_math_quiz, LADDER as MATH_LEVELS, MAX_QUESTIONS as MATH_MAX
@@ -83,6 +83,7 @@ from core.quiz.templates import list_templates, get_template as get_quiz_templat
 from core.quiz import publish as quiz_publish
 from core.quiz.riddles import RIDDLES, PACK_VERSION as RIDDLE_PACK_VERSION
 from core.quiz.wordtemplates import WORD_TEMPLATES, WORD_SAMPLE, PACK_VERSION as WORD_PACK_VERSION, word_templates
+from core.quiz.listtemplates import LIST_TEMPLATES, LIST_SAMPLE, PACK_VERSION as LIST_PACK_VERSION, list_templates as quiz_list_templates
 from core.quiz.mathtemplates import MATH_TEMPLATES, MATH_SAMPLE, PACK_VERSION as MATH_PACK_VERSION, math_templates
 from core.quiz import creators as quiz_creators
 from core.quiz.composer import QuizComposer
@@ -3456,9 +3457,10 @@ def start_quiz_generate(payload: Dict[str, Any] = Body(...)):
 def _run_quiz_replace_used(job_id: str, quiz: Dict[str, Any], only):
     _set_quiz_job(job_id, status="running", stage="AI is writing new questions", progress=5)
     try:
+        quiz["category"] = quiz.get("category") or quiz_detect_category(quiz)
         swaps = quiz_replace_used(quiz, quiz_used.questions(limit=100000), only=only, progress=lambda done, total: _set_quiz_job(
             job_id, progress=5 + 90 * done / max(1, total), stage="AI is writing new questions", detail=f"{done} of {total}"))
-        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result={"swaps": swaps})
+        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result={"swaps": swaps, "category": quiz["category"]})
     except Exception as exc:
         _set_quiz_job(job_id, status="failed", stage="Replace failed", error=str(exc)[:500])
 
@@ -3474,9 +3476,60 @@ def start_quiz_replace_used(payload: Dict[str, Any] = Body(...)):
     if only is not None and (not isinstance(only, list) or not all(isinstance(i, int) for i in only) or len(only) > 500):
         raise HTTPException(status_code=400, detail="indexes must be a list of question numbers")
     quiz = quiz_used.mark(validate_quiz(quiz))
-    if not any(q.get("usedBefore") for i, q in enumerate(quiz["questions"]) if only is None or i in only):
+    if only is None and not any(q.get("usedBefore") for q in quiz["questions"]):
         raise HTTPException(status_code=400, detail="No questions were used in earlier videos")
+    if only is not None and not any(0 <= i < len(quiz["questions"]) for i in only):
+        raise HTTPException(status_code=400, detail="Pick at least one question")
     return _start_quiz_job("replace_used", _run_quiz_replace_used, quiz, None if only is None else set(only))
+
+
+def _quiz_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    quiz = payload.get("quiz")
+    if not isinstance(quiz, dict) or not isinstance(quiz.get("questions"), list) or not quiz["questions"]:
+        raise HTTPException(status_code=400, detail="Add questions first")
+    if len(quiz["questions"]) > 500:
+        raise HTTPException(status_code=413, detail="Too many questions (500 max)")
+    if quiz.get("category") is not None and not isinstance(quiz["category"], str):
+        raise HTTPException(status_code=400, detail="category must be text")
+    return validate_quiz(quiz)
+
+
+def _run_quiz_add_more(job_id: str, quiz: Dict[str, Any], count: int):
+    _set_quiz_job(job_id, status="running", stage="AI is writing more questions", progress=5)
+    try:
+        made = quiz_add_more(quiz, count, quiz_used.questions(limit=100000), progress=lambda done, total: _set_quiz_job(
+            job_id, progress=5 + 90 * done / max(1, total), stage="AI is writing more questions", detail=f"{done} of {total}"))
+        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result=made)
+    except Exception as exc:
+        _set_quiz_job(job_id, status="failed", stage="Add more failed", error=str(exc)[:500])
+
+
+@app.post("/api/quiz/add-more", status_code=202)
+def start_quiz_add_more(payload: Dict[str, Any] = Body(...)):
+    quiz = _quiz_payload(payload)
+    count = payload.get("count", 5)
+    if not isinstance(count, int) or not 1 <= count <= QUIZ_GEN_MAX:
+        raise HTTPException(status_code=400, detail=f"count must be 1 to {QUIZ_GEN_MAX}")
+    return _start_quiz_job("add_more", _run_quiz_add_more, quiz, count)
+
+
+def _run_quiz_fix(job_id: str, quiz: Dict[str, Any], only):
+    _set_quiz_job(job_id, status="running", stage="AI is completing questions", progress=5)
+    try:
+        swaps = quiz_fix_questions(quiz, only=only, progress=lambda done, total: _set_quiz_job(
+            job_id, progress=5 + 90 * done / max(1, total), stage="AI is completing questions", detail=f"{done} of {total}"))
+        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result={"swaps": swaps})
+    except Exception as exc:
+        _set_quiz_job(job_id, status="failed", stage="Fix failed", error=str(exc)[:500])
+
+
+@app.post("/api/quiz/fix", status_code=202)
+def start_quiz_fix(payload: Dict[str, Any] = Body(...)):
+    quiz = _quiz_payload(payload)
+    only = payload.get("indexes")
+    if only is not None and (not isinstance(only, list) or not all(isinstance(i, int) for i in only) or len(only) > 500):
+        raise HTTPException(status_code=400, detail="indexes must be a list of question numbers")
+    return _start_quiz_job("fix", _run_quiz_fix, quiz, None if only is None else set(only))
 
 
 @app.post("/api/quiz/factcheck", status_code=202)
@@ -3529,6 +3582,34 @@ def generate_word_guess_route(payload: Dict[str, Any] = Body(...)):
     return validate_quiz(quiz)
 
 
+def _run_quiz_topic_words(job_id: str, topic: str, count: int, difficulty: str, language: str):
+    _set_quiz_job(job_id, status="running", stage="AI is picking words", progress=10)
+    try:
+        picked = quiz_topic_words(topic, count, language)
+        quiz = generate_word_guess(len(picked["words"]), difficulty, "mixed", "\n".join(picked["words"]))
+        quiz["title"] = picked["title"]
+        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result=quiz_used.mark(validate_quiz(quiz)))
+    except Exception as exc:
+        _set_quiz_job(job_id, status="failed", stage="Could not pick words", error=str(exc)[:500])
+
+
+@app.post("/api/quiz/wordlist-ai", status_code=202)
+def start_quiz_topic_words(payload: Dict[str, Any] = Body(...)):
+    topic = payload.get("topic")
+    if not isinstance(topic, str) or not topic.strip() or len(topic) > 80:
+        raise HTTPException(status_code=400, detail="Give a topic of up to 80 characters")
+    count = payload.get("count", 10)
+    if not isinstance(count, int) or not 1 <= count <= WORD_MAX:
+        raise HTTPException(status_code=400, detail=f"count must be 1 to {WORD_MAX}")
+    difficulty = payload.get("difficulty") or "easy"
+    if difficulty != "ramp" and difficulty not in WORD_LEVELS:
+        raise HTTPException(status_code=400, detail="Unknown difficulty")
+    language = payload.get("language") or "English"
+    if not isinstance(language, str) or len(language) > 30:
+        raise HTTPException(status_code=400, detail="language must be short text")
+    return _start_quiz_job("wordlist_ai", _run_quiz_topic_words, topic, count, difficulty, language)
+
+
 @app.post("/api/quiz/math")
 def generate_math_quiz_route(payload: Dict[str, Any] = Body(...)):
     try:
@@ -3571,6 +3652,7 @@ def quiz_options():
     return {
         "templates": list_templates(),
         "word_templates": word_templates(),
+        "list_templates": quiz_list_templates(),
         "math_templates": math_templates(),
         "template_choices": quiz_creators.CHOICES,
         "countdown_styles": list(COUNTDOWN_STYLES),
@@ -3964,6 +4046,14 @@ def quiz_template_thumb(template_id: str):
         if tpl is None:
             raise HTTPException(status_code=404, detail="Template not found")
         return _quiz_spec_thumb(tpl)
+    if template_id in LIST_TEMPLATES:
+        path = QUIZ_DIR / "_thumbs" / f"{template_id}_l{LIST_PACK_VERSION}r{QUIZ_THUMB_REV}.jpg"
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            c = QuizComposer(LIST_SAMPLE, {"template": template_id, "format": "9:16", "hook": False}, size=(270, 480))
+            seg = [x for x in c.timeline["segments"] if x["kind"] == "question"][-1]
+            c.render_frame(seg["phases"]["countdown"][0] + 1).save(path, quality=88)
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
     if template_id in WORD_TEMPLATES or template_id in MATH_TEMPLATES:
         word = template_id in WORD_TEMPLATES
         path = QUIZ_DIR / "_thumbs" / f"{template_id}_{'w' if word else 'm'}{WORD_PACK_VERSION if word else MATH_PACK_VERSION}r{QUIZ_THUMB_REV}.jpg"

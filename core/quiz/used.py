@@ -54,6 +54,11 @@ def find(text: Any, keys: list) -> Optional[str]:
         return None
     if key in keys:
         return key
+    words = _words(key)
+    if len(words) >= 2:
+        same = next((k for k in keys if _words(k) == words), None)
+        if same:
+            return same
     return next((k for k in difflib.get_close_matches(key, keys, n=3, cutoff=SIMILAR) if _words(k) <= _words(key) or _words(key) <= _words(k)), None)
 
 

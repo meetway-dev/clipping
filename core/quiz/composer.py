@@ -28,7 +28,7 @@ def clean_explanation(text: str) -> str:
 
 
 from .timeline import (
-    build_timeline, countdown_fraction, countdown_value, frame_size, normalize_settings, segment_at,
+    SPLIT_COPY, build_timeline, countdown_fraction, countdown_value, frame_size, list_reveal_time, normalize_settings, segment_at,
 )
 
 
@@ -450,7 +450,9 @@ class QuizComposer:
         self._g = (0.0, 1.0, 1.0)
         if seg is None:
             return frame
-        if seg["kind"] == "hook":
+        if getattr(self.tpl, "list_board", False) and seg["kind"] in ("intro", "question") and self.questions:
+            self._board_scene(frame, seg, t)
+        elif seg["kind"] == "hook":
             self._hook_scene(frame, seg, t)
         elif seg["kind"] == "intro":
             self._title_scene(frame, seg, t, intro=True)
@@ -467,6 +469,143 @@ class QuizComposer:
             small = self._cache[key]
             paste(frame, small, self.w - small.width - 24 * self.ctx.s, self.h - small.height - 18 * self.ctx.s, 0.85)
         return frame
+
+    def _board_word(self, q: Dict[str, Any]) -> str:
+        wp = word_puzzle(q)
+        if not wp:
+            return str(q.get("answer") or q.get("question") or "").upper()
+        return "".join(" " if c is None else "_" if c[1] else c[0] for c in wp["cells"])
+
+    def _board(self) -> Dict[str, Any]:
+        key = ("board",)
+        if key in self._cache:
+            return self._cache[key]
+        s, tpl = self.ctx.s, self.tpl
+        sx0, sy0, sx1, sy1 = compute_layout(self.w, self.h, 1, False, safe_area=self.settings["safe_area"])["safe"]
+        width = min(sx1 - sx0, (sy1 - sy0) * 0.78) if self.ctx.portrait else (sx1 - sx0) * 0.8
+        x0 = (self.w - width) / 2
+        if self.ctx.portrait:
+            sy1 = max(sy1, self.h * 0.88)
+        H = sy1 - sy0
+        n = min(self.batch, len(self.questions))
+        title = self.settings["intro_title"] or self.quiz.get("title") or "Guess the words"
+        sub = self.settings["intro_subtitle"]
+        sub = f"{n} WORDS • FILL IN THE MISSING LETTERS" if not sub or sub in SPLIT_COPY["intro_subtitle"] else sub
+        bh = int(min(H * (0.13 if self.ctx.portrait else 0.17), 240 * s))
+        native = self.settings["countdown_style"] in ("template", "bar")
+        pos = self.settings["timer_position"]
+        bar_h = max(10, int(H * 0.028)) if native else int(H * (0.1 if self.ctx.portrait else 0.13))
+        y = sy0 + bh + H * 0.02
+        if pos == "top":
+            bar_y, y = y, y + bar_h + H * 0.015
+        word = (y, H * (0.12 if self.ctx.portrait else 0.15))
+        y = word[0] + word[1] + H * 0.015
+        if pos == "middle":
+            bar_y, y = y, y + bar_h + H * 0.015
+        name = self.settings["channel_name"].strip()
+        foot = H * 0.07 if name else 0
+        top, bottom = y + H * 0.015, sy1 - foot
+        if pos == "bottom":
+            bottom -= bar_h + H * 0.02
+            bar_y = bottom + H * 0.01
+        cols = 2 if n > (12 if self.ctx.portrait else 6) else 1
+        per = math.ceil(n / cols)
+        row_h = int(min((bottom - top) / max(1, per), 150 * s))
+        top += (bottom - top - row_h * per) / 2
+        numw = load_font(FONT_FILES[tpl._rows_font()], int(row_h * 0.66)).getlength(f"{n})") + row_h * 0.12
+        col_w = width / cols
+        rows = [(x0 + (k // per) * col_w, top + (k % per) * row_h) for k in range(n)]
+        data = {"x0": x0, "width": width, "n": n, "banner": tpl.banner(self.ctx, int(width), bh, title, sub), "banner_y": sy0 + bh / 2,
+                "word": word, "bar": (int(width * 0.82), bar_h, bar_y), "native": native, "rows": rows, "row_h": row_h, "col_w": int(col_w * 0.96),
+                "numw": numw, "name": self._text_img(name, tpl.display, foot * 0.52, tpl.text_color + (235,)) if name else None,
+                "name_y": sy1 - foot / 2}
+        self._cache[key] = data
+        return data
+
+    def _board_row(self, B: Dict[str, Any], num: int, text: str, state: str = "") -> Image.Image:
+        key = ("row", num, text, state)
+        if key not in self._cache:
+            self._cache[key] = self.tpl.row(self.ctx, B["col_w"], B["row_h"], num, text, B["numw"], state)
+        return self._cache[key]
+
+    def _board_scene(self, frame: Image.Image, seg: Dict[str, Any], t: float):
+        B, s = self._board(), self.ctx.s
+        cx = self.w / 2
+        intro = seg["kind"] == "intro"
+        i = 0 if intro else seg["index"]
+        b0 = i // self.batch * self.batch
+        group = self.questions[b0:b0 + self.batch]
+        local = t - seg["start"]
+        paste(frame, B["banner"], B["x0"], B["banner_y"] - B["banner"].height / 2)
+        wy, wh = B["word"]
+        if intro:
+            pop = ease_back(clamp(local / 0.6))
+            self._put(frame, self._board_big(str(len(group)), False), cx, wy + wh / 2, clamp(local / 0.3), max(0.05, pop))
+        else:
+            P = seg["phases"]
+            rs = P["reveal"][0]
+            tr = P["transition"]
+            fade = 1 - ease_in((t - tr[0]) / max(1e-6, tr[1] - tr[0])) if tr and t >= tr[0] else 1.0
+            enter = ease_out(clamp(local / 0.4))
+            solved = t >= rs
+            D = list_reveal_time(self.settings)
+            img = self._board_reveal(i, t - rs, D)
+            pop = 1 + 0.12 * math.sin(math.pi * clamp((t - rs - D) / 0.4)) if t >= rs + D else 1.0 if solved else 0.9 + 0.1 * enter
+            self._put(frame, img, cx, wy + wh / 2, enter * fade, pop)
+            bw, bh, by = B["bar"]
+            ba = enter * (1 - ease_out((t - rs) / 0.3) if solved else 1.0)
+            if ba > 0.01 and B["native"]:
+                paste(frame, self.tpl.bar(self.ctx, bw, bh, countdown_fraction(seg, t)), cx - bw / 2, by, ba)
+            elif ba > 0.01:
+                cs = P["countdown"][0]
+                self.tpl.draw_countdown(frame, self.ctx, (cx - bw / 2, by, cx + bw / 2, by + bh), countdown_value(seg, t) or 0,
+                                        countdown_fraction(seg, t), max(0.0, t - cs), self.settings["countdown_style"], ba)
+        filled = 0.0 if intro else seg["phases"]["reveal"][0] + list_reveal_time(self.settings)
+        for k, q in enumerate(group):
+            x, y = B["rows"][k]
+            n = b0 + k
+            shown = not intro and (n < i or (n == i and t >= filled))
+            current = not intro and n == i and t < seg["phases"]["reveal"][0]
+            paste(frame, self._board_row(B, k + 1, "", "current" if current else ""), x, y)
+            if shown:
+                rp = 1.0 if n < i else ease_out(clamp((t - filled - 0.1) / 0.35))
+                full = self._board_row(B, k + 1, str(q.get("answer") or "").upper(), "filled")
+                paste(frame, full, x + (1 - rp) * 60 * s, y, rp)
+        if B["name"] is not None:
+            paste(frame, B["name"], cx - B["name"].width / 2, B["name_y"] - B["name"].height / 2)
+
+    def _board_reveal(self, i: int, tau: float, D: float) -> Image.Image:
+        q = self.questions[i]
+        wp = word_puzzle(q)
+        if not wp:
+            return self._board_big(str(q.get("answer") or "").upper() if tau >= 0 else self._board_word(q), tau >= 0)
+        cells = wp["cells"]
+        miss = [n for n, c in enumerate(cells) if c and c[1]]
+        state = 0 if tau < 0 else 1 if tau >= D else None
+        key = ("reveal", i, state)
+        if state is not None and key in self._cache:
+            return self._cache[key]
+        prog = {}
+        d = D * 0.55 if len(miss) > 1 else D
+        for j, n in enumerate(miss):
+            if state is not None:
+                prog[n] = float(state)
+                continue
+            start = (D - d) * j / max(1, len(miss) - 1)
+            prog[n] = (1.0 if tau >= start else 0.0) if self.settings["list_reveal"] == "type" else clamp((tau - start) / d)
+        B = self._board()
+        img = self.tpl.reveal_word(int(B["width"]), int(B["word"][1]), cells, prog, self.settings["list_reveal"],
+                                   self.settings["list_dashes"], state == 1)
+        if state is not None:
+            self._cache[key] = img
+        return img
+
+    def _board_big(self, text: str, solved: bool) -> Image.Image:
+        key = ("big", text, solved)
+        if key not in self._cache:
+            B = self._board()
+            self._cache[key] = self.tpl.big_word(self.ctx, int(B["width"]), int(B["word"][1]), text, solved)
+        return self._cache[key]
 
     def _title_scene(self, frame: Image.Image, seg: Dict[str, Any], t: float, intro: bool):
         s = self.ctx.s

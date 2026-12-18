@@ -47,6 +47,7 @@ def test_replace_used_swaps_only_used_questions_with_fresh_ones(tmp_path):
     assert next(o["text"] for o in new["options"] if o["id"] == new["correctAnswer"]) == "Saturn"
     assert "Largest ocean?" in prompts[0] and "Fresh one?" not in prompts[0].split("Avoid list")[0]
     assert [s["index"] for s in replace_used(quiz, [], llm=llm, only={2})] == [2]
+    assert [s["index"] for s in replace_used(quiz, [], llm=llm, only={1})] == [1]
     dup = lambda p: {"questions": [{"n": 1, "question": "Fresh one?", "options": ["a", "b", "c"], "correctAnswer": "A"}]}
     assert replace_used(quiz, [], llm=dup, only={0}) == []
     assert replace_used(quiz, [], llm=lambda p: 1 / 0) == []

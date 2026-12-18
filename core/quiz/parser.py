@@ -20,6 +20,7 @@ OPTION_RE = re.compile(r"^\s*[\(\[]?([A-Fa-f])\s*[\.\)\]:\-–]\s*(.+)$")
 INLINE_OPT_RE = re.compile(r"(?:^|\s{1,})[\(\[]?([A-F])\s*[\.\)\]]\s*")
 ANSWER_RE = re.compile(r"^\s*(?:correct\s*answer|right\s*answer|correct\s*option|answer\s*key|answer|ans|correct|key)\s*[:\-–=]\s*(.+)$", re.I)
 EXPLANATION_RE = re.compile(r"^\s*(?:explanation|explain|reason|why|note|fact)\s*[:\-–]\s*(.*)$", re.I)
+SECTION_RE = re.compile(r"^\s*[#*_\-–=\s]*(?:(?:quiz|round|part|section|set|level|stage|chapter)\s*(?:#|no\.?)?\s*(?:\d{1,3}|(?-i:[A-Z])|(?-i:[IVX]{1,4}))\b|(?:bonus|final|lightning|speed|tiebreak(?:er)?)\s+round\b)[^?]{0,60}$", re.I)
 DIFFICULTY_RE = re.compile(r"^\s*(?:difficulty|level)\s*[:\-–]\s*(.+)$", re.I)
 COPY_KEYS = {
     "intro title": "intro_title", "intro subtitle": "intro_subtitle", "intro subtext": "intro_subtitle", "intro text": "intro_subtitle",
@@ -91,6 +92,8 @@ def _classify(line: str) -> Tuple[str, Any]:
         m = rx.match(line)
         if m:
             return kind, m.group(1).strip()
+    if SECTION_RE.match(line):
+        return "section", line.strip()
     m = HEADER_RE.match(line)
     if m:
         return "header", m.group(2).strip()
@@ -131,8 +134,11 @@ def _tokenize(text: str) -> Tuple[str, List[Dict[str, Any]]]:
     prev_blank = False
 
     def flush():
-        nonlocal cur
-        if cur and (cur["question"] or cur["options"]):
+        nonlocal cur, title
+        if cur and cur.get("section") and not cur["options"] and cur["answer"] is None:
+            if not title and not blocks:
+                title = cur["question"][0]
+        elif cur and (cur["question"] or cur["options"]):
             blocks.append(cur)
         cur = None
 
@@ -141,6 +147,15 @@ def _tokenize(text: str) -> Tuple[str, List[Dict[str, Any]]]:
         if kind == "blank":
             prev_blank = True
             continue
+        if kind == "section":
+            flush()
+            cur = _new_block()
+            cur.update(headed=False, section=True, question=[value], lines=[raw])
+            state = "question"
+            prev_blank = False
+            continue
+        if kind == "text" and cur is not None and cur.get("section") and not cur["options"]:
+            cur.update(section=False, question=[], lines=[])
         if kind == "title" and not blocks and not (cur and cur["options"]):
             title = title or value
             prev_blank = False

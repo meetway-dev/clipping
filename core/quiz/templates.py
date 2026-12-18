@@ -2837,6 +2837,10 @@ def get_template(template_id: str) -> Template:
         from .wordtemplates import WORD_TEMPLATES
         if template_id in WORD_TEMPLATES:
             return WORD_TEMPLATES[template_id]
+    if str(template_id).startswith("wl_"):
+        from .listtemplates import LIST_TEMPLATES
+        if template_id in LIST_TEMPLATES:
+            return LIST_TEMPLATES[template_id]
     if str(template_id).startswith("mz_"):
         from .riddles import RIDDLES
         if template_id in RIDDLES:

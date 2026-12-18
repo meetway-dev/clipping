@@ -1,94 +1,45 @@
-# Quiz Studio: implementation plan
+# Quiz Studio improvement plan
 
-## What the repo already has (checked)
+Flow today: **Create → Review → Design → Preview → Export** (`web/static/js/quiz.js`, routes in `app.py` under `/api/quiz/*`, engine in `core/quiz/*`).
 
-| Need | What exists | Decision |
-|---|---|---|
-| Frontend | Vanilla JS SPA, `ROUTES` + `go()` + `draw*()`, one `[data-act]` listener, `<dialog>`s | New `quiz` view in the same pattern. No React, no build step. |
-| Renderer | FFmpeg (`FFMPEG_PATH`, NVENC/CPU in `renderer.py`), Pillow, numpy, fonts in `assets/fonts` (Anton, Archivo Black, Poppins) | **No Node and no Remotion.** Adding them would mean a second runtime. Instead: a Python frame compositor (Pillow + numpy) that draws frame `n` at `t = n / fps` and pipes raw frames into one FFmpeg encode. Deterministic, frame-driven, no timers. |
-| Local LLM | `MultiModelAIEngine.generate_json()` (Ollama, `allow_cloud` flag) | Called with `allow_cloud=False`, only for quiz blocks the deterministic parser cannot read. |
-| TTS | `pyttsx3` installed, Windows SAPI voices (David, Zira) | Optional narration to WAV. If it fails, render without voice. |
-| Music / SFX | `BGMManager` (5 tracks, numpy-synthesized) | Reuse tracks. Tick / reveal / whoosh SFX synthesized the same way. |
-| Long jobs | `EDITOR_RENDER_JOBS` + lock + daemon thread + `_set_*` + GET status | `QUIZ_JOBS` copies that pattern and adds a cancel flag. |
-| Persistence | SQLite via `HistoryManager` classmethods, additive schema | New `quiz_projects` table (`CREATE TABLE IF NOT EXISTS`), nothing existing changes. |
-| Paths | `core/config.py` | Add `QUIZ_DIR = STORAGE_DIR / "quiz"`. Output goes to `OUTPUTS_DIR/Quiz/`. |
+## What hurts users now (found in the live app)
 
-## Phase 0: sidebar and UI cleanup (before any quiz code)
+| # | Problem | Where | Impact |
+|---|---------|-------|--------|
+| 1 | The main **Confirm quiz & design video** button is pushed off-screen at ~1024px when the library is open | Review footer | Users can't move to the next step |
+| 2 | **Delete** sits next to Save/Duplicate. The header moves when a quiz opens, so a click meant for "Hide library" can land on Delete | Header | Risk of deleting a quiz by mistake |
+| 3 | Each question card is ~1 screen tall: a 59-question quiz is ~60 screens of scrolling | Review list | Slow to scan and fix |
+| 4 | No way to search questions or jump to the next problem | Review | Hard to fix "14 need attention" |
+| 5 | Replace-with-AI ignored the quiz category and repeated questions | AI replace | **Fixed** in the previous change |
 
-Sidebar today mixes Home, All videos, AI Chat, Creators in one flat list. New grouping:
+## Phase 1: Review screen (this change)
 
-- **Clipping**: Home, All videos, Creators (list + New creator)
-- **Studios**: Quiz Studio
-- **Assistant**: AI Chat
-- Footer unchanged (AI status card, Settings)
+1. Header: Duplicate and Delete move into a "More" (⋯) menu, away from Save.
+2. Review footer: one **Add ▾** menu (multiple choice / true-false / open answer), and the footer wraps so **Confirm** always stays visible.
+3. Compact list: a **List / Cards** toggle. List shows one row per question (number, status, text, correct answer); click a row to edit it. Defaults to List for quizzes with more than 12 questions, and the choice is remembered.
+4. Question search box and a **Next issue** button that jumps to the next question that needs attention or was used before.
 
-Also: each view owns its topbar actions (Drive pill and "Create clips" only on clipping views), the clipping hero only on Home, consistent section headers and spacing from `:root` tokens. No feature changes.
+## Phase 2: AI that understands the quiz
 
-## Architecture
+Done: 1, 2, 3, and the parser now skips section headings like "QUIZ 2" or "Round 3: History". 4 (bulk select) done too. Phase 2 complete.
 
-```
-core/quiz/
-  parser.py      deterministic parser + LLM fallback per block + validate()
-  timeline.py    build_timeline(quiz, settings) -> scenes with exact start/end (pure, tested)
-  templates.py   6 templates, each its own layout/background/countdown/reveal draw functions
-  composer.py    QuizComposer.render_frame(t) -> RGB frame (used by preview AND export)
-  audio.py       TTS (pyttsx3), SFX synthesis, ffmpeg mix graph
-  render.py      run_quiz_render(job): frames -> ffmpeg stdin, audio mux, cancel, cleanup
-```
+1. **Quiz category**: detect it once (from the title and questions) and save it on the quiz. Show it as an editable chip in Review. Generate, replace and "add more" all use it.
+2. **Add N more with AI**: write more questions in the same category, difficulty mix and option count, with no repeats.
+3. **Fix with AI** for questions that need attention (missing correct answer, empty options).
+4. Bulk select: delete, set difficulty, or replace the selected questions with AI.
 
-Frame time is the only clock: countdown number = `ceil(countdown_end - t)`, ring fill = `(t - start) / duration`. Tests assert this at 24, 30 and 60 fps.
+## Phase 3: Design and Preview
 
-Scenes per question: entrance -> options -> countdown -> reveal -> explanation (skipped if empty) -> transition. Plus intro and outro (no fake score). Narration lengthens a scene to fit the audio, never cuts it.
+1. Merge Preview into Design: the Design screen already shows a live frame, so add the scrubber and play button there and drop the separate step (5 steps → 4).
+2. The 8 Design tabs become 3 groups: **Look** (style, flow, explanation, stickman), **Sound** (voice, music), **Publish** (intro/outro, thumbnail, quality and timing).
+3. Remember the last used template, voice and music as the default for new quizzes (an "Use as my default" button).
 
-Performance: static layers (background base, wrapped text, cards) are drawn once per question and cached; each frame only composites the moving parts. One FFmpeg process, no per-question videos, temp audio removed after success.
+## Phase 4: Library and export
 
-## Parser
+1. Library: show the category and a thumbnail, filter by category, and sort by "Recently edited" explicitly.
+2. Export: a checklist before rendering (fact-check run, no used-before questions, thumbnail text set).
+3. Series planner: split one big quiz into daily Shorts with titles numbered automatically.
 
-1. Deterministic pass: splits on `QUESTION n` / `Q1.` / `1)` patterns, reads `A. / A) / (A)` options, `CORRECT ANSWER: B` / `Answer: Mars` / `Ans - c`, `EXPLANATION:`, `DIFFICULTY:`. Handles most real quizzes with zero LLM calls.
-2. Blocks it cannot read go to the local LLM one small batch at a time, with a strict JSON schema, quiz text wrapped as data, max 2 retries.
-3. `validate()` in code: answer must match an option, 2-6 options, duplicates flagged, missing answer = `needs_review` (never invented). Nothing is dropped silently.
+## Out of scope for now
 
-## API (all in `app.py`)
-
-```
-POST   /api/quiz/parse                 {text} -> job (deterministic part returns instantly)
-GET    /api/quiz/projects              list
-POST   /api/quiz/projects              create / save
-GET    /api/quiz/projects/{id}         load
-DELETE /api/quiz/projects/{id}
-POST   /api/quiz/projects/{id}/assets  image / logo upload
-GET    /api/quiz/projects/{id}/frame?t=&w=   PNG from QuizComposer (preview scrubbing)
-GET    /api/quiz/projects/{id}/timeline      scene list for the scrubber
-POST   /api/quiz/projects/{id}/render  {preview: bool} -> job_id
-GET    /api/quiz/jobs/{job_id}         status, progress, question i of n, ETA
-POST   /api/quiz/jobs/{job_id}/cancel
-GET    /api/quiz/templates             list + generated thumbnails
-GET    /api/quiz/voices                SAPI voices
-```
-
-## UI (Quiz Studio view)
-
-Left: project list. Center steps: **1 Input** (editor, paste, clear, import .txt, Parse) -> **2 Review** (stats bar, editable cards, drag reorder, add / duplicate / delete, warnings, Confirm) -> **3 Design** (template gallery, format, resolution, fps, timing, voice, music, SFX, logo, intro/outro text) -> **4 Preview** (frame scrubber with scene markers, prev/next question, jump to reveal, plus a fast 480p preview render played in `<video>` for true play/pause) -> **5 Export** (progress from real frame count, cancel, result player, open folder, export again, settings summary).
-
-Preview and export use the same `QuizComposer`, so they cannot drift.
-
-## Phases and tests
-
-| Phase | Deliverable | Tests |
-|---|---|---|
-| 0 | Sidebar regroup, UI alignment | existing suite |
-| 1 | `quiz_projects` table, save/load routes, `QUIZ_DIR` | `test_quiz_projects.py` |
-| 2 | Quiz Studio view, Input step | manual in browser |
-| 3 | Parser + validation + LLM fallback | `test_quiz_parser.py`: 3/4 options, answer formats, missing/invalid answer, long text, multilingual, 300 questions, duplicates |
-| 4 | Review editor | browser check |
-| 5 | Timeline + templates + composer | `test_quiz_timeline.py`: timer at 24/30/60 fps, reveal time, transitions, explanation skip |
-| 6 | Audio: TTS, SFX, music mix | `test_quiz_audio.py`: narration offsets match scene starts |
-| 7 | Preview (frames + proxy render) | browser check |
-| 8 | Export job, cancel, failure recovery | `test_quiz_render.py`: real short render (2 questions, 360p), ffprobe checks H.264/AAC/duration, cancel leaves no file and keeps quiz data |
-| 9 | Polish, regression run of full suite | `python -m pytest tests -q` |
-
-## Limits to know
-
-- Fonts in `assets/fonts` are Latin. Non-Latin quizzes (Arabic, Hindi, CJK) fall back to Windows system fonts (Segoe UI, Nirmala UI, Microsoft YaHei). Right-to-left shaping in Pillow needs `raqm`, which may not be present; that would be reported, not faked.
-- SAPI voices are English unless the user installs more Windows voices.
-- Python frame rendering is slower than GPU motion graphics: expect roughly 1-3x real time at 1080p. 4K is offered only if a test render proves it practical.
+New quiz types, cloud publishing changes, and template editor changes.

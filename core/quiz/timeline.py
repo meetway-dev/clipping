@@ -10,6 +10,8 @@ FORMATS = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1)}
 RESOLUTIONS = (720, 1080, 1440, 2160)
 FPS_CHOICES = (24, 25, 30, 60)
 TIMER_POSITIONS = ("middle", "top", "bottom")
+LIST_REVEALS = ("flip", "pop", "drop", "fade", "type", "instant")
+LIST_REVEAL_SPEEDS = {"fast": 0.5, "normal": 0.8, "slow": 1.2}
 ENCODERS = ("auto", "cpu")
 THUMBNAIL_STYLES = ("viral_yellow", "dark_cinematic", "yellow_black", "red_alert", "premium", "blue_burst", "money_green", "comic_pop", "notebook",
                     "neon_night", "sunset_pop", "ice_blue", "fire_orange", "purple_hype", "brain_pink", "mint_fresh", "gold_luxury",
@@ -40,6 +42,9 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "dim_incorrect": True,
     "show_explanation": True,
     "timer_position": "middle",
+    "list_reveal": "flip",
+    "list_reveal_speed": "fast",
+    "list_dashes": True,
     "safe_area": True,
     "blur_explanation": True,
     "explanation_style": {},
@@ -165,12 +170,16 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     s["voice"]["volume"] = _num(s["voice"]["volume"], 1.0, 0.0, 1.0)
     s["audio"]["music_volume"] = _num(s["audio"]["music_volume"], 0.18, 0.0, 1.0)
     s["audio"]["sfx_volume"] = _num(s["audio"]["sfx_volume"], 0.6, 0.0, 1.0)
-    for flag in ("dim_incorrect", "show_explanation", "safe_area", "blur_explanation", "split_intro", "split_outro", "hook"):
+    for flag in ("dim_incorrect", "show_explanation", "safe_area", "blur_explanation", "split_intro", "split_outro", "hook", "list_dashes"):
         s[flag] = bool(s[flag])
     if s["encoder"] not in ENCODERS:
         s["encoder"] = "auto"
     if s["timer_position"] not in TIMER_POSITIONS:
         s["timer_position"] = "middle"
+    if s["list_reveal"] not in LIST_REVEALS:
+        s["list_reveal"] = "flip"
+    if s["list_reveal_speed"] not in LIST_REVEAL_SPEEDS:
+        s["list_reveal_speed"] = "fast"
     s["thumbnail"]["enabled"] = bool(s["thumbnail"]["enabled"])
     for k in ("headline", "subline", "badge"):
         s["thumbnail"][k] = str(s["thumbnail"][k] or "")[:80]
@@ -210,6 +219,10 @@ def frame_size(settings: Dict[str, Any]) -> tuple:
     return w - w % 2, h - h % 2
 
 
+def list_reveal_time(settings: Dict[str, Any]) -> float:
+    return 0.0 if settings.get("list_reveal") == "instant" else LIST_REVEAL_SPEEDS.get(settings.get("list_reveal_speed"), 0.5)
+
+
 def build_timeline(quiz: Dict[str, Any], settings: Dict[str, Any], narration: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
     narration = narration or {}
     tm = settings["timing"]
@@ -224,14 +237,17 @@ def build_timeline(quiz: Dict[str, Any], settings: Dict[str, Any], narration: Op
         segments.append({"kind": "intro", "start": t, "end": round(t + intro, 4)})
         t = round(t + intro, 4)
     questions = quiz.get("questions") or []
+    board = str(settings.get("template") or "").startswith("wl_")
     for i, q in enumerate(questions):
         start = t
         entrance = tm["entrance"]
         read = max(tm["read"], narration.get(f"q{i}", 0) + 0.3 - entrance)
         countdown = tm["countdown"]
-        mascot = st["enabled"] and not q.get("grid") and bool(q.get("options") or q.get("type") == "open")
+        mascot = st["enabled"] and not board and not q.get("grid") and bool(q.get("options") or q.get("type") == "open")
         reveal = max(tm["reveal"], narration.get(f"a{i}", 0) + 0.4, st["duration"] if mascot else 0.0)
-        has_expl = bool(settings["show_explanation"] and (q.get("explanation") or "").strip())
+        if board:
+            reveal = max(narration.get(f"a{i}", 0) + 0.4, list_reveal_time(settings) + tm["reveal"])
+        has_expl = bool(not board and settings["show_explanation"] and (q.get("explanation") or "").strip())
         explanation = max(tm["explanation"], narration.get(f"e{i}", 0) + 0.4) if has_expl else 0.0
         transition = tm["transition"]
         phases = {}
