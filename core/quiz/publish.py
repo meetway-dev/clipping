@@ -45,7 +45,7 @@ def metadata(quiz: Dict[str, Any], settings: Dict[str, Any], timeline: Dict[str,
     title = f"{base}{f' ({part})' if part else ''} | {n} Question{'s' if n != 1 else ''} Quiz"
     short = settings.get("format") == "9:16" and timeline["duration"] <= 180
     first = re.sub(r"\s+", " ", str(((quiz.get("questions") or [{}])[0]).get("question") or "")).strip()
-    if short and first:
+    if short and first and "_" not in first:
         title = f"{first} 🤔" if n == 1 else f"{first} +{n - 1} More | Can You Get {n}/{n}? 🧠"
     if len(title) > 100:
         title = title[:97].rstrip() + "..."

@@ -28,7 +28,7 @@ def test_settings_default_off_and_validated():
     assert sm.normalize({"duration": "nan"})["duration"] == sm.DEFAULTS["duration"]
     assert {sm.praise(st, i) for i in range(5)} == set(sm.PRAISE_MIX)
     picks = [sm.pick(sm.normalize({}), i) for i in range(4)]
-    assert all(p[k] != q[k] for p, q in zip(picks, picks[1:]) for k in sm.MIX)
+    assert all(p[k] != q[k] for p, q in zip(picks, picks[1:]) for k in sm.MIX if sm.DEFAULTS[k] == "mix")
     assert sm.pick(sm.normalize({"gesture": "presenting", "character": "robot"}), 3)["character"] == "robot"
     assert sm.normalize({"character": "evil"})["character"] == "mix"
 
@@ -196,3 +196,18 @@ def test_ai_question_picture_waits_for_the_explanation(tmp_path):
     assert data["stack"]["pic"] is not None
     q["questions"][0]["visual"] = "user"
     assert "image" in QuizComposer(q, {"format": "9:16", "resolution": 720}, assets_dir=tmp_path)._qdata(0)
+
+
+def test_think_pose_is_validated_and_used_during_countdown():
+    assert sm.normalize({})["think_pose"] == "thinking" and sm.normalize({"think_pose": "dab"})["think_pose"] == "thinking"
+    st = sm.normalize({"enabled": True, "think_pose": "scratching", "celebration": "dancing"})
+    b = sm.beats({"countdown": (0.0, 3.0), "reveal": (3.0, 7.0)}, st)
+    assert sm.state_at(1.0, b, st)["pose"] == "scratching" and sm.state_at(6.5, b, st)["pose"] == "dancing"
+    assert {sm.pick(sm.normalize({"think_pose": "mix"}), i)["think_pose"] for i in range(4)} == set(sm.THINKS)
+
+
+@pytest.mark.parametrize("pose", ["dancing", "laughing", "clapping", "scratching", "tapping", "shrugging"])
+def test_new_poses_move(pose):
+    a = sm.draw(sm.styled(sm.pose_params(pose, 0.1, 25.0, "classic"), "classic", 0.1), 150, 1)
+    b = sm.draw(sm.styled(sm.pose_params(pose, 0.35, 25.0, "classic"), "classic", 0.35), 150, 1)
+    assert ImageChops.difference(a, b).getbbox() is not None

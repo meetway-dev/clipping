@@ -28,7 +28,8 @@ def test_custom_words_and_bad_input():
 def test_narration_and_frames():
     quiz = validate_quiz(generate(2, "medium", "fruits", seed=2))
     lines = narration_lines(quiz, normalize_settings({}))
-    assert "_" not in lines["q0"] and "blank" in lines["q0"]
+    assert "_" not in lines["q0"] and "blank" not in lines["q0"]
+    assert "blank" in narration_lines(quiz, normalize_settings({"voice": {"spell_masked": True}}))["q0"]
     c = QuizComposer(quiz, {"voice": {"enabled": False}}, size=(270, 480))
     seg = next(s for s in c.timeline["segments"] if s["kind"] == "question")
     before = c.render_frame(seg["phases"]["countdown"][0] + 1)
@@ -64,3 +65,15 @@ def test_stickman_shows_on_word_puzzles(monkeypatch):
     monkeypatch.setattr(c, "_stickman", lambda *a: calls.append(a))
     c.render_frame(seg["phases"]["reveal"][0] + 0.5)
     assert calls
+
+
+def test_word_puzzle_narration_hosts_instead_of_spelling():
+    from core.quiz.audio import narration_lines
+    from core.quiz.timeline import normalize_settings
+    quiz = {"title": "Animals", "questions": [{"type": "open", "question": "Guess the animal: C _ M E L", "answer": "CAMEL", "options": []} for _ in range(10)]}
+    lines = narration_lines(quiz, normalize_settings({"template": "wl_crimson", "split": "multiple", "shorts_size": 10}))
+    assert lines["q1"] == "Second one." and lines["a0"] == "Camel!" and "blank" not in " ".join(lines.values())
+    assert "real test" in lines["q0"] and lines["q0"].endswith("First one.")
+    assert lines["q9"] == "And are you ready for the very last one? Last one." and "Like the video" in lines["a2"]
+    spelled = narration_lines(quiz, normalize_settings({"split": "multiple", "shorts_size": 10, "voice": {"spell_masked": True, "engage": False}}))
+    assert "blank" in spelled["q1"] and "real test" not in spelled["q0"] and "Like" not in spelled["a2"]

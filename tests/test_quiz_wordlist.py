@@ -70,3 +70,31 @@ def test_board_reveal_animates_letters_and_keeps_reveal_short():
     q2 = next(s for s in off.timeline["segments"] if s["kind"] == "question")
     assert off._board_reveal(0, 0.0, 0.0).tobytes() == off._board_reveal(0, 0.3, 0.0).tobytes()
     assert q2["phases"]["reveal"][1] - q2["phases"]["reveal"][0] == 3.0
+
+
+def test_board_captions_follow_narration_and_like_pops():
+    quiz = {"title": "Animals", "questions": [{"type": "open", "question": "Guess the animal: C _ M E L", "answer": "CAMEL", "options": []} for _ in range(6)]}
+    base = {"template": "wl_crimson", "format": "9:16", "split": "multiple", "shorts_size": 6}
+    from core.quiz.audio import narration_lines
+    from core.quiz.timeline import normalize_settings
+    narr = {k: 0.25 * len(v.split()) for k, v in narration_lines(quiz, normalize_settings(base)).items()}
+    c = QuizComposer(quiz, base, narration=narr, size=(270, 480))
+    chunks, like = c._captions()
+    assert chunks and like is not None and all(len(ch) <= 3 for ch in chunks)
+    assert c._board()["cap"][1] > 0
+    word = chunks[0][0]
+    assert c.render_frame(word[1] + 0.01).tobytes() != QuizComposer(quiz, {**base, "voice": {"captions": False}}, narration=narr, size=(270, 480)).render_frame(word[1] + 0.01).tobytes()
+    assert c.render_frame(like + 0.5).tobytes() != c.render_frame(like - 0.05).tobytes()
+    assert QuizComposer(quiz, {**base, "voice": {"captions": False}}, narration=narr, size=(270, 480))._captions() == ([], None)
+
+
+def test_board_timer_hidden_until_countdown():
+    for style in ("template", "ring"):
+        c = QuizComposer(LIST_SAMPLE, {"template": "wl_crimson", "format": "9:16", "hook": False, "countdown_style": style}, size=(270, 480))
+        segs = c.timeline["segments"]
+        intro, q = segs[0], next(s for s in segs if s["kind"] == "question")
+        bw, bh, by = c._board()["bar"]
+        box = (int(135 - bw / 2), int(by), int(135 + bw / 2), int(by + bh))
+        idle = c.render_frame(intro["end"] - 0.05).crop(box).tobytes()
+        assert c.render_frame(q["phases"]["countdown"][0] - 0.05).crop(box).tobytes() == idle
+        assert c.render_frame(q["phases"]["countdown"][0] + 0.5).crop(box).tobytes() != idle

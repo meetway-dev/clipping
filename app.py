@@ -96,6 +96,9 @@ from core.visual_style import rgb_to_hex
 from core.quiz.hooks import ai_hook as quiz_ai_hook, batch_quiz as quiz_batch
 from core.quiz.tts import list_voices as list_quiz_voices, preview as preview_quiz_voice, warm as warm_quiz_voice
 from core.quiz import visuals as quiz_visuals
+from core.metaphor import MetaphorRenderer, SCENES as METAPHOR_SCENES, DEFAULT_SPEC as METAPHOR_DEFAULTS, DURATION as METAPHOR_DURATION, normalize_spec as normalize_metaphor_spec, write_script as write_metaphor_script
+from core.metaphor import PALETTES as METAPHOR_PALETTES, PARTICLES as METAPHOR_PARTICLES, CAMERAS as METAPHOR_CAMERAS, FPS_OPTIONS as METAPHOR_FPS, preview_jpeg as metaphor_preview_jpeg, scene_thumb as metaphor_scene_thumb
+from core.config import METAPHOR_DIR
 from core.image_studio import ImageStudio
 
 # Initialize FastAPI Application
@@ -3661,7 +3664,7 @@ def quiz_options():
         "timer_positions": list(TIMER_POSITIONS),
         "explanation": {"fonts": list(quiz_explain.FONTS), "aligns": list(quiz_explain.ALIGNS), "positions": list(quiz_explain.POSITIONS),
                         "entrances": list(quiz_explain.ENTRANCES)},
-        "stickman": {"gestures": list(quiz_stickman.GESTURES), "celebrations": list(quiz_stickman.CELEBRATIONS),
+        "stickman": {"gestures": list(quiz_stickman.GESTURES), "celebrations": list(quiz_stickman.CELEBRATIONS), "thinks": list(quiz_stickman.THINKS),
                      "phrases": list(quiz_stickman.PHRASES), "duration": list(quiz_stickman.DURATION), "explain": list(quiz_stickman.EXPLAIN),
                      "explain_modes": [{"id": k, "label": v["label"], "about": v["about"]} for k, v in quiz_stickman.EXPLAIN_MODES.items()],
                      "explain_sides": list(quiz_stickman.EXPLAIN_SIDES), "explain_bubbles": list(quiz_stickman.EXPLAIN_BUBBLES),
@@ -4207,12 +4210,12 @@ def quiz_timeline(quiz_id: str, payload: Dict[str, Any] = Body(...)):
 
 @app.get("/api/quiz/stickman/preview")
 def quiz_stickman_preview(character: str = "classic", gesture: str = "", celebration: str = "", phrase1: str = "", phrase2: str = "",
-                          still: bool = False):
+                          still: bool = False, think_pose: str = ""):
     if character not in quiz_stickman.CHARACTERS:
         raise HTTPException(status_code=400, detail="Unknown stickman character")
     st = quiz_stickman.normalize({"character": character, "gesture": gesture[:40], "celebration": celebration[:40],
-                                  "phrase1": phrase1[:60], "phrase2": phrase2[:60]})
-    data = quiz_stickman.preview(st["character"], st["gesture"], st["celebration"], st["phrase1"], st["phrase2"], still)
+                                  "phrase1": phrase1[:60], "phrase2": phrase2[:60], "think_pose": think_pose[:20]})
+    data = quiz_stickman.preview(st["character"], st["gesture"], st["celebration"], st["phrase1"], st["phrase2"], still, st["think_pose"])
     return Response(content=data, media_type="image/webp", headers={"Cache-Control": "max-age=3600"})
 
 
@@ -4241,9 +4244,13 @@ def quiz_frame(quiz_id: str, payload: Dict[str, Any] = Body(...)):
             t = min(seg["end"] - 0.05, seg["start"] + float(at.get("offset") or 0))
     elif isinstance(at, dict):
         seg = next((s for s in composer.timeline["segments"] if s.get("index") == at.get("question")), None)
-        span = (seg or {}).get("phases", {}).get(at.get("phase") or "")
+        span = (seg or {}).get("phases", {}).get(at["phase"]) if at.get("phase") else seg and [seg["start"], seg["end"]]
         if span:
-            t = span[0] + float(at.get("offset") or 0)
+            try:
+                frac = None if at.get("frac") is None else min(0.999, max(0.0, float(at["frac"])))
+                t = span[0] + (frac * (span[1] - span[0]) if frac is not None else float(at.get("offset") or 0))
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="frac and offset must be numbers")
     with QUIZ_COMPOSERS_LOCK:
         frame = composer.render_frame(t)
     buf = io.BytesIO()
@@ -4300,7 +4307,8 @@ def quiz_copy_align(payload: Dict[str, Any] = Body(...)):
     quiz, settings = payload.get("quiz"), payload.get("settings")
     if not isinstance(quiz, dict) or not isinstance(settings, dict):
         raise HTTPException(status_code=400, detail="quiz and settings are required")
-    return {"copy": quiz_copydeck.fresh_copy(quiz, normalize_quiz_settings(settings)), "unmatched": [], "ai": False, "source": "auto"}
+    out = quiz_copydeck.ai_fresh_copy(quiz, normalize_quiz_settings(settings))
+    return {**out, "unmatched": [], "source": "ai" if out["ai"] else "auto"}
 
 
 @app.get("/api/quiz/copy/example")
@@ -4585,6 +4593,125 @@ async def cancel_quiz_job(job_id: str):
         await run_in_threadpool(kill_quiz_render, proc)
     return {"job_id": job_id, "status": "cancelled"}
 
+
+# ==== Metaphor Shorts
+
+METAPHOR_ID_RE = re.compile(r"^[a-f0-9]{32}$")
+
+
+def _metaphor_entry(path: Path) -> Dict[str, Any]:
+    try:
+        spec = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+    except Exception:
+        spec = {}
+    return {**normalize_metaphor_spec(spec), "id": path.stem, "url": f"/api/metaphor/videos/{path.stem}", "created_at": path.stat().st_mtime}
+
+
+def _metaphor_cancelled(job_id: str) -> bool:
+    with QUIZ_JOBS_LOCK:
+        return QUIZ_JOBS.get(job_id, {}).get("status") == "cancelled"
+
+
+def _run_metaphor_script(job_id: str, theme: str):
+    _set_quiz_job(job_id, status="running", stage="AI is writing the scene", progress=10)
+    try:
+        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result=write_metaphor_script(theme))
+    except Exception as exc:
+        _set_quiz_job(job_id, status="failed", stage="Script failed", error=str(exc)[:500])
+
+
+def _run_metaphor_render(job_id: str, spec: Dict[str, Any]):
+    _set_quiz_job(job_id, status="running", stage="Building the scene", progress=2)
+    try:
+        out = MetaphorRenderer(spec).render(
+            METAPHOR_DIR / f"{uuid.uuid4().hex}.mp4",
+            progress=lambda f: _set_quiz_job(job_id, progress=2 + 96 * f, stage="Rendering frames"),
+            stop=lambda: _metaphor_cancelled(job_id),
+        )
+        _set_quiz_job(job_id, status="completed", stage="Done", progress=100, result=_metaphor_entry(out))
+    except InterruptedError:
+        pass
+    except Exception as exc:
+        _set_quiz_job(job_id, status="failed", stage="Render failed", error=str(exc)[:500])
+
+
+@app.get("/api/metaphor/options")
+def get_metaphor_options():
+    return {
+        "scenes": [{"id": k, **v} for k, v in METAPHOR_SCENES.items()],
+        "bgm": [{"id": t["id"], "name": t["name"]} for t in BGMManager.get_tracks()],
+        "defaults": METAPHOR_DEFAULTS,
+        "duration": list(METAPHOR_DURATION),
+        "palettes": [{"id": k, "label": v["label"], "swatch": v.get("swatch") or (["#%02X%02X%02X" % c for c in v["tones"]] if v["tones"] else None)} for k, v in METAPHOR_PALETTES.items()],
+        "particles": [{"id": k, "label": v} for k, v in METAPHOR_PARTICLES.items()],
+        "cameras": [{"id": k, "label": v} for k, v in METAPHOR_CAMERAS.items()],
+        "fps": list(METAPHOR_FPS),
+    }
+
+
+@app.post("/api/metaphor/preview")
+def metaphor_preview(payload: Dict[str, Any] = Body(...)):
+    if not isinstance(payload.get("spec"), dict):
+        raise HTTPException(status_code=400, detail="Missing scene settings")
+    try:
+        t = float(payload.get("t", 1.0))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid preview time")
+    if not math.isfinite(t):
+        raise HTTPException(status_code=400, detail="Invalid preview time")
+    return Response(metaphor_preview_jpeg(payload["spec"], t), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/metaphor/thumbs/{scene}")
+def metaphor_thumb(scene: str, palette: str = "midnight"):
+    if scene not in METAPHOR_SCENES or palette not in METAPHOR_PALETTES or palette == "custom":
+        raise HTTPException(status_code=404, detail="Scene not found")
+    return Response(metaphor_scene_thumb(scene, palette), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
+@app.post("/api/metaphor/script", status_code=202)
+def start_metaphor_script(payload: Dict[str, Any] = Body(...)):
+    theme = payload.get("theme")
+    if not isinstance(theme, str) or not theme.strip():
+        raise HTTPException(status_code=400, detail="Type a theme first")
+    if len(theme) > 300:
+        raise HTTPException(status_code=413, detail="Theme is too long (300 characters max)")
+    return _start_quiz_job("metaphor_script", _run_metaphor_script, theme.strip())
+
+
+@app.post("/api/metaphor/render", status_code=202)
+def start_metaphor_render(payload: Dict[str, Any] = Body(...)):
+    if not isinstance(payload.get("spec"), dict):
+        raise HTTPException(status_code=400, detail="Missing scene settings")
+    return _start_quiz_job("metaphor_render", _run_metaphor_render, normalize_metaphor_spec(payload["spec"]))
+
+
+@app.get("/api/metaphor/videos")
+def list_metaphor_videos():
+    files = sorted(METAPHOR_DIR.glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return {"videos": [_metaphor_entry(p) for p in files[:60] if METAPHOR_ID_RE.match(p.stem)]}
+
+
+def _metaphor_path(video_id: str) -> Path:
+    path = METAPHOR_DIR / f"{video_id}.mp4"
+    if not METAPHOR_ID_RE.match(video_id or "") or not path.is_file():
+        raise HTTPException(status_code=404, detail="Video not found")
+    return path
+
+
+@app.get("/api/metaphor/videos/{video_id}")
+def get_metaphor_video(video_id: str, download: bool = False):
+    path = _metaphor_path(video_id)
+    name = re.sub(r"[^A-Za-z0-9 _-]", "", _metaphor_entry(path)["title"]).strip() or "metaphor"
+    return FileResponse(path, media_type="video/mp4", filename=f"{name}.mp4" if download else None)
+
+
+@app.delete("/api/metaphor/videos/{video_id}")
+def delete_metaphor_video(video_id: str):
+    path = _metaphor_path(video_id)
+    path.unlink(missing_ok=True)
+    path.with_suffix(".json").unlink(missing_ok=True)
+    return {"deleted": video_id}
 
 def _quiz_video_path(project: Dict[str, Any], kind: str, index: int, f: Optional[int] = None) -> Path:
     if kind == "preview":

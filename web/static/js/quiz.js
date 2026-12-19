@@ -1093,12 +1093,14 @@ function qzSel(path, values, labeler = v => QZ_LABELS[v] || v) {
   const cur = String(qzVal(path));
   return `<select data-qf="${path}" ${typeof qzVal(path) === "number" ? "data-num=\"1\"" : ""}>${values.map(v => `<option value="${esc(v)}" ${String(v) === cur ? "selected" : ""}>${esc(labeler(v))}</option>`).join("")}</select>`;
 }
-const QZ_STICK_WORDS = { pointing: "Points at it", presenting: "Presents it with an open hand", celebrating: "Jumps and cheers", happy: "Gives two thumbs up", encouraging: "Winks with a thumbs up" };
+const QZ_STICK_WORDS = { pointing: "Points at it", presenting: "Presents it with an open hand", celebrating: "Jumps and cheers", happy: "Gives two thumbs up", encouraging: "Winks with a thumbs up",
+  dancing: "Does a silly dance", laughing: "Laughs, holding his belly", clapping: "Claps for you",
+  thinking: "Hand on chin (his own style)", scratching: "Scratches his head, confused", tapping: "Taps his head, working it out", shrugging: "Shrugs: no idea!" };
 const qzWord = v => QZ_STICK_WORDS[v] || v;
 const qzMixSel = (path, values, labeler = v => v) => qzSel(path, ["mix", ...values], v => v === "mix" ? "Mix (changes every question)" : labeler(v));
 function qzStickSrc(id, play) {
   const st = QZ.project.settings.stickman || {};
-  const q = new URLSearchParams({ character: id, gesture: st.gesture || "", celebration: st.celebration || "", phrase1: st.phrase1 || "", phrase2: st.phrase2 || "" });
+  const q = new URLSearchParams({ character: id, gesture: st.gesture || "", celebration: st.celebration || "", phrase1: st.phrase1 || "", phrase2: st.phrase2 || "", think_pose: st.think_pose || "" });
   if (!play) q.set("still", "1");
   return `/api/quiz/stickman/preview?${q}`;
 }
@@ -1388,7 +1390,7 @@ function qzDesignHtml() {
                 <img src="${qzThumbSrc(t)}" alt="" loading="lazy"><b>${esc(t.label)}</b><small>${esc(t.description)}</small>
               </button>
             </div>`).join("")}</div></section>` : ""}
-        ${qzInputKind() === "wordlist" ? `<section class="qz-card" ${show("style")}>${qzCardHead("Word list template", "One board for the whole video. The banner uses your Intro title and subtitle from Intro &amp; outro.")}
+        ${qzInputKind() === "wordlist" ? `<section class="qz-card" ${show("style")}>${qzCardHead("Word list template", "One board for the whole video. Edit the banner text under Board banner.")}
           <div class="qz-tpls">${(O.list_templates || []).map(t => `
             <div class="qz-tpl-wrap">
               <button class="qz-tpl ${s.template === t.id ? "on" : ""}" data-act="qz-set" data-k="settings.template" data-v="${t.id}" aria-pressed="${s.template === t.id}">
@@ -1465,6 +1467,7 @@ function qzDesignHtml() {
           ${s.stickman?.enabled && O.stickman ? `
             <span class="qz-sublabel">While the timer runs</span>
             ${qzCheck("settings.stickman.think", "Show him thinking during the countdown")}
+            ${s.stickman.think && O.stickman.thinks ? field("While thinking, he", qzMixSel("settings.stickman.think_pose", O.stickman.thinks, qzWord)) : ""}
             <span class="qz-sublabel">When the answer appears</span>
             <div class="qz-grid">
               ${field("First, he", qzMixSel("settings.stickman.gesture", O.stickman.gestures, qzWord))}
@@ -1494,6 +1497,7 @@ function qzDesignHtml() {
             <div class="qz-grid">${qzRange("settings.voice.rate", "Speed", 0.5, 2, 0.05, "x")}${qzRange("settings.voice.volume", "Volume", 0, 1, 0.05, "%")}</div>
             <span class="qz-sublabel">Read aloud</span>
             <div class="qz-checks">${qzCheck("settings.voice.read_question", "Question")}${qzCheck("settings.voice.read_answer", "Answer")}${qzCheck("settings.voice.read_explanation", "Explanation")}</div>
+            <div class="qz-checks">${qzCheck("settings.voice.engage", "Host lines (like, last one, real test)")}${qzCheck("settings.voice.spell_masked", "Spell hidden letters (C blank M…)")}${qzCheck("settings.voice.captions", "Captions + like pop (word board)")}</div>
             <p class="qz-hint">Scenes stretch to fit the narration.</p>` : ""}
         </section>
         <section class="qz-card" ${show("audio")}>${qzCardHead("Music &amp; sound effects", "Background track and the little sounds on each step.")}
@@ -1507,7 +1511,7 @@ function qzDesignHtml() {
           <div class="qz-grid">${qzAssetField("logo", "Logo image")}${qzText("settings.channel_name", "Channel name", "Your channel")}</div>
         </section>
         ${qzHookCardHtml(show)}
-        ${s.split !== "multiple" || s.split_intro ? `<section class="qz-card" ${show("brand")}>${qzCardHead("Intro screen", "The first screen, before question 1.")}
+        ${s.split !== "multiple" || s.split_intro || qzInputKind() === "wordlist" ? `<section class="qz-card" ${show("brand")}>${qzInputKind() === "wordlist" ? qzCardHead("Board banner", "The title and subtitle at the top of the board, on every video. Leave the subtitle empty to show the word count.") : qzCardHead("Intro screen", "The first screen, before question 1.")}
           <div class="qz-grid">${qzText("settings.intro_title", "Title", QZ.project.quiz?.title || "")}${qzText("settings.intro_subtitle", "Subtitle")}</div>
         </section>` : ""}
         ${s.split !== "multiple" || s.split_outro ? `<section class="qz-card" ${show("brand")}>${qzCardHead("Final screen", "The last screen, after the final question.")}
@@ -1579,11 +1583,17 @@ function qzDesignHtml() {
       <aside class="qz-design-preview">
         ${dtab === "thumb" ? `${t.enabled ? `<span class="qz-sublabel">Live thumbnail preview</span><div class="qz-stage qz-tstage qz-tbig ${ar}"><img id="qzThumbFrame" alt="Thumbnail preview" ${QZ.design.thumb ? `src="${QZ.design.thumb}"` : ""}></div>
         <small>Updates as you edit. Exported as a JPG next to the MP4.</small>` : ""}` : `<div class="qz-stage ${ar}"><img id="qzDesignFrame" alt="Preview of question 1" ${QZ.design.url ? `src="${QZ.design.url}"` : ""}>
-          <button class="qz-dplay" data-act="qz-dplay" aria-pressed="${!!QZ.design.playing}" title="${QZ.design.playing ? "Pause" : "Play"} question 1" aria-label="${QZ.design.playing ? "Pause" : "Play"} question 1">${ic(QZ.design.playing ? "pause" : "play")}</button></div>
+          <button class="qz-dplay" data-act="qz-dplay" aria-pressed="${!!QZ.design.playing}" title="${QZ.design.playing ? "Pause" : "Play"} question ${qzQi() + 1}" aria-label="${QZ.design.playing ? "Pause" : "Play"} question ${qzQi() + 1}">${ic(QZ.design.playing ? "pause" : "play")}</button></div>
+        <div class="qz-dscrub">
+          <button class="icon-btn qz-flip" data-act="qz-dq" data-v="-1" aria-label="Previous question" ${qzQi() <= 0 ? "disabled" : ""}>${ic("arrowr")}</button>
+          <b>Q${qzQi() + 1} <small>of ${(QZ.project.quiz?.questions || []).length}</small></b>
+          <button class="icon-btn" data-act="qz-dq" data-v="1" aria-label="Next question" ${qzQi() >= (QZ.project.quiz?.questions || []).length - 1 ? "disabled" : ""}>${ic("arrowr")}</button>
+          <input type="range" id="qzScrub" min="0" max="1000" step="1" value="${Math.round((QZ.design.scrub || 0) * 1000)}" aria-label="Scrub through question ${qzQi() + 1}">
+        </div>
         <div class="qz-dmoments"><span class="qz-sublabel">Preview moment</span>
           <div class="qz-dphase" role="group" aria-label="Moment to preview">${qzPhases().map(([v, l]) => `
-            <button data-act="qz-dphase" data-v="${v}" aria-pressed="${(qzPhases().some(([x]) => x === QZ.design.phase) ? QZ.design.phase : "reveal") === v}">${l}</button>`).join("")}</div>
-          <small>Live: jumps to the part you are editing. Same renderer as the final video.</small></div>
+            <button data-act="qz-dphase" data-v="${v}" aria-pressed="${QZ.design.phase !== "scrub" && (qzPhases().some(([x]) => x === QZ.design.phase) ? QZ.design.phase : "reveal") === v}">${l}</button>`).join("")}</div>
+          <small>Live: jumps to the part you are editing. Drag the slider to scrub, or pick a question with the arrows. Same renderer as the final video.</small></div>
         <div id="qzOverflow">${qzOverflowHtml()}</div>`}
         <button class="btn primary" data-act="qz-step" data-step="preview">${ic("play")}Preview the video</button>
       </aside>
@@ -2175,7 +2185,8 @@ function qzPhases() {
   const s = QZ.project.settings, q0 = QZ.project.quiz?.questions?.[0], one = s.split === "multiple";
   return [...(qzHookLong() && s.hook !== false ? [["hook", "Hook"]] : []),
     ...(s.timing?.intro > 0 && (!one || s.split_intro) ? [["intro", "Intro"]] : []),
-    ["read", "Question"], ["countdown", "Countdown"], ["reveal", "Answer"],
+    ["read", "Question"], ["countdown", s.stickman?.enabled && s.stickman?.think && qzInputKind() !== "wordlist" ? "Thinking" : "Countdown"], ["reveal", "Answer"],
+    ...(s.stickman?.enabled && qzInputKind() !== "wordlist" ? [["cheer", "Celebrate"]] : []),
     ...(s.show_explanation && (q0?.explanation || "").trim() ? [["explanation", "Explanation"]] : []),
     ...(s.timing?.outro > 0 && (!one || s.split_outro) ? [["outro", "Final screen"]] : [])];
 }
@@ -2184,8 +2195,9 @@ const QZ_LIST_REVEALS = { flip: "Flip in", pop: "Pop in", drop: "Drop in", fade:
 const QZ_LIST_SPEEDS = { fast: "Fast (0.5s)", normal: "Normal (0.8s)", slow: "Slow (1.2s)" };
 const QZ_MOMENTS = [
   [/^settings\.intro_/, "intro"], [/^settings\.outro_/, "outro"],
-  [/^settings\.(timing\.countdown|countdown_style|timer_position|stickman\.think)$/, "countdown"],
-  [/^settings\.(list_reveal\w*|list_dashes|timing\.reveal|reveal_style|dim_incorrect|transition_style|stickman\.(enabled|gesture|celebration|phrase1|phrase2|duration))$/, "reveal"],
+  [/^settings\.(timing\.countdown|countdown_style|timer_position|stickman\.think\w*)$/, "countdown"],
+  [/^settings\.stickman\.(celebration|phrase2)$/, "cheer"],
+  [/^settings\.(list_reveal\w*|list_dashes|timing\.reveal|reveal_style|dim_incorrect|transition_style|stickman\.(enabled|gesture|phrase1|duration))$/, "reveal"],
   [/^settings\.(show_explanation|blur_explanation|timing\.explanation|explanation_style\.\w+|ai_visuals\.questions|stickman\.explain\w*)$/, "explanation"],
 ];
 
@@ -2309,9 +2321,11 @@ async function qzRefreshDesignFrame() {
   QZ.design.busy = true;
   try {
     qzCheckOverflow();
-    const phase = qzPhases().some(([v]) => v === QZ.design.phase) ? QZ.design.phase : "reveal";
-    const at = ["hook", "intro", "outro"].includes(phase) ? { segment: phase, offset: 1.6 }
-      : { question: 0, phase, offset: { read: 0.4, countdown: 1, reveal: 0.8, explanation: 1.4 }[phase] };
+    const qi = qzQi(), phase = QZ.design.phase === "scrub" ? "scrub" : qzPhases().some(([v]) => v === QZ.design.phase) ? QZ.design.phase : "reveal";
+    const at = phase === "scrub" ? { question: qi, frac: QZ.design.scrub || 0 }
+      : phase === "cheer" ? { question: qi, phase: "reveal", frac: 0.72 }
+      : ["hook", "intro", "outro"].includes(phase) ? { segment: phase, offset: 1.6 }
+      : { question: qi, phase, offset: { read: 0.4, countdown: 1, reveal: 0.8, explanation: 1.4 }[phase] };
     if (QZ.designTab !== "thumb") {
       const url = await qzFrameBlob({ at, width: 420 });
       if (QZ.design.url) URL.revokeObjectURL(QZ.design.url);
@@ -2331,9 +2345,13 @@ async function qzRefreshDesignFrame() {
   if (QZ.design.pending) { QZ.design.pending = false; qzRefreshDesignFrame(); }
 }
 
+function qzQi() {
+  return Math.max(0, Math.min((QZ.project.quiz?.questions || []).length - 1, QZ.design.qi || 0));
+}
+
 function qzDesignPlayBtn() {
   const b = $('[data-act="qz-dplay"]'), on = !!QZ.design.playing;
-  if (b) { b.innerHTML = ic(on ? "pause" : "play"); b.setAttribute("aria-pressed", on); b.title = `${on ? "Pause" : "Play"} question 1`; b.setAttribute("aria-label", b.title); }
+  if (b) { b.innerHTML = ic(on ? "pause" : "play"); b.setAttribute("aria-pressed", on); b.title = `${on ? "Pause" : "Play"} question ${qzQi() + 1}`; b.setAttribute("aria-label", b.title); }
 }
 
 async function qzDesignPlay() {
@@ -2343,7 +2361,7 @@ async function qzDesignPlay() {
   qzDesignPlayBtn();
   try {
     const { timeline } = await send(`/api/quiz/projects/${QZ.project.id}/timeline`, { quiz: QZ.project.quiz, settings: QZ.project.settings });
-    const seg = timeline.segments.find(s => s.kind === "question");
+    const seg = timeline.segments.find(s => s.kind === "question" && s.index === qzQi());
     const t0 = performance.now();
     while (seg && D.playing && QZ.step === "design" && !QZ.cfgOpen) {
       const t = seg.start + (performance.now() - t0) / 1000;
@@ -2353,6 +2371,9 @@ async function qzDesignPlay() {
       if (!D.playing || !img) { URL.revokeObjectURL(url); break; }
       if (D.url) URL.revokeObjectURL(D.url);
       D.url = img.src = url;
+      D.scrub = (t - seg.start) / (seg.end - seg.start);
+      const sc = $("#qzScrub");
+      if (sc) sc.value = Math.round(D.scrub * 1000);
     }
   } catch (err) { toast(err.message, "bad", "Preview failed"); }
   D.playing = false;
@@ -2644,7 +2665,7 @@ function qzMetaHtml(exp) {
       <pre class="qz-path">${esc(m.description)}</pre>
       <div class="qz-meta-row">${copy("Description", m.description)}${copy("Tags", m.tags.join(", "))}</div>
     </div>`;
-  return `<h3>YouTube details</h3><p class="qz-hint">Chapters, captions and these details are also saved as .txt and .srt files next to each video.</p>
+  return `<h3>YouTube details</h3><p class="qz-hint">Chapters and these details are also saved as a .txt file next to each video${QZ.project?.settings?.format === "9:16" ? "" : ", with captions as .srt"}.</p>
     ${metas.length === 1 ? block(metas[0]) : metas.map((m, k) => `<details ${k ? "" : "open"}><summary>Part ${k + 1}</summary>${block(m)}</details>`).join("")}`;
 }
 
@@ -2890,6 +2911,7 @@ async function quizAction(a, d, b, e) {
     }
     case "qz-dphase": QZ.design.playing = false; QZ.design.phase = d.v; drawQuiz(); qzRefreshDesignFrame(); return;
     case "qz-dplay": qzDesignPlay(); return;
+    case "qz-dq": QZ.design.playing = false; QZ.design.qi = qzQi() + +d.v; drawQuiz(); qzRefreshDesignFrame(); return;
     case "qz-stickplay": qzStickPlay(d.v); return;
     case "qz-hostmode": QZ.project.settings.stickman.explain = d.v; qzFollow("settings.stickman.explain"); qzDirty(true); drawQuiz(); return;
     case "qz-stickchar": QZ.project.settings.stickman.character = d.v; QZ.stickPlay = d.v; qzFollow("settings.stickman.character"); qzDirty(true); drawQuiz(); return;
@@ -3145,6 +3167,12 @@ document.addEventListener("input", e => {
     return;
   }
   if (el.id === "qzCopyText") { QZ.copyText = el.value; return; }
+  if (el.id === "qzScrub") {
+    Object.assign(QZ.design, { playing: false, phase: "scrub", scrub: +el.value / 1000 });
+    document.querySelectorAll('[data-act="qz-dphase"]').forEach(b => b.setAttribute("aria-pressed", "false"));
+    qzRefreshDesignFrame();
+    return;
+  }
   if (el.id === "qzQSearch") { QZ.qsearch = el.value; qzSelRedraw(); return; }
   if (el.id === "qzSelDiff") {
     const qs = P.quiz?.questions || [], idx = [...qzPicked()].filter(i => i < qs.length);
@@ -3178,7 +3206,7 @@ document.addEventListener("input", e => {
     if (path === "raw_input") { const c = $("#qzCount"); if (c) c.textContent = `${v.length.toLocaleString()} characters · ${v ? v.split("\n").length : 0} lines`; }
     qzDirty(path.startsWith("settings"));
     if (el.type === "checkbox" || el.tagName === "SELECT") {
-      if (["settings.voice.enabled", "settings.audio.music", "settings.audio.sfx", "settings.thumbnail.enabled", "settings.thumbnail.style", "settings.hook", "settings.split_intro", "settings.split_outro", "settings.ai_visuals.background", "settings.stickman.enabled", "settings.stickman.explain_side", "settings.stickman.explain_bubble", "settings.show_explanation", "settings.voice.enabled", "settings.list_reveal"].includes(path)) drawQuiz();
+      if (["settings.voice.enabled", "settings.audio.music", "settings.audio.sfx", "settings.thumbnail.enabled", "settings.thumbnail.style", "settings.hook", "settings.split_intro", "settings.split_outro", "settings.ai_visuals.background", "settings.stickman.enabled", "settings.stickman.think", "settings.stickman.explain_side", "settings.stickman.explain_bubble", "settings.show_explanation", "settings.voice.enabled", "settings.list_reveal"].includes(path)) drawQuiz();
     }
     return;
   }

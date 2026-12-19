@@ -14,9 +14,11 @@ WHITE = (255, 255, 255)
 TONGUE = (255, 107, 129)
 BLUSH = (255, 150, 160)
 
-POSES = ("pointing", "presenting", "happy", "celebrating", "thinking", "surprised", "encouraging", "holding")
+POSES = ("pointing", "presenting", "happy", "celebrating", "thinking", "surprised", "encouraging", "holding",
+         "dancing", "laughing", "clapping", "scratching", "tapping", "shrugging")
 GESTURES = ("pointing", "presenting")
-CELEBRATIONS = ("celebrating", "happy", "encouraging")
+CELEBRATIONS = ("celebrating", "happy", "encouraging", "dancing", "laughing", "clapping")
+THINKS = ("thinking", "scratching", "tapping", "shrugging")
 PHRASES = ("THIS ONE!", "THAT'S THE ANSWER!", "YES! THAT'S CORRECT!", "YES! CORRECT!", "BRILLIANT!", "YOU GOT IT!", "WELL DONE!")
 PRAISE_MIX = ("YES! THAT'S CORRECT!", "BRILLIANT!", "YOU GOT IT!", "WELL DONE!", "YES! CORRECT!")
 WIDE_TIMERS = ("bar", "terminal", "race")
@@ -82,10 +84,10 @@ CHARACTERS.update({
              "mask": (30, 70, 200), "emblem": (255, 212, 0), "think": "hero", "color": (30, 70, 200), "energy": 1.3, "wobble": 0.0,
              "jitter": 0.0, "faces": {"think": "smirk", "smile": "grin"}},
 })
-MIX = {"character": tuple(CHARACTERS), "explain": tuple(EXPLAIN_MODES), "gesture": GESTURES, "celebration": CELEBRATIONS, "phrase1": ("THIS ONE!", "THAT'S THE ANSWER!"), "phrase2": PRAISE_MIX,
+MIX = {"character": tuple(CHARACTERS), "explain": tuple(EXPLAIN_MODES), "gesture": GESTURES, "celebration": CELEBRATIONS, "think_pose": THINKS, "phrase1": ("THIS ONE!", "THAT'S THE ANSWER!"), "phrase2": PRAISE_MIX,
        "explain_side": EXPLAIN_SIDES, "explain_bubble": EXPLAIN_BUBBLES[1:]}
 DEFAULTS = {"enabled": False, "character": "mix", "gesture": "mix", "celebration": "mix", "phrase1": "mix",
-            "phrase2": "mix", "think": True, "sfx": True, "duration": 3.5, "explain": "mix",
+            "phrase2": "mix", "think": True, "think_pose": "thinking", "sfx": True, "duration": 3.5, "explain": "mix",
             "explain_side": "mix", "explain_bubble": "mix"}
 DURATION = (2.0, 8.0)
 
@@ -101,7 +103,7 @@ def normalize(raw: Any) -> Dict[str, Any]:
         st.update({k: raw[k] for k in DEFAULTS if k in raw})
     for flag in ("enabled", "think", "sfx"):
         st[flag] = bool(st[flag])
-    for key, allowed in (("character", CHARACTERS), ("gesture", GESTURES), ("celebration", CELEBRATIONS), ("phrase1", PHRASES), ("phrase2", PHRASES),
+    for key, allowed in (("character", CHARACTERS), ("gesture", GESTURES), ("celebration", CELEBRATIONS), ("think_pose", THINKS), ("phrase1", PHRASES), ("phrase2", PHRASES),
                          ("explain", EXPLAIN), ("explain_side", EXPLAIN_SIDES), ("explain_bubble", EXPLAIN_BUBBLES)):
         if st[key] not in allowed and not (key in MIX and st[key] == "mix"):
             st[key] = DEFAULTS[key]
@@ -135,7 +137,7 @@ def beats(phases: Dict[str, Any], st: Dict[str, Any], countdown_style: str = "te
 
 
 def keyframes(b: Dict[str, Any], st: Dict[str, Any]) -> List[Tuple[float, str]]:
-    keys = [(b["enter"], "thinking")] if b["think"] else []
+    keys = [(b["enter"], st.get("think_pose", "thinking"))] if b["think"] else []
     return keys + [(b["surprise"], "surprised"), (b["gesture"], st["gesture"]), (b["celebrate"], st["celebration"])]
 
 
@@ -187,7 +189,7 @@ def pose_params(name: str, since: float, aim_deg: float = 30.0, character: str =
     elif name == "celebrating":
         hop = abs(math.sin(since * 6.0))
         wave = 14 * math.sin(since * 12)
-        p.update(fa=(-28 + wave, -72 + wave), ba=(-152 + wave, -108 + wave), hf="fist", hb="fist", face="cheer",
+        p.update(fa=(-8 + wave, -62 + wave), ba=(-172 + wave, -118 + wave), hf="fist", hb="fist", face="cheer",
                  jump=11 * hop, fl=(80 - 18 * hop, 100 + 32 * hop), bl=(96 - 12 * hop, 108 + 34 * hop),
                  tilt=5 * math.sin(since * 6), look=(0.2, -0.3))
     elif name == "thinking":
@@ -201,6 +203,30 @@ def pose_params(name: str, since: float, aim_deg: float = 30.0, character: str =
         nod = 3 * math.sin(since * 5)
         p.update(fa=(40.0, -88.0 + nod), ba=HIP_ON_HIP, hf="thumb", face="wink", lean=4, jump=0.6 * bob + 0.6,
                  look=(0.1, 0.1))
+    elif name == "dancing":
+        w = (math.tanh(3 * math.sin(since * 6.5)) / math.tanh(3) + 1) / 2
+        mix = lambda a, b: (a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w)
+        p.update(fa=mix((-55.0, -80.0), (35.0, 70.0)), ba=mix((150.0, 110.0), (-125.0, -100.0)), hf="point", hb="point", face="happy",
+                 tilt=9 * (2 * w - 1), jump=3 * abs(math.sin(since * 13)), fl=(84 + 10 * (2 * w - 1), 92 + 6 * (2 * w - 1)),
+                 bl=(96 + 10 * (2 * w - 1), 88 + 6 * (2 * w - 1)), look=(0.3, -0.2))
+    elif name == "laughing":
+        shake = math.sin(since * 15)
+        p.update(fa=(70.0, 160.0), ba=(110.0, 20.0), hf="fist", hb="fist", face="cheer", lean=-9 + 2.5 * shake, tilt=-5 + 3 * shake,
+                 jump=2.2 * abs(shake), look=(0.2, -0.6))
+    elif name == "clapping":
+        gap = abs(math.sin(since * 9))
+        p.update(fa=(38.0 - 14 * gap, -24.0 - 22 * gap), ba=(52.0 + 10 * gap, -12.0 + 26 * gap), hf="palm", hb="palm", face="happy",
+                 jump=1.6 * gap, lean=3, look=(0.6, 0.0))
+    elif name == "scratching":
+        rub = 14 * math.sin(since * 16)
+        p.update(fa=(-72.0, -170.0 + rub), ba=HIP_ON_HIP, hf="fist", face="worry", tilt=7 + bob, jump=0.4 * bob + 0.4, look=(0.3, -0.9))
+    elif name == "tapping":
+        tap = 6 * max(0.0, math.sin(since * 9))
+        p.update(fa=(-62.0, -122.0 + tap), ba=HIP_ON_HIP, hf="point", face="think", tilt=-6 + bob, jump=0.5 * bob + 0.5, look=(0.5, -1.0))
+    elif name == "shrugging":
+        lift = max(0.0, math.sin(since * 3.2))
+        p.update(fa=(62.0 - 10 * lift, -18.0 - 14 * lift), ba=(118.0 + 10 * lift, -162.0 + 14 * lift), hf="palm", hb="palm", face="skeptic",
+                 jump=2.5 * lift, look=(0.5, -0.1))
     elif name == "holding":
         p.update(fa=(-62.0, -84.0), ba=(-118.0, -96.0), hf="palm", hb="palm", face="smile", tilt=3 * math.sin(since * 3), look=(0.2, -0.5), reach=46.0)
     style = CHARACTERS.get(character, {}).get("think")
@@ -498,11 +524,11 @@ def _extras(d, head, r, neck, u, facing, c, p):
         y = head[1] - r * 0.35 + (p["t"] * 9 % 7) * u
         d.polygon([(x, y - 4.5 * u), (x - 2.6 * u, y + 0.6 * u), (x + 2.6 * u, y + 0.6 * u)], fill=(120, 190, 255))
         d.ellipse((x - 2.7 * u, y - 1.6 * u, x + 2.7 * u, y + 3.6 * u), fill=(120, 190, 255), outline=INK, width=max(1, ow // 2))
-    if c.get("qmark") and p.get("pose") == "thinking":
+    if c.get("qmark") and p.get("pose") in THINKS:
         font = load_font(FONT_FILES["poppins_black"], max(8, int(22 * u)))
         bob = math.sin(p["t"] * 4) * 1.5 * u
         d.text((head[0] + facing * r * 0.15, head[1] - r - 15 * u + bob), "?", font=font, fill=c["qmark"], anchor="mm")
-    if c.get("hmm") and p.get("pose") == "thinking":
+    if c.get("hmm") and p.get("pose") in THINKS:
         font = load_font(FONT_FILES["poppins_black"], max(8, int(9 * u)))
         dots = "." * (1 + int(p["t"] * 3) % 3)
         d.text((head[0] + facing * r * 0.5, head[1] - r - 7 * u), "Hmm" + dots, font=font, fill=INK, anchor="mm")
@@ -801,9 +827,9 @@ def pop(since: float) -> Tuple[float, float]:
 
 
 @lru_cache(maxsize=64)
-def preview(character: str, gesture: str, celebration: str, phrase1: str, phrase2: str, still: bool = False) -> bytes:
+def preview(character: str, gesture: str, celebration: str, phrase1: str, phrase2: str, still: bool = False, think_pose: str = "thinking") -> bytes:
     st = pick(normalize({"enabled": True, "character": character, "gesture": gesture, "celebration": celebration,
-                         "phrase1": phrase1, "phrase2": phrase2}), 0)
+                         "phrase1": phrase1, "phrase2": phrase2, "think_pose": think_pose}), 0)
     b = beats({"countdown": (0.0, 1.8), "reveal": (1.8, 5.6)}, st)
     W, H, size = 320, 240, 150.0
     feet = (92.0, 222.0)

@@ -12,7 +12,7 @@ from core.quiz import stickman
 from core.quiz.oddone import grid_answer
 from core.quiz.wordguess import spoken
 from core.quiz.mathquiz import spoken as math_spoken
-from core.quiz.hooks import fill_count, hook_mode, hook_sub, hook_text
+from core.quiz.hooks import fill_count, hook_mode, hook_sub, hook_text, teaser_index
 
 SR = 32000
 
@@ -54,9 +54,10 @@ def sfx_bank() -> Dict[str, np.ndarray]:
     }
 
 
-def decode(path: Path) -> np.ndarray:
+def decode(path: Path, pitch: float = 1.0) -> np.ndarray:
+    shift = ["-af", f"aresample={SR},asetrate={round(SR * pitch)},aresample={SR},atempo={1 / pitch:.5f}"] if abs(pitch - 1) > 1e-3 else []
     proc = subprocess.run(
-        [FFMPEG_PATH, "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
+        [FFMPEG_PATH, "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(SR), *shift, "-f", "f32le", "-"],
         capture_output=True, timeout=300, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if proc.returncode != 0:
@@ -141,6 +142,24 @@ def _sentences(*parts: Any) -> str:
     return " ".join(p if p[-1] in ".!?" else f"{p}." for p in out)
 
 
+ORDINALS = ("First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth",
+            "Eleventh", "Twelfth", "Thirteenth", "Fourteenth", "Fifteenth", "Sixteenth", "Seventeenth", "Eighteenth", "Nineteenth", "Twentieth")
+VOICE_PITCH = {"hook": 1.045, "a": 1.03, "outro": 1.02, "q": 0.99}
+
+
+def _is_puzzle(q: Dict[str, Any]) -> bool:
+    return q.get("type") == "open" and "_" in str(q.get("question") or "")
+
+
+def _cue(i: int, n: int, en: bool, ask: str, puzzle: bool, engage: bool) -> str:
+    last = en and n > 1 and i == n - 1
+    if puzzle and en:
+        base = "Last one." if last else f"{ORDINALS[i]} one." if i < len(ORDINALS) else f"Number {i + 1}."
+    else:
+        base = ask.format(n=i + 1)
+    return f"And are you ready for the very last one? {base}" if last and engage and n >= 4 else base
+
+
 def narration_language(voice: str) -> str:
     vid = str(voice or "")
     if not vid.startswith("kokoro:"):
@@ -154,19 +173,29 @@ def narration_lines(quiz: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str,
     if not v["enabled"]:
         return lines
     ask, reveals = PHRASES[narration_language(v["voice"])]
+    en = narration_language(v["voice"]) == "en"
+    qs = quiz.get("questions") or []
+    n, engage = len(qs), bool(v.get("engage", True))
+    solo = settings["split"] == "multiple" and settings.get("shorts_size", 1) == 1
     if settings["timing"]["intro"] > 0:
         lines["intro"] = _sentences(settings["intro_title"] or quiz.get("title"), settings["intro_subtitle"])
-    for i, q in enumerate(quiz.get("questions") or []):
+    for i, q in enumerate(qs):
+        puzzle = _is_puzzle(q)
         if v["read_question"]:
-            lines[f"q{i}"] = f"{'' if settings['split'] == 'multiple' and settings.get('shorts_size', 1) == 1 else ask.format(n=i + 1)} {(math_spoken if q.get('kind') == 'math' else spoken)(q.get('question', ''))}".strip()
+            said = "" if puzzle and not v.get("spell_masked") else (math_spoken if q.get("kind") == "math" else spoken)(q.get("question", ""))
+            lines[f"q{i}"] = f"{'' if solo else _cue(i, n, en, ask, puzzle, engage)} {said}".strip()
         ans = next((o for o in q.get("options") or [] if o["id"] == q.get("correctAnswer")), None)
         if v["read_answer"] and ans:
             lines[f"a{i}"] = reveals[i % len(reveals)].format(id=ans["id"], text=ans["text"])
+        elif v["read_answer"] and puzzle and (q.get("answer") or "").strip():
+            lines[f"a{i}"] = f"{q['answer'].strip().rstrip('.').title()}!"
         elif v["read_answer"] and q.get("type") == "open" and (q.get("answer") or "").strip():
             lines[f"a{i}"] = OPEN_REVEAL[narration_language(v["voice"])].format(text=q["answer"].strip().rstrip("."))
         elif v["read_answer"] and q.get("grid"):
             odd = "odd shade" if str(q["grid"]["odd"]).startswith("#") else q["grid"]["odd"]
             lines[f"a{i}"] = f"There it is! The {odd}, at {grid_answer(q['grid'])}."
+        if en and engage and n >= 6 and i == 2 and f"a{i}" in lines:
+            lines[f"a{i}"] += " Like the video if you got the first three right!"
         if v["read_explanation"] and settings["show_explanation"] and (q.get("explanation") or "").strip():
             lines[f"e{i}"] = q["explanation"]
     hook, mode = hook_text(quiz, settings), hook_mode(quiz, settings)
@@ -175,7 +204,8 @@ def narration_lines(quiz: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str,
         if mode == "long":
             lines["hook"] = _sentences(said, hook_sub(quiz, settings))
         else:
-            lines["q0"] = f"{said} {lines.get('q0', '')}".strip()
+            tease = f" Number {teaser_index(quiz) + 1} is the real test." if en and engage and n >= 4 else ""
+            lines["q0"] = f"{_sentences(said)}{tease} {lines.get('q0', '')}".strip()
     if settings["timing"]["outro"] > 0:
         lines["outro"] = _sentences(settings["outro_title"], settings["outro_subtitle"], settings["outro_cta"])
     lang = narration_language(v["voice"])
@@ -237,7 +267,7 @@ def mix(timeline: Dict[str, Any], settings: Dict[str, Any], narration: Dict[str,
         kind, key = name.split(":", 1)
         if kind == "voice":
             if key not in voice_cache:
-                voice_cache[key] = decode(narration[key])
+                voice_cache[key] = decode(narration[key], VOICE_PITCH.get(re.sub(r"\d+", "", key), 1.0))
             clip = voice_cache[key] * vol
         else:
             clip = bank[key] * gain

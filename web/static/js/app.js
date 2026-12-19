@@ -115,6 +115,7 @@ const I = {
   "image": `<path d="M216 32H40a16 16 0 0 0-16 16v160a16 16 0 0 0 16 16h176a16 16 0 0 0 16-16V48a16 16 0 0 0-16-16zm0 176H40v-24l48-48 40 40 24-24 64 64zm-40-112a16 16 0 1 1 32 0 16 16 0 0 1-32 0z"/>`,
   "target": `<path d="M128 24a104 104 0 1 0 0 208 104 104 0 0 0 0-208zm0 24a80 80 0 1 1 0 160 80 80 0 0 1 0-160zm0 32a48 48 0 1 0 0 96 48 48 0 0 0 0-96zm0 24a24 24 0 1 1 0 48 24 24 0 0 1 0-48z"/>`,
   "alert": `<path d="M128 24 8 232h240L128 24zm0 48 78 136H50l78-136zm-8 40v52h16v-52zm8 64a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"/>`,
+  "stick": `<circle cx="128" cy="44" r="24"/><path d="M128 76v76M128 152l-40 72M128 152l40 72M72 108h112" stroke="currentColor" stroke-width="18" stroke-linecap="round" fill="none"/>`,
   "sparkles": `<path d="M128 16 151 89l73 23-73 23-23 73-23-73-73-23 73-23zm80 144 10 32 32 10-32 10-10 32-10-32-32-10 32-10zm-144 8 8 24 24 8-24 8-8 24-8-24-24-8 24-8z"/>`,
   "quiz": `<path d="M208 32H48a16 16 0 0 0-16 16v160a16 16 0 0 0 16 16h160a16 16 0 0 0 16-16V48a16 16 0 0 0-16-16zm-80 160a12 12 0 1 1 0-24 12 12 0 0 1 0 24zm8-46v2a8 8 0 0 1-16 0v-8a8 8 0 0 1 8-8 20 20 0 1 0-20-20 8 8 0 0 1-16 0 36 36 0 1 1 44 34z"/>`,
   "undo": `<path d="M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z"/>`,
@@ -341,7 +342,9 @@ function drawShell() {
     navItem("library", navIc("film", "library"), "Projects", workingBadge) +
     navItem("chat", ic("bolt"), "AI Assistant") +
     `<h4><span>Quiz</span></h4>` +
-    navItem("quiz", ic("quiz"), "Quiz Studio")
+    navItem("quiz", ic("quiz"), "Quiz Studio") +
+    `<h4><span>Animation</span></h4>` +
+    navItem("metaphor", ic("stick"), "Metaphor Shorts")
   );
   put($("#menuBtn"), ic("menu"));
   put($("#collapseBtn"), ic("arrowr"));
@@ -374,10 +377,11 @@ function drawShell() {
     </div>`
   );
 
-  let title = { overview: "Clip Studio", library: "Projects", chat: "AI Assistant", settings: "Settings", quiz: "Quiz Studio" }[S.view] || "Clip Studio";
+  let title = { overview: "Clip Studio", library: "Projects", chat: "AI Assistant", settings: "Settings", quiz: "Quiz Studio", metaphor: "Metaphor Shorts" }[S.view] || "Clip Studio";
   let sub = S.view === "overview" ? "Import a video, let AI find the best moments, then edit and export." : "Every clipping project: in progress, finished and failed.";
   if (S.view === "chat") sub = "Brainstorm hooks, scripts, and clip ideas.";
   if (S.view === "quiz") sub = "Turn a pasted quiz into an animated countdown video.";
+  if (S.view === "metaphor") sub = "Animated stick-figure shorts: two labeled characters act out a life lesson.";
   if (S.view === "settings") sub = "AI models, Google Drive, publishing, and storage.";
   put($("#title"), `<span>${esc(title)}</span>`);
   put($("#subtitle"), esc(sub));
@@ -400,7 +404,7 @@ function drawShell() {
   put($("#actions"), act);
 }
 
-const ROUTES = { overview: "", library: "videos", chat: "chat", settings: "settings", quiz: "quiz" };
+const ROUTES = { overview: "", library: "videos", chat: "chat", settings: "settings", quiz: "quiz", metaphor: "metaphor" };
 function pathFor(v, tab) {
   if (v === "settings") return "/app/settings" + (tab ? "/" + tab : "");
   if (v === "quiz") return "/app/quiz" + (tab ? "/" + tab : "");
@@ -416,6 +420,7 @@ function routeFromPath(pathname) {
   if (path === "/app/chat") return { view: "chat" };
   const quizMatch = path.match(/^\/app\/quiz(?:\/(.+))?$/);
   if (quizMatch) return { view: "quiz", tab: quizMatch[1] || "" };
+  if (path === "/app/metaphor") return { view: "metaphor" };
 
   const settingsMatch = path.match(/^\/app\/settings(?:\/([^/]+))?$/);
   if (settingsMatch) {
@@ -455,6 +460,7 @@ function go(v, tab, { historyMode = "push" } = {}) {
   else if (v === "chat") view.innerHTML = `<div id="chatview"></div>`;
   else if (v === "settings") view.innerHTML = `<div id="sform"></div>`;
   else if (v === "quiz") view.innerHTML = `<div id="quizview"></div>`;
+  else if (v === "metaphor") view.innerHTML = `<div id="metaphorview"></div>`;
   else view.innerHTML = `<div id="add"></div><div id="jobs"></div>`;
 
   if ($("#add")) drawAdd(v === "overview" ? "hero" : "compact");
@@ -462,6 +468,7 @@ function go(v, tab, { historyMode = "push" } = {}) {
   if (v === "settings") { SETTINGS_SIG = ""; drawSettings(); }
   else if (v === "chat") { CHAT_SIG = ""; drawChat(); }
   else if (v === "quiz") openQuizStudio();
+  else if (v === "metaphor") openMetaphorStudio();
   render();
   $("#main").scrollTo(0, 0);
 }
@@ -5657,6 +5664,7 @@ document.addEventListener("click", async e => {
 
   if (a === "go") { go(d.v, d.tab); return; }
   if (a.startsWith("qz-")) { quizAction(a, d, b, e); return; }
+  if (a.startsWith("mt-")) { metaphorAction(a, d); return; }
   if (a === "jobfilter") { S.jf = d.f; if (S.view !== "library") go("library"); else drawJobs(); return; }
   if (a === "collapse") { $("#app").classList.toggle("mini"); return; }
   if (a === "menu") {

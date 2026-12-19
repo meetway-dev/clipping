@@ -14,6 +14,7 @@ from . import explain_style, stickman
 from .oddone import grid_answer
 from .wordguess import puzzle as word_puzzle
 from .hooks import batch_count, hook_mode, hook_sub, hook_text, teaser_index
+from .audio import audio_events, narration_lines
 EXPL_MARK_RE = re.compile(r"(?m)^\s*(?:[-*+>]+|\d+[.)]|[a-zA-Z][.)](?=\s))\s+")
 EXPL_SYM_RE = re.compile(r"\s*(?:=>|->|-->|<-|[\u2190-\u21ff\u2022\u2023\u2043\u25a0-\u25ff\u2700-\u27bf\u2b00-\u2bff\u2605\u2606\u2713\u2714\U0001f300-\U0001faff\ufe0f])\s*")
 
@@ -110,6 +111,7 @@ class QuizComposer:
         self.tpl = get_template(self.settings["template"])
         self.expl_style = explain_style.resolve(self.settings, self.tpl)
         self.assets_dir = Path(assets_dir) if assets_dir else None
+        self.narr = dict(narration or {})
         self.timeline = build_timeline(quiz, self.settings, narration)
         mode = hook_mode(quiz, self.settings)
         self.batch = max(1, batch_count(quiz, self.settings))
@@ -495,7 +497,8 @@ class QuizComposer:
         native = self.settings["countdown_style"] in ("template", "bar")
         pos = self.settings["timer_position"]
         bar_h = max(10, int(H * 0.028)) if native else int(H * (0.1 if self.ctx.portrait else 0.13))
-        y = sy0 + bh + H * 0.02
+        cap_h = H * (0.05 if self.ctx.portrait else 0.07) if self._captions()[0] else 0
+        y = sy0 + bh + H * 0.02 + cap_h
         if pos == "top":
             bar_y, y = y, y + bar_h + H * 0.015
         word = (y, H * (0.12 if self.ctx.portrait else 0.15))
@@ -518,7 +521,7 @@ class QuizComposer:
         data = {"x0": x0, "width": width, "n": n, "banner": tpl.banner(self.ctx, int(width), bh, title, sub), "banner_y": sy0 + bh / 2,
                 "word": word, "bar": (int(width * 0.82), bar_h, bar_y), "native": native, "rows": rows, "row_h": row_h, "col_w": int(col_w * 0.96),
                 "numw": numw, "name": self._text_img(name, tpl.display, foot * 0.52, tpl.text_color + (235,)) if name else None,
-                "name_y": sy1 - foot / 2}
+                "name_y": sy1 - foot / 2, "cap": (sy0 + bh + H * 0.01 + cap_h / 2, cap_h)}
         self._cache[key] = data
         return data
 
@@ -553,7 +556,7 @@ class QuizComposer:
             pop = 1 + 0.12 * math.sin(math.pi * clamp((t - rs - D) / 0.4)) if t >= rs + D else 1.0 if solved else 0.9 + 0.1 * enter
             self._put(frame, img, cx, wy + wh / 2, enter * fade, pop)
             bw, bh, by = B["bar"]
-            ba = enter * (1 - ease_out((t - rs) / 0.3) if solved else 1.0)
+            ba = enter * clamp((t - P["countdown"][0]) / 0.2) * (1 - ease_out((t - rs) / 0.3) if solved else 1.0)
             if ba > 0.01 and B["native"]:
                 paste(frame, self.tpl.bar(self.ctx, bw, bh, countdown_fraction(seg, t)), cx - bw / 2, by, ba)
             elif ba > 0.01:
@@ -573,6 +576,105 @@ class QuizComposer:
                 paste(frame, full, x + (1 - rp) * 60 * s, y, rp)
         if B["name"] is not None:
             paste(frame, B["name"], cx - B["name"].width / 2, B["name_y"] - B["name"].height / 2)
+        self._draw_caption(frame, B, t)
+        self._draw_like(frame, B, t)
+
+    def _captions(self) -> Tuple[List[List[Tuple[str, float, float]]], Optional[float]]:
+        key = ("caps",)
+        if key in self._cache:
+            return self._cache[key]
+        chunks: List[List[Tuple[str, float, float]]] = []
+        like = None
+        if self.settings["voice"]["captions"] and self.narr and getattr(self.tpl, "list_board", False):
+            lines = narration_lines(self.quiz, self.settings)
+            for start, name, _ in audio_events(self.timeline, self.settings, self.narr):
+                k = name[6:] if name.startswith("voice:") else ""
+                words = lines.get(k, "").split()
+                if not words:
+                    continue
+                # shortcut: word times are spread by word length, not real TTS timestamps; switch if the TTS returns alignments
+                weights = [len(w) + 2 for w in words]
+                dur, total, at, timed = max(0.3, self.narr.get(k, 0.0)), sum(weights), start, []
+                for w, wt in zip(words, weights):
+                    timed.append((w, at, at + dur * wt / total))
+                    at += dur * wt / total
+                for j, w in enumerate(words):
+                    if like is None and w == "Like" and words[j + 1:j + 3] == ["the", "video"]:
+                        like = timed[j][1]
+                chunk: List[Tuple[str, float, float]] = []
+                for item in timed:
+                    chunk.append(item)
+                    if len(chunk) == 3 or item[0][-1] in ".!?":
+                        chunks.append(chunk)
+                        chunk = []
+                if chunk:
+                    chunks.append(chunk)
+        self._cache[key] = (chunks, like)
+        return self._cache[key]
+
+    def _caption_img(self, idx: int, words: List[str], hi: int, width: int, height: int) -> Image.Image:
+        key = ("capimg", idx, hi)
+        if key in self._cache:
+            return self._cache[key]
+        tpl = self.tpl
+        text = [re.sub(r"[.,!?;:]+$", "", w).upper() for w in words]
+        size = int(height * 0.78)
+        font = load_font(font_path_for(" ".join(text), tpl.display), size)
+        gap = size * 0.28
+        total = sum(font.getlength(w) for w in text) + gap * (len(text) - 1)
+        if total > width * 0.96:
+            size = max(8, int(size * width * 0.96 / total))
+            font = load_font(font_path_for(" ".join(text), tpl.display), size)
+            gap = size * 0.28
+            total = sum(font.getlength(w) for w in text) + gap * (len(text) - 1)
+        stroke = max(2, int(size * 0.12))
+        img = Image.new("RGBA", (int(width), int(height + stroke * 2)), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        x = (width - total) / 2
+        for n, w in enumerate(text):
+            ink = getattr(tpl, "title_ink", (255, 224, 0)) if n == hi else getattr(tpl, "sub_ink", (255, 255, 255))
+            d.text((x, img.height / 2), w, font=font, fill=ink, anchor="lm", stroke_width=stroke, stroke_fill=getattr(tpl, "title_stroke", (0, 0, 0)))
+            x += font.getlength(w) + gap
+        self._cache[key] = img
+        return img
+
+    def _draw_caption(self, frame: Image.Image, B: Dict[str, Any], t: float):
+        chunks = self._captions()[0]
+        cy, ch = B["cap"]
+        if not chunks or ch <= 0:
+            return
+        idx = next((n for n in range(len(chunks) - 1, -1, -1) if chunks[n][0][1] <= t), None)
+        if idx is None or t > chunks[idx][-1][2] + 0.35:
+            return
+        chunk = chunks[idx]
+        hi = max(n for n, c in enumerate(chunk) if c[1] <= t)
+        img = self._caption_img(idx, [c[0] for c in chunk], hi, int(B["width"]), int(ch))
+        pop = 0.85 + 0.15 * ease_back(clamp((t - chunk[0][1]) / 0.18))
+        self._put(frame, img, self.w / 2, cy, 1.0, pop)
+
+    def _like_img(self, size: int) -> Image.Image:
+        key = ("like", size)
+        if key not in self._cache:
+            def paint(img, d, W, H, k):
+                d.ellipse((0, 0, W - 1, H - 1), fill=(24, 119, 242, 255))
+                u, white = W / 100, (255, 255, 255, 255)
+                d.rounded_rectangle((22 * u, 46 * u, 34 * u, 76 * u), 3 * u, fill=white)
+                d.rounded_rectangle((38 * u, 44 * u, 74 * u, 76 * u), 8 * u, fill=white)
+                d.polygon([(38 * u, 48 * u), (46 * u, 26 * u), (50 * u, 21 * u), (56 * u, 23 * u), (57 * u, 32 * u), (53 * u, 46 * u)], fill=white)
+                for y in (55, 66):
+                    d.line((60 * u, y * u, 74 * u, y * u), fill=(24, 119, 242, 255), width=max(1, int(2 * u)))
+            self._cache[key] = supersample(size, size, paint, 3)
+        return self._cache[key]
+
+    def _draw_like(self, frame: Image.Image, B: Dict[str, Any], t: float):
+        like = self._captions()[1]
+        if like is None or not like <= t < like + 2.2:
+            return
+        local = t - like
+        rows = B["rows"]
+        mid = (rows[0][1] + rows[-1][1] + B["row_h"]) / 2 if rows else self.h / 2
+        self._put(frame, self._like_img(int(B["row_h"] * 1.7)), B["x0"] + B["width"] * 0.72, mid, clamp((2.2 - local) / 0.3),
+                  max(0.05, ease_back(clamp(local / 0.35))))
 
     def _board_reveal(self, i: int, tau: float, D: float) -> Image.Image:
         q = self.questions[i]

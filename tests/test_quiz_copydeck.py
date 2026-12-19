@@ -1,6 +1,6 @@
 import random
 
-from core.quiz.copydeck import EXAMPLE, FIELDS, align_copy, fresh_copy, parse_copy
+from core.quiz.copydeck import EXAMPLE, FIELDS, ai_fresh_copy, align_copy, fresh_copy, parse_copy
 from core.quiz.timeline import normalize_settings
 
 QUIZ = {"title": "Capitals", "questions": [{"question": f"Q{i}"} for i in range(10)]}
@@ -37,3 +37,13 @@ def test_fresh_copy_replaces_only_stock_text_and_varies():
     one = fresh_copy(QUIZ, s, random.Random(1))
     assert set(one) == {"intro_subtitle", "outro_title", "outro_subtitle", "outro_cta"} and "{q}" not in "".join(one.values())
     assert fresh_copy(QUIZ, {**s, "outro_cta": "MY OWN CTA"}, random.Random(1)).get("outro_cta") is None
+
+
+def test_ai_fresh_copy_uses_batch_count_and_falls_back():
+    s = normalize_settings({"split": "multiple", "shorts_size": 3, "outro_cta": "MY OWN CTA"})
+    seen = []
+    out = ai_fresh_copy(QUIZ, s, llm=lambda p: seen.append(p) or {"intro_title": "**Capital Clash**", "outro_title": "got all 3?", "outro_cta": "ignored"})
+    assert out["ai"] and "exactly 3 questions" in seen[0] and "outro_cta" not in seen[0]
+    assert out["copy"]["intro_title"] == "Capital Clash" and out["copy"]["outro_title"] == "GOT ALL 3?" and "outro_cta" not in out["copy"]
+    failed = ai_fresh_copy(QUIZ, s, llm=lambda p: 1 / 0, rng=random.Random(1))
+    assert not failed["ai"] and "intro_title" not in failed["copy"] and failed["copy"]["intro_subtitle"]

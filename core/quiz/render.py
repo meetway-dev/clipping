@@ -229,7 +229,7 @@ def run(job: Dict[str, Any]) -> Dict[str, Any]:
         brief = publish.quiz_doc(quiz, settings, {"duration": tl["duration"], "metadata": meta}, get_template(settings["template"]).label)
         out_path.with_suffix(".txt").write_text(f"{publish.metadata_text(meta)}\n\n{brief.replace(chr(13), '')}", encoding="utf-8")
         result["metadata"] = meta
-        captions = publish.srt(audio.audio_events(tl, settings, narration_files), lines, durations)
+        captions = "" if settings["format"] == "9:16" else publish.srt(audio.audio_events(tl, settings, narration_files), lines, durations)
         if captions:
             out_path.with_suffix(".srt").write_text(captions, encoding="utf-8")
             result["captions"] = str(out_path.with_suffix(".srt"))
@@ -249,8 +249,9 @@ def run_split(job: Dict[str, Any]) -> Dict[str, Any]:
             sub = {**job, "quiz": {**job["quiz"], "questions": qs}, "temp_dir": str(Path(job["temp_dir"]) / f"q{i + 1}"),
                    "out_path": str(folder / (f"{label} {i + 1:02d}.mp4" if size > 1 else f"Q{i + 1:02d}.mp4"))}
             if size > 1:
-                base = job["settings"].get("intro_title") or job["quiz"].get("title") or "Quiz"
-                sub["settings"] = {**job["settings"], "intro_title": f"{base} · {label} {i + 1}"}
+                if label == "Part":
+                    base = job["settings"].get("intro_title") or job["quiz"].get("title") or "Quiz"
+                    sub["settings"] = {**job["settings"], "intro_title": f"{base} · {label} {i + 1}"}
                 sub["part"] = f"{label} {i + 1} of {len(groups)}"
             results.append(run(sub))
     finally:

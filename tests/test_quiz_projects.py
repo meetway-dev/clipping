@@ -56,6 +56,9 @@ def test_parse_save_reopen_edit_delete(client):
     assert tl["width"] == 1080 and [s["kind"] for s in tl["timeline"]["segments"]] == ["hook", "intro", "question", "question", "outro"]
     frame = client.post(f"/api/quiz/projects/{qid}/frame", json={"t": 5.0, "width": 270})
     assert frame.status_code == 200 and Image.open(io.BytesIO(frame.content)).size == (270, 480)
+    early, late = (client.post(f"/api/quiz/projects/{qid}/frame", json={"width": 270, "at": {"question": 1, "frac": f}}).content for f in (0.05, 0.9))
+    assert early != late
+    assert client.post(f"/api/quiz/projects/{qid}/frame", json={"width": 270, "at": {"question": 0, "frac": "x"}}).status_code == 400
 
     assert client.delete(f"/api/quiz/projects/{qid}").status_code == 200
     assert client.get(f"/api/quiz/projects/{qid}").status_code == 404

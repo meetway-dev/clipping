@@ -67,6 +67,9 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "read_question": True,
         "read_answer": True,
         "read_explanation": True,
+        "spell_masked": False,
+        "engage": True,
+        "captions": True,
     },
     "audio": {
         "music": "none",
@@ -166,6 +169,8 @@ def normalize_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     s["fps"] = int(s["fps"]) if str(s["fps"]).isdigit() and int(s["fps"]) in FPS_CHOICES else 30
     for k, (lo, hi) in TIMING_LIMITS.items():
         s["timing"][k] = round(_num(s["timing"][k], DEFAULT_SETTINGS["timing"][k], lo, hi), 3)
+    for flag in ("spell_masked", "engage", "captions"):
+        s["voice"][flag] = bool(s["voice"][flag])
     s["voice"]["rate"] = _num(s["voice"]["rate"], 1.0, 0.5, 2.0)
     s["voice"]["volume"] = _num(s["voice"]["volume"], 1.0, 0.0, 1.0)
     s["audio"]["music_volume"] = _num(s["audio"]["music_volume"], 0.18, 0.0, 1.0)
