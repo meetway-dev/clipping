@@ -182,6 +182,45 @@ def test_extensible_future_provider_registration(tmp_path):
     assert decision["provider"] == "groq"
 
 
+def test_runtime_cloud_failure_tries_next_provider_before_ollama(tmp_path):
+    gemini = FakeCloudProvider("gemini", healthy=True, fail_chat=True, quota_error=True)
+    groq = FakeCloudProvider("groq", healthy=True)
+    ollama = FakeOllamaClient()
+    engine = make_routed_engine(tmp_path, ollama_client=ollama, gemini_provider=gemini)
+    engine.cloud_registry.register_provider(groq)
+    engine.update_settings({
+        "cloud_providers": {
+            "gemini": {"enabled": True, "api_key": "AIzaSyTestKey123456", "priority": 1},
+            "groq": {"enabled": True, "api_key": "gsk_test_123456", "priority": 2},
+        }
+    })
+
+    res = engine.chat_messages([{"role": "user", "content": "Find hooks"}])
+    assert res["source"] == "groq"
+    assert len(gemini.chat_calls) == 1
+    assert len(groq.chat_calls) == 1
+    assert ollama.calls == []
+
+
+def test_all_cloud_providers_failing_falls_back_to_ollama(tmp_path):
+    gemini = FakeCloudProvider("gemini", healthy=True, fail_chat=True)
+    groq = FakeCloudProvider("groq", healthy=True, fail_chat=True)
+    ollama = FakeOllamaClient()
+    engine = make_routed_engine(tmp_path, ollama_client=ollama, gemini_provider=gemini)
+    engine.cloud_registry.register_provider(groq)
+    engine.update_settings({
+        "cloud_providers": {
+            "gemini": {"enabled": True, "api_key": "AIzaSyTestKey123456", "priority": 1},
+            "groq": {"enabled": True, "api_key": "gsk_test_123456", "priority": 2},
+        }
+    })
+
+    res = engine.chat_messages([{"role": "user", "content": "Find hooks"}])
+    assert res["source"] == "ollama"
+    assert "gemini" in res["warning"] and "groq" in res["warning"]
+    assert len(ollama.calls) == 1
+
+
 def test_api_endpoints_settings_chat_and_youtube_research(monkeypatch, tmp_path):
     import app as app_module
     from core.youtube_downloader import YouTubeDownloader
@@ -249,3 +288,122 @@ def test_api_endpoints_settings_chat_and_youtube_research(monkeypatch, tmp_path)
     yt_body = yt_res.json()
     assert yt_body["video"]["captions_available"] is True
     assert len(yt_body["clips"]) >= 1
+
+
+def test_openai_compatible_list_models_filters_free_suffix():
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {"data": [{"id": "a/b:free"}, {"id": "c/d"}, {"id": "e/whisper:free"}, {"id": "a/b:free"}]}
+
+    class _Session:
+        def get(self, url, headers=None, timeout=None):
+            assert url.endswith("/models")
+            return _Resp()
+
+    reg = CloudProviderRegistry(session=_Session())
+    assert reg.get("openrouter").list_models("sk-or-test") == ["a/b:free"]
+    assert reg.get("groq").list_models("gsk_test") == ["a/b:free", "c/d"]
+
+
+def test_openai_compatible_health_check_falls_back_when_model_gone():
+    class _Resp:
+        def __init__(self, code, body=None):
+            self.status_code = code
+            self.text = "gone"
+            self._body = body or {}
+
+        def json(self):
+            return self._body
+
+    class _Session:
+        def __init__(self):
+            self.posted = []
+
+        def get(self, url, headers=None, timeout=None):
+            return _Resp(200, {"data": [{"id": "old/model:free"}, {"id": "new/model:free"}]})
+
+        def post(self, url, headers=None, json=None, timeout=None):
+            self.posted.append(json["model"])
+            return _Resp(404 if json["model"] == "old/model:free" else 200)
+
+    session = _Session()
+    reg = CloudProviderRegistry(session=session)
+    res = reg.get("openrouter").health_check("sk-or-test", model="old/model:free")
+    assert res["ok"] and res["model"] == "new/model:free"
+    assert res["auto_selected_model"] == "new/model:free"
+    assert session.posted == ["old/model:free", "new/model:free"]
+
+
+def test_best_model_for_task_prefers_strong_models_for_analysis_and_fast_for_copy():
+    from core.ai_engine import best_model_for_task
+
+    openrouter = [
+        "google/gemma-4-31b-it:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "meta-llama/llama-3.2-3b-instruct:free",
+        "qwen/qwen2.5-vl-72b-instruct:free",
+        "deepseek/deepseek-r1:free",
+    ]
+    assert best_model_for_task(openrouter, "analysis") == "meta-llama/llama-3.3-70b-instruct:free"
+    assert best_model_for_task(openrouter, "copywriting") == "google/gemma-4-31b-it:free"
+    assert best_model_for_task(openrouter, "review", avoid_family="llama") == "google/gemma-4-31b-it:free"
+    gemini = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro", "gemini-3.5-flash-preview-tts"]
+    assert best_model_for_task(gemini, "analysis") == "gemini-3.5-pro"
+    assert best_model_for_task(gemini, "copywriting") == "gemini-3.5-flash-lite"
+    real_gemini = [
+        "gemini-1.5-pro", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-2.5-pro",
+        "gemini-3.5-pro", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemma-3-27b-it",
+        "gemini-2.0-flash-preview-image-generation", "gemini-embedding-001", "gemini-2.0-flash-thinking-exp",
+    ]
+    assert best_model_for_task(real_gemini, "analysis") == "gemini-3.5-pro"
+    assert best_model_for_task(real_gemini, "review", avoid_family="gemini") == "gemma-3-27b-it"
+    assert best_model_for_task(real_gemini, "copywriting") == "gemini-3.5-flash-lite"
+    assert best_model_for_task(real_gemini, "chat") == "gemini-3.5-flash-lite"
+    assert best_model_for_task(["meta-llama/llama-3.1-70b:free", "meta-llama/llama-3.3-70b:free"], "analysis") == "meta-llama/llama-3.3-70b:free"
+    assert best_model_for_task(["text-embedding-3"], "analysis") is None
+    assert best_model_for_task(gemini, "unknown") is None
+
+
+class ListingProvider(FakeCloudProvider):
+    def __init__(self, models, failing=()):
+        super().__init__("openrouter")
+        self.models = models
+        self.failing = set(failing)
+
+    def list_models(self, api_key, timeout=10.0):
+        return list(self.models)
+
+    def chat(self, api_key, messages, system_prompt="", model=None, timeout=90.0, json_mode=False):
+        if model in self.failing:
+            self.chat_calls.append({"model": model})
+            raise CloudProviderError("429 rate limited", provider="openrouter", status_code=429, quota_exhausted=True)
+        return super().chat(api_key, messages, system_prompt, model, timeout, json_mode)
+
+
+def _openrouter_engine(tmp_path, provider):
+    engine = make_routed_engine(tmp_path, gemini_provider=provider)
+    engine.update_settings({"cloud_providers": {
+        "gemini": {"enabled": False},
+        "openrouter": {"enabled": True, "api_key": "sk-or-test", "model": "small-8b:free"},
+    }})
+    return engine
+
+
+def test_task_routing_picks_per_feature_model_and_falls_back_to_selected(tmp_path):
+    provider = ListingProvider(["small-8b:free", "big-70b:free"], failing={"big-70b:free"})
+    engine = _openrouter_engine(tmp_path, provider)
+    assert engine.task_model("openrouter", "analysis") == "big-70b:free"
+
+    res = engine.generate_text("Hello", task="analysis")
+    assert [c["model"] for c in provider.chat_calls] == ["big-70b:free", "small-8b:free"]
+    assert res["model"] == "small-8b:free" and res["task"] == "analysis"
+    assert engine.task_model("openrouter", "analysis") == "small-8b:free"
+
+    engine.update_settings({"model_routing": "single"})
+    assert engine.task_model("openrouter", "analysis") is None
+    assert engine.get_status()["cloud_providers"]["openrouter"]["task_models"] == {}
+    with pytest.raises(AIEngineError):
+        engine.update_settings({"model_routing": "random"})

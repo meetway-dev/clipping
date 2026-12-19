@@ -30,11 +30,6 @@ from core.docs_generator import create_clip_docs_files, generate_clip_docx, gene
 
 client = TestClient(app)
 
-def setup_module():
-    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
-    TEMP_DIR.mkdir(parents=True, exist_ok=True)
-    HistoryManager.init_db()
-
 def test_single_clip_docs_generation(tmp_path):
     """Test generating single clip docs (.docx, .txt, .md)."""
     clip_sample = {
@@ -95,10 +90,8 @@ def test_single_clip_docs_generation(tmp_path):
     saved_files = create_clip_docs_files(clip_sample, output_dir=tmp_path, base_name="01_Fitness_Fail")
     assert "docx" in saved_files
     assert Path(saved_files["docx"]).exists()
-    assert "txt" in saved_files
-    assert Path(saved_files["txt"]).exists()
-    assert "md" in saved_files
-    assert Path(saved_files["md"]).exists()
+    assert set(saved_files) == {"docx"}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["01_Fitness_Fail_docs.docx"]
 
 def test_package_clips_into_zip_structure(tmp_path):
     """Test packaging multiple clips into organized per-topic folders."""
@@ -162,7 +155,7 @@ def test_package_clips_into_zip_structure(tmp_path):
         assert any("01_Mitochondria_Secret" in n and "_thumb_2_key_points.jpg" in n for n in namelist)
         assert any("01_Mitochondria_Secret" in n and "_thumb_3_blueprint.jpg" in n for n in namelist)
         assert any("01_Mitochondria_Secret" in n and "_docs.docx" in n for n in namelist)
-        assert any("01_Mitochondria_Secret" in n and "_docs.txt" in n for n in namelist)
+        assert not any(n.endswith((".txt", ".md")) for n in namelist)
 
         # Check Clip 2 folder contents
         assert any("02_Cold_Plunge_Protocol" in n and n.endswith(".mp4") for n in namelist)
@@ -171,9 +164,7 @@ def test_package_clips_into_zip_structure(tmp_path):
         assert any("02_Cold_Plunge_Protocol" in n and "_thumb_3_blueprint.jpg" in n for n in namelist)
         assert any("02_Cold_Plunge_Protocol" in n and "_docs.docx" in n for n in namelist)
 
-        # Check session overview docs at root
-        assert any("session_clips_info.docx" in n for n in namelist)
-        assert any("session_clips_info.txt" in n for n in namelist)
+        assert all("/" in n for n in namelist)
 
 def test_zip_package_compacts_legacy_long_names(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "OUTPUTS_DIR", tmp_path)
@@ -213,8 +204,7 @@ def test_zip_package_compacts_legacy_long_names(tmp_path, monkeypatch):
             for component in name.split("/")
         )
 
-def test_api_single_clip_download_zip():
-    """Test GET /api/clips/{clip_id}/download-zip."""
+def _seed_single_clip():
     proj_id = "test_single_proj_zip"
     clip_id = "test_single_clip_zip"
     clip_folder = "01_Universal_Thumbnail_Test"
@@ -256,7 +246,11 @@ def test_api_single_clip_download_zip():
         clips=[clip_obj]
     )
 
-    resp = client.get(f"/api/clips/{clip_id}/download-zip")
+
+def test_api_single_clip_download_zip():
+    """Test GET /api/clips/{clip_id}/download-zip."""
+    _seed_single_clip()
+    resp = client.get("/api/clips/test_single_clip_zip/download-zip")
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "application/zip"
 
@@ -270,6 +264,7 @@ def test_api_single_clip_download_zip():
 
 def test_api_set_active_cover():
     """Test POST /api/clips/{clip_id}/set-cover."""
+    _seed_single_clip()
     clip_id = "test_single_clip_zip"
     new_cover = "01_Universal_Thumbnail_Test/01_Universal_Thumbnail_Test_thumb_2.jpg"
 

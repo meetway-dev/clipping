@@ -30,3 +30,13 @@ storage/*
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# Tool caches and local agent state
+.pytest_cache/
+.ruff_cache/
+outputs/
+.claude/settings.local.json
+.claude/backup-*/
+
+# Downloaded TTS models
+assets/models/

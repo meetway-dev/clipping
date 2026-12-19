@@ -89,6 +89,9 @@ class SemanticSentenceAligner:
                 sent = cls._build_sentence_object(curr_words)
                 sentences.append(sent)
                 curr_words = []
+            elif is_terminal and sentences and not sentences[-1]["text"].endswith((".", "?", "!")):
+                sentences[-1] = cls._build_sentence_object(sentences[-1]["words"] + curr_words)
+                curr_words = []
 
         if curr_words:
             sentences.append(cls._build_sentence_object(curr_words))
@@ -107,7 +110,7 @@ class SemanticSentenceAligner:
 
         first_word = words[0]["word"].strip().lower()
         # Strip leading punctuation
-        first_word = re.sub(r"^[^\w]+", "", first_word)
+        first_word = re.sub(r"^[^\w]+", "", first_word).split("'")[0].split("’")[0]
         last_word = words[-1]["word"].strip().lower()
         last_word = re.sub(r"[^\w]+$", "", last_word)
 
@@ -116,7 +119,12 @@ class SemanticSentenceAligner:
         # Check narrative roles
         is_hook = any(h in lower_text for h in cls.HOOK_STARTERS) or text.endswith("?")
         is_conclusion = any(c in lower_text for c in cls.CONCLUSION_SIGNALS)
-        is_dependent_start = first_word in cls.DEPENDENT_START_WORDS or first_word in cls.DEPENDENT_PRONOUNS
+        first_char = re.sub(r"^[^\w]+", "", text)[:1]
+        is_dependent_start = (
+            first_word in cls.DEPENDENT_START_WORDS
+            or first_word in cls.DEPENDENT_PRONOUNS
+            or (first_char.isalpha() and first_char.islower())
+        )
         is_hanging_end = last_word in cls.HANGING_END_WORDS or not any(text.endswith(p) for p in [".", "!", "?"])
 
         return {

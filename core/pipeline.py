@@ -85,6 +85,7 @@ class ClipForgePipeline:
         top_padding: float = 0.0,
         bottom_padding: float = 0.0,
         caption_font_size: Optional[int] = None,
+        caption_overrides: Any = None,
         caption_bottom_margin: Optional[int] = None,
         headline_top_margin: Optional[int] = None,
         top_caption_style: str = "editorial_glass",
@@ -209,7 +210,7 @@ class ClipForgePipeline:
             )
             for mc in more_clips:
                 # Add if not overlapping with existing clips
-                if not any(max(0.0, min(mc["end"], vc["end"]) - max(mc["start"], vc["start"])) / max(1.0, min(mc["duration"], vc["duration"])) > 0.40 for vc in viral_clips):
+                if not any(max(0.0, min(mc["end"], vc["end"]) - max(mc["start"], vc["start"])) / max(1.0, min(mc["duration"], vc["duration"])) > 0.15 for vc in viral_clips):
                     viral_clips.append(mc)
                 if len(viral_clips) >= max_clips:
                     break
@@ -301,7 +302,7 @@ class ClipForgePipeline:
             # Filter words for this clip
             clip_words = [
                 w for w in words
-                if (w["start"] >= clip_start - 0.2 and w["end"] <= clip_end + 0.2)
+                if clip_start <= (float(w["start"]) + float(w["end"])) / 2.0 <= clip_end
             ]
 
             render_src_video = str(video_p)
@@ -453,7 +454,7 @@ class ClipForgePipeline:
                 title=banner_headline,
                 hook=clip.get("hook", ""),
                 transcript=clip_transcript,
-                archetypes=["curiosity"],
+                archetypes=[v[2] for v in TikTokThumbnailDesigner.COVER_VARIANTS],
             )
             copy_data = copy_variations.get("curiosity")
             if copy_data and copy_data.get("generation_warning"):
@@ -476,6 +477,7 @@ class ClipForgePipeline:
                 top_padding=top_padding,
                 bottom_padding=bottom_padding,
                 caption_font_size=caption_font_size,
+                caption_overrides=caption_overrides,
                 caption_bottom_margin=caption_bottom_margin,
                 headline_top_margin=headline_top_margin,
                 top_caption_style=top_caption_style
@@ -533,17 +535,17 @@ class ClipForgePipeline:
                 except Exception as cpy_err:
                     print(f"[Folder Video Warning] {cpy_err}")
 
-            # Generate two distinct TikTok covers: an editorial hook and a grounded clip summary.
-            thumb_configs = [
-                ("thumb_1", "editorial_premium", "Editorial cover"),
-                ("thumb_2", "takeaway_card", "Key-points cover"),
-            ]
+            # Generate three distinct TikTok covers: different layout, copy angle, title and frame each.
+            cover_titles = TikTokThumbnailDesigner.cover_titles(
+                banner_headline or clip.get("title", ""), clip.get("hook", ""), top_caption_candidates
+            )
             generated_covers = []
-            for t_suffix, t_style, t_label in thumb_configs:
+            for v_idx, (t_suffix, t_style, t_arch, t_pos) in enumerate(TikTokThumbnailDesigner.COVER_VARIANTS):
+                t_label = t_style.replace("_", " ")
                 t_filename = f"{safe_topic_name}_{t_suffix}.jpg"
                 t_folder_path = clip_dir / t_filename
                 t_flat_path = OUTPUTS_DIR / t_filename
-                cover_copy = copy_data
+                cover_copy = copy_variations.get(t_arch)
                 copy_source = (
                     f"copy by {cover_copy.get('model') or cover_copy.get('generation_source', 'AI')}"
                     if cover_copy and cover_copy.get("generation_source") in ("gemini", "ollama") and (cover_copy.get("model") or cover_copy.get("generation_source"))
@@ -561,16 +563,16 @@ class ClipForgePipeline:
                         video_path=str(rendered_path),
                         output_jpg_path=str(t_folder_path),
                         topic=clip.get("topic", banner_headline),
-                        title=clip.get("title", banner_headline),
+                        title=cover_titles[v_idx],
                         hook=clip.get("hook", ""),
                         transcript=clip.get("full_transcript", ""),
                         crop_filter=crop_filter,
                         source_clean_video=render_src_video,
-                        timestamp_sec=render_start_sec + min(2.0, max(0.8, render_dur * 0.2)),
+                        timestamp_sec=render_start_sec + max(0.8, render_dur * t_pos),
+                        frame_window_sec=max(1.5, render_dur * 0.3),
                         copy_data=cover_copy,
                         style=t_style,
-                        accent_color=(cover_copy or {}).get("accent_color", "#FFE600"),
-                        archetype="curiosity"
+                        archetype=t_arch,
                     )
                     if t_folder_path.exists():
                         shutil.copy2(str(t_folder_path), str(t_flat_path))

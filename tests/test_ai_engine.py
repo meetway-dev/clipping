@@ -83,6 +83,15 @@ def make_engine(tmp_path, client=None):
     )
 
 
+def test_context_window_grows_with_prompt_size():
+    from core.ai_engine import context_window_for
+
+    assert context_window_for([{"content": "short"}]) == 4096
+    assert context_window_for([{"content": "x" * 14000}]) == 8192
+    assert context_window_for([{"content": "x" * 30000}]) == 16384
+    assert context_window_for([{"content": "x" * 200000}]) == 16384
+
+
 def test_registry_uses_only_exact_installed_model_tags(tmp_path):
     client = FakeOllamaClient(names=["qwen3.5:4b", "nomic-embed-text:latest"])
     engine = make_engine(tmp_path, client)
@@ -202,7 +211,8 @@ def test_balanced_mode_reviews_candidates_with_assigned_models(tmp_path):
 
     result = engine.select_clip_candidates(sentences, 10, 30, 1, "balanced")
 
-    assert result["candidates"][0]["virality_score"] == 93
+    assert result["candidates"][0]["virality_score"] == 89
+    assert result["candidates"][0]["primary_score"] == 82
     assert result["provenance"]["models"] == ["qwen3.5:4b", "qwen2.5:7b"]
     assert [call[0] for call in client.calls] == ["qwen3.5:4b", "qwen2.5:7b"]
     assert client.unloaded == ["qwen3.5:4b"]
@@ -231,6 +241,8 @@ def test_fast_mode_uses_primary_only_and_max_quality_embeds(tmp_path):
         "nomic-embed-text:latest",
     ]
     assert quality_client.embedded[0][0] == "nomic-embed-text:latest"
+    picker_calls = [call[0] for call in quality_client.calls if "Find up to" in call[2]]
+    assert picker_calls == ["qwen3.5:4b", "qwen2.5:7b"]
 
 
 def test_unavailable_primary_uses_only_configured_fallback_with_warning(tmp_path):
@@ -298,3 +310,17 @@ def test_ai_settings_and_test_endpoints_use_the_registry(monkeypatch, tmp_path):
     assert tested.status_code == 200
     assert tested.json()["model"] == "qwen3.5:4b"
     assert invalid.status_code == 503
+
+
+def test_startup_keeps_user_chosen_primary_and_skips_coder_models(tmp_path):
+    client = FakeOllamaClient()
+    client.models = [
+        {"name": "qwen-coder-pro:latest", "size": 9},
+        {"name": "qwen2.5:7b", "size": 7},
+        {"name": "llama3.2:latest", "size": 3},
+    ]
+    engine = make_engine(tmp_path, client)
+    assert engine.initialize_primary_model() == "qwen2.5:7b"
+
+    engine.update_settings({"model_assignments": {"primary": "llama3.2:latest"}})
+    assert engine.initialize_primary_model() == "llama3.2:latest"
