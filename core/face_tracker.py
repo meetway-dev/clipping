@@ -1,17 +1,21 @@
 import os
 import math
-from pathlib import Path
+import subprocess
+import threading
 from typing import List, Tuple, Dict, Any, Optional
 import cv2
 import numpy as np
 
-from .config import BASE_DIR
+from .config import BASE_DIR, FFMPEG_PATH
 
 try:
     # OpenCV's C++ warnings bypass Python and once landed inside the SQLite file.
     cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
 except Exception:
     pass
+
+CUT_THRESHOLD = 12.0
+
 
 class SmartFaceTracker:
     """
@@ -23,6 +27,7 @@ class SmartFaceTracker:
     _trajectory_cache: Dict[Tuple, List[Dict[str, Any]]] = {}
     _shared_detector: Optional[Any] = None
     _detector_initialized: bool = False
+    _detect_lock = threading.Lock()
 
     def __init__(self, smooth_factor: float = 0.10, model_path: Optional[str] = None):
         self.smooth_factor = smooth_factor
@@ -75,15 +80,16 @@ class SmartFaceTracker:
 
         h, w = frame_bgr.shape[:2]
         if w >= h:
-            in_w = 320
-            in_h = max(160, int(round(320 * (h / float(w)))))
+            in_w = 640
+            in_h = max(320, int(round(640 * (h / float(w)))))
         else:
-            in_w = 320
-            in_h = max(320, int(round(320 * (h / float(w)))))
+            in_w = 360
+            in_h = max(360, int(round(360 * (h / float(w)))))
 
-        self._detector.setInputSize((in_w, in_h))
         small_frame = cv2.resize(frame_bgr, (in_w, in_h))
-        retval, faces = self._detector.detect(small_frame)
+        with SmartFaceTracker._detect_lock:
+            self._detector.setInputSize((in_w, in_h))
+            retval, faces = self._detector.detect(small_frame)
 
         if retval is None or faces is None or len(faces) == 0:
             return []
@@ -104,15 +110,44 @@ class SmartFaceTracker:
                 "cy": fy + (fh / 2.0),
                 "score": score
             })
+        if len(parsed) > 1:
+            # Posters, screens and far background people are never the speaker.
+            largest = max(f["w"] for f in parsed)
+            parsed = [f for f in parsed if f["w"] >= 0.4 * largest]
         return parsed
 
-    def detect_face_center(self, frame_bgr: np.ndarray) -> Optional[Tuple[float, float, float]]:
-        """Backward-compatible helper returning prominent face center (center_x, center_y, score)."""
-        faces = self.detect_faces(frame_bgr)
-        if not faces:
-            return None
-        best = max(faces, key=lambda f: f["w"] * f["h"])
-        return (best["cx"], best["cy"], best["score"])
+    @staticmethod
+    def _analysis_size(orig_w: int, orig_h: int) -> Tuple[int, int]:
+        sw = min(640, orig_w)
+        sh = max(2, int(round(orig_h * sw / float(orig_w) / 2.0)) * 2)
+        return sw, sh
+
+    @staticmethod
+    def _iter_frames(video_path: str, start_sec: float, duration: float, size: Tuple[int, int]):
+        """Yields small BGR frames decoded by multi-threaded FFmpeg, seeked exactly like the render."""
+        sw, sh = size
+        proc = subprocess.Popen(
+            [FFMPEG_PATH, "-v", "error", "-ss", f"{max(0.0, start_sec):.3f}", "-t", f"{duration:.3f}",
+             "-i", str(video_path), "-an", "-vf", f"scale={sw}:{sh}:flags=area",
+             "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        frame_bytes = sw * sh * 3
+        try:
+            while True:
+                buf = proc.stdout.read(frame_bytes)
+                if len(buf) < frame_bytes:
+                    break
+                yield np.frombuffer(buf, np.uint8).reshape(sh, sw, 3)
+        finally:
+            proc.stdout.close()
+            proc.kill()
+            proc.wait()
+
+    @staticmethod
+    def _scale_face(face: Dict[str, Any], k: float) -> Dict[str, Any]:
+        return {**face, **{key: face[key] * k for key in ("x", "y", "w", "h", "cx", "cy")}}
 
     def compute_mouth_activity(self, frames: List[np.ndarray], face: Dict[str, Any]) -> float:
         """
@@ -122,7 +157,7 @@ class SmartFaceTracker:
         if len(frames) < 2:
             return 0.0
 
-        fx, fy, fw, fh = face["x"], face["y"], face["w"], face["h"]
+        fx, fy, fw, fh = (int(round(face[key])) for key in ("x", "y", "w", "h"))
         h_frame, w_frame = frames[0].shape[:2]
 
         my1 = max(0, fy + int(fh * 0.62))
@@ -182,6 +217,10 @@ class SmartFaceTracker:
         orig_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         orig_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         native_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        cap.release()
+        small_size = self._analysis_size(orig_w, orig_h)
+        k = orig_w / float(small_size[0])
+        frames = self._iter_frames(video_path, start_sec, duration, small_size)
 
         # Safe area padding math
         top_pct = max(0.0, min(45.0, float(top_padding))) / 100.0
@@ -210,9 +249,7 @@ class SmartFaceTracker:
         default_center_x = orig_w / 2.0
         default_center_y = orig_h / 2.0
 
-        start_frame = int(start_sec * native_fps)
         total_frames = int(duration * native_fps)
-        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
 
         step_frames = max(1, int(round(native_fps / sample_fps)))
         samples = []
@@ -221,17 +258,32 @@ class SmartFaceTracker:
         last_speaker = None
         candidate_speaker = None
         candidate_count = 0
+        prev_thumb = None
+        frames_since_sample = step_frames
 
         while curr_frame_idx < total_frames:
-            ret, frame = cap.read()
-            if not ret:
+            frame = next(frames, None)
+            if frame is None:
                 break
 
             t = start_sec + (curr_frame_idx / native_fps)
             curr_frame_idx += 1
 
+            # Hard camera cuts get a sample on their exact frame, so framing switches with the cut.
+            thumb = cv2.resize(frame, (48, 27), interpolation=cv2.INTER_AREA).astype(np.int16)
+            is_cut = prev_thumb is not None and float(np.abs(thumb - prev_thumb).mean()) > CUT_THRESHOLD
+            prev_thumb = thumb
+            if is_cut:
+                last_speaker = None
+                candidate_speaker = None
+                candidate_count = 0
+            elif frames_since_sample < step_frames:
+                frames_since_sample += 1
+                continue
+            frames_since_sample = 1
+
             # High performance face check on key sample frame first
-            faces = self.detect_faces(frame)
+            faces = [self._scale_face(f, k) for f in self.detect_faces(frame)]
             active_face = None
 
             if len(faces) == 1:
@@ -243,14 +295,16 @@ class SmartFaceTracker:
                 # Multi-person wide shot (e.g. host & guest): Resolve active speaker via temporal lip motion
                 burst = [frame]
                 for _ in range(2):
-                    r_sub, f_sub = cap.read()
-                    if r_sub:
+                    f_sub = next(frames, None)
+                    if f_sub is not None:
                         burst.append(f_sub)
                         curr_frame_idx += 1
+                        frames_since_sample += 1
+                prev_thumb = cv2.resize(burst[-1], (48, 27), interpolation=cv2.INTER_AREA).astype(np.int16)
 
                 scored = []
                 for face in faces:
-                    act = self.compute_mouth_activity(burst, face)
+                    act = self.compute_mouth_activity(burst, self._scale_face(face, 1.0 / k))
                     scored.append((act, face))
                 scored.sort(key=lambda s: s[0], reverse=True)
 
@@ -328,7 +382,8 @@ class SmartFaceTracker:
                     "crop_w": opt_w,
                     "crop_h": opt_h,
                     "orig_w": orig_w,
-                    "orig_h": orig_h
+                    "orig_h": orig_h,
+                    "cut": is_cut
                 })
             else:
                 cx = max(0, min(orig_w - default_crop_w, int(default_center_x - default_crop_w / 2)))
@@ -344,18 +399,11 @@ class SmartFaceTracker:
                     "crop_w": default_crop_w,
                     "crop_h": default_crop_h,
                     "orig_w": orig_w,
-                    "orig_h": orig_h
+                    "orig_h": orig_h,
+                    "cut": is_cut
                 })
 
-            # Fast-forward to next sample point using lightweight packet grab
-            skip_frames = max(0, step_frames - 1)
-            for _ in range(skip_frames):
-                if curr_frame_idx >= total_frames:
-                    break
-                cap.grab()
-                curr_frame_idx += 1
-
-        cap.release()
+        frames.close()
 
         # In face_center mode, apply exponential moving average (EMA) damping
         # to ensure rock-steady dead-center framing without micro-jittering
@@ -363,7 +411,7 @@ class SmartFaceTracker:
             alpha = 0.25
             curr_x = float(samples[0]["crop_x"])
             for s in samples:
-                curr_x = alpha * float(s["crop_x"]) + (1.0 - alpha) * curr_x
+                curr_x = float(s["crop_x"]) if s.get("cut") else alpha * float(s["crop_x"]) + (1.0 - alpha) * curr_x
                 smoothed_x = int(round(curr_x))
                 if smoothed_x % 2 != 0:
                     smoothed_x -= 1
@@ -454,7 +502,7 @@ class SmartFaceTracker:
             prev = current_shot[-1]
             dist = math.hypot(s["cx"] - prev["cx"], s["cy"] - prev["cy"])
             # If distance > 180px, it's a potential speaker switch
-            if dist > 180:
+            if s.get("cut") or dist > 180:
                 raw_shots.append(current_shot)
                 current_shot = [s]
             else:
@@ -470,14 +518,17 @@ class SmartFaceTracker:
             shot_dur = shot[-1]["rel_t"] - shot[0]["rel_t"] + 0.5
             if not shots:
                 shots.append(shot)
-            elif shot_dur < 3.0:
+            elif shot_dur < 3.0 and not shot[0].get("cut"):
                 shots[-1].extend(shot)
             else:
                 shots.append(shot)
+        if len(shots) > 1 and not shots[1][0].get("cut") and shots[0][-1]["rel_t"] - shots[0][0]["rel_t"] + 0.5 < 3.0:
+            shots[1] = shots[0] + shots[1]
+            shots.pop(0)
 
         # If rapid back-and-forth ping-ponging still detected (3+ switches in short duration),
         # center between both speakers to prevent camera whipping
-        if len(shots) >= 3:
+        if len(shots) >= 3 and not any(shot[0].get("cut") for shot in shots):
             total_span = shots[-1][-1]["rel_t"] - shots[0][0]["rel_t"]
             if total_span / len(shots) < 4.0:
                 # Rapid banter: use a single steady shot centered between both speakers
@@ -517,7 +568,8 @@ class SmartFaceTracker:
                 "x": med_x,
                 "y": med_y,
                 "w": med_w,
-                "h": med_h
+                "h": med_h,
+                "cut": bool(shot[0].get("cut"))
             })
 
         # Single shot: simple steady crop
@@ -560,6 +612,13 @@ class SmartFaceTracker:
             nxt = shot_params[i + 1]
             t_switch = nxt["t_start"]
             trans_dur = 0.25
+            if nxt["cut"]:
+                # The source already cut: switch on the same frame, panning would look like a glitch.
+                x_expr = f"if(lt(t,{t_switch:.3f}),{curr['x']},{x_expr})"
+                y_expr = f"if(lt(t,{t_switch:.3f}),{curr['y']},{y_expr})"
+                w_expr = f"if(lt(t,{t_switch:.3f}),{curr['w']},{w_expr})"
+                h_expr = f"if(lt(t,{t_switch:.3f}),{curr['h']},{h_expr})"
+                continue
 
             ease_term = f"(0.5-0.5*cos(3.14159*(t-{t_switch:.2f})/{trans_dur:.2f}))"
             pan_x = f"({curr['x']}+({nxt['x']}-{curr['x']})*{ease_term})"
@@ -620,54 +679,19 @@ class SmartFaceTracker:
         orig_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         orig_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         native_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-
-        start_frame = int(start_sec * native_fps)
-        total_frames = int(duration * native_fps)
-        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
-
-        step_frames = max(1, int(native_fps / sample_fps))
-        curr_frame_idx = 0
-
-        detected_faces = []
-        while curr_frame_idx < total_frames and len(detected_faces) < 60:
-            ret, frame = cap.read()
-            if not ret:
-                break
-
-            if curr_frame_idx % step_frames == 0:
-                faces = self.detect_faces(frame)
-                for f in faces:
-                    detected_faces.append(f)
-
-            curr_frame_idx += 1
-
         cap.release()
+        small_size = self._analysis_size(orig_w, orig_h)
+        k = orig_w / float(small_size[0])
 
-        # Need at least 4 detections across the clip
-        if len(detected_faces) < 4:
-            return None
+        total_frames = int(duration * native_fps)
 
-        all_cx = [f["cx"] for f in detected_faces]
-        median_x = float(np.median(all_cx))
+        # Sample the whole clip evenly (max ~90 frames) so later camera cuts are seen too.
+        step_frames = max(1, int(native_fps / sample_fps), total_frames // 90)
+        frame_faces: List[List[Dict[str, Any]]] = []
+        for frame_idx, frame in enumerate(self._iter_frames(video_path, start_sec, duration, small_size)):
+            if frame_idx % step_frames == 0:
+                frame_faces.append([self._scale_face(f, k) for f in self.detect_faces(frame)])
 
-        left_faces = [f for f in detected_faces if f["cx"] < median_x - 30]
-        right_faces = [f for f in detected_faces if f["cx"] > median_x + 30]
-
-        # Both left and right groups must have at least 3 distinct detections
-        if len(left_faces) < 3 or len(right_faces) < 3:
-            # Single person or solo shot: return None to trigger clean Speaker Focus fallback!
-            return None
-
-        left_cx = float(np.median([f["cx"] for f in left_faces]))
-        right_cx = float(np.median([f["cx"] for f in right_faces]))
-
-        # Must have at least 250px separation between speaker centers
-        min_separation = max(250.0, orig_w * 0.18)
-        if abs(right_cx - left_cx) < min_separation:
-            # Same person shifting positions; not two distinct speakers
-            return None
-
-        # Two distinct speakers confirmed! Build proportional framing boxes respecting safe area padding.
         top_pct = max(0.0, min(45.0, float(top_padding))) / 100.0
         bottom_pct = max(0.0, min(45.0, float(bottom_padding))) / 100.0
         if top_pct + bottom_pct > 0.80:
@@ -679,35 +703,86 @@ class SmartFaceTracker:
         available_h = max(100, target_h - top_pad_px - bottom_pad_px)
         split_h = available_h // 2
         if split_h % 2 != 0: split_h -= 1
-        split_ar = target_w / float(split_h)
+        return self.plan_split_boxes(frame_faces, orig_w, orig_h, target_w / float(split_h))
 
+    @staticmethod
+    def plan_split_boxes(
+        frame_faces: List[List[Dict[str, Any]]],
+        orig_w: int,
+        orig_h: int,
+        split_ar: float
+    ) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+        """
+        Turns per-frame face detections into two crop boxes (left speaker on top, right speaker
+        below). Returns None unless two distinct people share the frame for most of the clip,
+        so close-up camera cuts or solo shots fall back to Speaker Focus instead of duplicating
+        one face or showing empty panels.
+        """
+        faces = [f for ff in frame_faces for f in ff if f.get("score", 1.0) >= 0.6]
+        if len(faces) < 6:
+            return None
+
+        # 1-D two-means on face centres: robust when one speaker is detected more often.
+        xs = np.array([f["cx"] for f in faces], dtype=float)
+        c_left, c_right = float(xs.min()), float(xs.max())
+        for _ in range(20):
+            is_right = np.abs(xs - c_right) < np.abs(xs - c_left)
+            if is_right.all() or not is_right.any():
+                return None
+            new_left, new_right = float(xs[~is_right].mean()), float(xs[is_right].mean())
+            if new_left == c_left and new_right == c_right:
+                break
+            c_left, c_right = new_left, new_right
+        left = [f for f, r in zip(faces, is_right) if not r]
+        right = [f for f, r in zip(faces, is_right) if r]
+        min_share = max(3, int(0.2 * len(faces)))
+        if len(left) < min_share or len(right) < min_share:
+            return None
+
+        left_cx = float(np.median([f["cx"] for f in left]))
+        right_cx = float(np.median([f["cx"] for f in right]))
+        left_cy = float(np.median([f["cy"] for f in left]))
+        right_cy = float(np.median([f["cy"] for f in right]))
+        face_w = float(max(np.median([f["w"] for f in left]), np.median([f["w"] for f in right])))
+        separation = right_cx - left_cx
+        if separation < max(250.0, orig_w * 0.18, face_w * 1.6):
+            return None
+
+        # Both people must actually share the frame (wide shot), not alternate in close-ups.
+        mid = (left_cx + right_cx) / 2.0
+        with_faces = [ff for ff in frame_faces if ff]
+        together = sum(
+            1 for ff in with_faces
+            if any(f["cx"] < mid for f in ff) and any(f["cx"] >= mid for f in ff)
+        )
+        if not with_faces or together / float(len(with_faces)) < 0.5:
+            return None
+
+        # Head-and-shoulders box sized from the face, narrow enough to exclude the other person.
         if (orig_w / float(orig_h)) >= split_ar:
-            box_h = orig_h if orig_h % 2 == 0 else orig_h - 1
-            box_w = int(round(box_h * split_ar))
-            if box_w % 2 != 0: box_w -= 1
-            if box_w > orig_w: box_w = orig_w if orig_w % 2 == 0 else orig_w - 1
+            max_w = int(round(orig_h * split_ar))
         else:
-            box_w = orig_w if orig_w % 2 == 0 else orig_w - 1
-            box_h = int(round(box_w / split_ar))
-            if box_h % 2 != 0: box_h -= 1
-            if box_h > orig_h: box_h = orig_h if orig_h % 2 == 0 else orig_h - 1
+            max_w = orig_w
+        exclusive_w = 2.0 * (separation - 0.6 * face_w)
+        edge_w = 2.0 * min(left_cx, orig_w - right_cx)
+        box_w = min(face_w * 4.5, exclusive_w, edge_w)
+        box_w = int(round(max(face_w * 2.4, box_w)))
+        box_w = max(64, min(max_w, orig_w, box_w))
+        box_h = int(round(box_w / split_ar))
+        if box_h > orig_h:
+            box_h = orig_h
+            box_w = int(round(box_h * split_ar))
+        box_w -= box_w % 2
+        box_h -= box_h % 2
 
-        top_x = int(round(left_cx - box_w / 2.0))
-        top_x = max(0, min(orig_w - box_w, top_x))
-        if top_x % 2 != 0: top_x -= 1
+        def place(cx: float, cy: float) -> Dict[str, Any]:
+            x = int(round(cx - box_w / 2.0))
+            x = max(0, min(orig_w - box_w, x))
+            y = int(round(cy - 0.42 * box_h))
+            y = max(0, min(orig_h - box_h, y))
+            return {"x": x - x % 2, "y": y - y % 2, "w": box_w, "h": box_h}
 
-        bottom_x = int(round(right_cx - box_w / 2.0))
-        bottom_x = max(0, min(orig_w - box_w, bottom_x))
-        if bottom_x % 2 != 0: bottom_x -= 1
-
-        top_y = (orig_h - box_h) // 2
-        if top_y % 2 != 0: top_y -= 1
-        bottom_y = (orig_h - box_h) // 2
-        if bottom_y % 2 != 0: bottom_y -= 1
-
-        top_box = {"x": top_x, "y": top_y, "w": box_w, "h": box_h}
-        bottom_box = {"x": bottom_x, "y": bottom_y, "w": box_w, "h": box_h}
-        return (top_box, bottom_box)
+        return (place(left_cx, left_cy), place(right_cx, right_cy))
 
     def get_split_screen_filter(
         self,

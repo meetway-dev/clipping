@@ -9,6 +9,7 @@ HuggingFace) can be registered cleanly in the future using the same interface.
 from __future__ import annotations
 
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
@@ -117,6 +118,7 @@ class GeminiProvider(BaseCloudProvider):
     """Google Gemini API client using the Generative Language REST v1beta API."""
 
     BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+    UPLOAD_URL = "https://generativelanguage.googleapis.com/upload/v1beta/files"
 
     spec = ProviderSpec(
         provider_id="gemini",
@@ -367,6 +369,9 @@ class GeminiProvider(BaseCloudProvider):
                 transient=True,
             ) from exc
 
+        return self._reply(resp, target_model)
+
+    def _reply(self, resp: Any, target_model: str) -> Dict[str, Any]:
         if resp.status_code != 200:
             raise self._classify_http_error(resp.status_code, resp.text)
 
@@ -401,6 +406,105 @@ class GeminiProvider(BaseCloudProvider):
                 "total_tokens": usage.get("totalTokenCount"),
             },
         }
+
+
+    def analyze_video(
+        self,
+        api_key: str,
+        video_path: str,
+        prompt: str,
+        model: Optional[str] = None,
+        timeout: float = 600.0,
+    ) -> Dict[str, Any]:
+        key = (api_key or "").strip()
+        if not key:
+            raise CloudProviderError("Gemini API key is missing.", provider="gemini", auth_error=True)
+        target_model = self._clean_model_name(model)
+        name = None
+        try:
+            uploaded = self._upload_video(key, video_path, timeout)
+            name = uploaded.get("name")
+            uploaded = self._wait_until_active(key, uploaded, timeout)
+            payload = {
+                "contents": [{
+                    "role": "user",
+                    "parts": [
+                        {"file_data": {"mime_type": "video/mp4", "file_uri": uploaded["uri"]}},
+                        {"text": prompt},
+                    ],
+                }],
+                "generationConfig": {
+                    "temperature": 0.2,
+                    "responseMimeType": "application/json",
+                    "mediaResolution": "MEDIA_RESOLUTION_LOW",
+                },
+            }
+            resp = self.session.post(
+                f"{self.BASE_URL}/models/{target_model}:generateContent",
+                params={"key": key},
+                json=payload,
+                timeout=timeout,
+            )
+            return self._reply(resp, target_model)
+        except requests.RequestException as exc:
+            raise CloudProviderError(f"Gemini video request failed: {exc}", provider="gemini", transient=True) from exc
+        finally:
+            if name:
+                try:
+                    self.session.delete(f"{self.BASE_URL}/{name}", params={"key": key}, timeout=30)
+                except requests.RequestException:
+                    pass
+
+    def _upload_video(self, key: str, video_path: str, timeout: float) -> Dict[str, Any]:
+        size = os.path.getsize(video_path)
+        start = self.session.post(
+            self.UPLOAD_URL,
+            params={"key": key},
+            headers={
+                "X-Goog-Upload-Protocol": "resumable",
+                "X-Goog-Upload-Command": "start",
+                "X-Goog-Upload-Header-Content-Length": str(size),
+                "X-Goog-Upload-Header-Content-Type": "video/mp4",
+            },
+            json={"file": {"display_name": "hookline-vision-proxy"}},
+            timeout=60,
+        )
+        if start.status_code != 200:
+            raise self._classify_http_error(start.status_code, start.text)
+        upload_url = start.headers.get("x-goog-upload-url") or start.headers.get("X-Goog-Upload-URL")
+        if not upload_url:
+            raise CloudProviderError("Gemini did not return an upload URL.", provider="gemini")
+        with open(video_path, "rb") as handle:
+            done = self.session.post(
+                upload_url,
+                headers={
+                    "Content-Length": str(size),
+                    "X-Goog-Upload-Offset": "0",
+                    "X-Goog-Upload-Command": "upload, finalize",
+                },
+                data=handle,
+                timeout=timeout,
+            )
+        if done.status_code != 200:
+            raise self._classify_http_error(done.status_code, done.text)
+        info = (done.json() or {}).get("file") or {}
+        if not info.get("name") or not info.get("uri"):
+            raise CloudProviderError("Gemini upload returned no file reference.", provider="gemini")
+        return info
+
+    def _wait_until_active(self, key: str, info: Dict[str, Any], timeout: float) -> Dict[str, Any]:
+        deadline = time.monotonic() + timeout
+        while info.get("state") != "ACTIVE":
+            if info.get("state") == "FAILED":
+                raise CloudProviderError("Gemini could not process the uploaded video.", provider="gemini")
+            if time.monotonic() > deadline:
+                raise CloudProviderError("Gemini took too long to process the video.", provider="gemini", transient=True)
+            time.sleep(3)
+            resp = self.session.get(f"{self.BASE_URL}/{info['name']}", params={"key": key}, timeout=30)
+            if resp.status_code != 200:
+                raise self._classify_http_error(resp.status_code, resp.text)
+            info = resp.json() or {}
+        return info
 
 
 class OpenAICompatibleFreeProvider(BaseCloudProvider):
@@ -692,10 +796,6 @@ class CloudProviderRegistry:
 
     def list_specs(self) -> List[Dict[str, Any]]:
         return [provider.spec.to_dict() for provider in self._providers.values()]
-
-    def provider_ids(self) -> List[str]:
-        return list(self._providers.keys())
-
 
 def mask_api_key(api_key: str) -> str:
     """Return a safe masked representation of an API key for UI display."""

@@ -62,7 +62,6 @@ After tightening, render offsets reset to 0 and the ASS timestamps come from
 ```python
 SmartFaceTracker(smooth_factor=0.10, model_path=None)
   .detect_faces(frame_bgr) -> [{"x","y","w","h","score",...}]
-  .detect_face_center(frame_bgr) -> (cx, cy, size) | None
   .compute_mouth_activity(frames, face) -> float
   .compute_crop_trajectory(video_path, start_sec, duration, sample_fps=1.0,
                            layout_mode="speaker_focus", top_padding=0.0,
@@ -212,7 +211,7 @@ ProviderSpec(provider_id, display_name, description, default_model, recommended_
 BaseCloudProvider.health_check(api_key, model) / .chat(messages, api_key, model, ...)
 GeminiProvider           # implemented
 OpenAICompatibleFreeProvider(spec, base_url)   # groq, openrouter slots
-CloudProviderRegistry.get(pid) / .list_specs() / .provider_ids() / .register_provider(p)
+CloudProviderRegistry.get(pid) / .list_specs() / .register_provider(p)
 mask_api_key(key) -> "••••abcd"
 ```
 

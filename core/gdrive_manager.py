@@ -1,11 +1,10 @@
-import os
 import json
 import time
 import urllib.parse
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 import requests
-from .config import BASE_DIR, OUTPUTS_DIR
+from .config import BASE_DIR
 
 CONFIG_FILE = BASE_DIR / "storage" / "gdrive_config.json"
 TOKEN_FILE = BASE_DIR / "storage" / "gdrive_token.json"

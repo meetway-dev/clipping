@@ -25,7 +25,10 @@ def isolated_storage(tmp_path_factory, monkeypatch):
 
     from core import ai_engine, gdrive_manager, history_manager
     monkeypatch.setattr(history_manager, "DB_PATH", root / "clipforge_v2.db")
+    monkeypatch.setattr(config, "QUIZ_USED_FILE", fake["QUIZ_DIR"] / "used_questions.json")
     monkeypatch.setattr(gdrive_manager, "CONFIG_FILE", root / "gdrive_config.json")
     monkeypatch.setattr(gdrive_manager, "TOKEN_FILE", root / "gdrive_token.json")
     monkeypatch.setattr(ai_engine.MultiModelAIEngine, "_instance", None)
+    monkeypatch.setenv("CLIPFORGE_OLLAMA_URL", "http://127.0.0.1:9")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     yield root

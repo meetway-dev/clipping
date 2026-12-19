@@ -34,7 +34,7 @@ def test_sample_parses_without_llm():
     assert [q["correctAnswer"] for q in quiz["questions"]] == ["B", "C"]
     assert quiz["questions"][0]["options"][1] == {"id": "B", "text": "Mars"}
     assert quiz["questions"][1]["explanation"].startswith("The Pacific Ocean")
-    assert quiz["stats"] == {"total": 2, "valid": 2, "needs_attention": 0, "three_option": 0, "four_option": 2}
+    assert quiz["stats"] == {"answer_skew": "", "total": 2, "valid": 2, "needs_attention": 0, "three_option": 0, "four_option": 2}
 
 
 def test_three_options_numbered_and_answer_formats():
@@ -217,3 +217,55 @@ def test_cleaner_keeps_plain_quiz_and_math_untouched():
     text, changes = clean_quiz_text("Q1. What is 5 * 3?\nA. 15\nB. 8 *\nAnswer: A\n")
     assert "5 * 3" in text and "B. 8 *" in text
     assert changes == {}
+
+
+def test_answer_skew_flagged():
+    from core.quiz.parser import validate_quiz
+    qs = [{"question": f"Q{i}", "options": [{"text": "x"}, {"text": "y"}, {"text": "z"}], "correctAnswer": "B" if i < 4 else "A"} for i in range(6)]
+    assert validate_quiz({"questions": qs})["stats"]["answer_skew"] == "B"
+    qs[0]["correctAnswer"] = qs[1]["correctAnswer"] = "C"
+    assert validate_quiz({"questions": qs})["stats"]["answer_skew"] == ""
+
+
+def test_intro_outro_and_thumbnail_lines_become_copy():
+    text = ("QUIZ TITLE: Space\nINTRO TITLE: Space Quiz\nIntro subtitle: Can you get all 2?\nOUTRO TITLE: Done!\nOUTRO MESSAGE: Comment your score\n"
+            "OUTRO CTA: Subscribe\nTHUMBNAIL HEADLINE: Only 1% get 2/2\nThumbnail subtext: Planets\nTHUMBNAIL BADGE: Hard\n\n"
+            "QUESTION 1:\nRed planet?\nA. Mars\nB. Venus\nCORRECT ANSWER: A\n\nQUESTION 2:\nBiggest planet?\nA. Jupiter\nB. Earth\nCORRECT ANSWER: A")
+    quiz = parse_quiz_text(text, llm=None)
+    assert quiz["copy"] == {"intro_title": "Space Quiz", "intro_subtitle": "Can you get all 2?", "outro_title": "Done!",
+                            "outro_subtitle": "Comment your score", "outro_cta": "Subscribe", "thumbnail.headline": "Only 1% get 2/2",
+                            "thumbnail.subline": "Planets", "thumbnail.badge": "Hard"}
+    assert quiz["title"] == "Space" and quiz["stats"]["valid"] == 2
+    plain = parse_quiz_text("QUESTION 1:\nWhich intro title is best?\nA. One\nB. Two\nCORRECT ANSWER: A", llm=None)
+    assert plain["copy"] == {} and plain["questions"][0]["question"] == "Which intro title is best?"
+
+
+def test_section_headings_are_not_questions():
+    text = """QUIZ 1
+1. Which planet is red?
+A. Mars
+B. Venus
+Answer: A
+
+QUIZ 2
+What is the largest ocean?
+A. Pacific
+B. Indian
+Answer: A
+
+Round 3: History
+Question 3: Who was the first US president?
+A. Lincoln
+B. Washington
+Answer: B
+
+Round 4: Name the smallest planet
+A. Mercury
+B. Mars
+Answer: A
+"""
+    quiz = parse_quiz_text(text, llm=no_llm)
+    assert quiz["title"] == "QUIZ 1"
+    assert [q["question"] for q in quiz["questions"]] == [
+        "Which planet is red?", "What is the largest ocean?", "Who was the first US president?", "Round 4: Name the smallest planet"]
+    assert quiz["stats"]["needs_attention"] == 0

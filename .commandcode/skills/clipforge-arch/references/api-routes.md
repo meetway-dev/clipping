@@ -27,7 +27,6 @@ Ignore `docs/api-routes.md` — it documents several routes that no longer exist
   Worker = `_run_source_fetch_job` → saves project with zero clips + optional editor settings.
 - `GET /api/source-fetch-jobs/{job_id}` → `{status, progress, stage, detail, error, result}`
 - `GET /api/preview?url=` → YouTube title/uploader/duration/thumb
-- `POST /api/youtube/info` body `{url}` → full yt-dlp info
 - `POST /api/preview/upload_draft` (multipart `file`) → dimension/duration probe
 
 ## Preview rendering (no persistence)
@@ -36,7 +35,6 @@ Ignore `docs/api-routes.md` — it documents several routes that no longer exist
   subtitle_style=hormozi, caption_text, show_caption=true, caption_font_size,
   caption_bottom_margin, headline_top_margin, top_caption_style=editorial_glass`
   → JPEG bytes. Renders one frame with crop filter + burned ASS in `TEMP_DIR`.
-- `GET /api/preview/layout_info` — query: `source, time_sec, layout, top_padding,
   bottom_padding` → canvas/crop/FOV telemetry + detected faces
 
 ## Clipping pipeline
@@ -56,7 +54,6 @@ Ignore `docs/api-routes.md` — it documents several routes that no longer exist
   style, layout, top_space, canvas_bg, top_padding, bottom_padding, color_preset,
   watermark, watermark_pos, voice_clarifier, pitch_preset, custom_pitch, custom_tempo,
   top_caption_style, words[]`. Updates the DB row via `HistoryManager.update_clip`.
-- `POST /api/clips/trim` — `TrimClipRequest` (pydantic), ±1s/±2s nudge re-encode
 - `POST /api/clips/reburn` — body `{clip_id, words[]}`; re-burns subtitles only
 - `POST /api/clips/custom-extract/start` (202) — `{project_id, ...}` → `{job_id}`, worker
   `_run_custom_extract_job`
@@ -77,7 +74,7 @@ Ignore `docs/api-routes.md` — it documents several routes that no longer exist
   `persist_clips`, `_progress_job_id`. Sequence mode requires contiguous `timelineStartSec`.
 - `GET /api/render-jobs/{job_id}` **and** `/api/editor-render-jobs/{job_id}` (same handler)
 - `DELETE /api/projects/{id}`, `DELETE /api/clips/{id}`, `DELETE /api/jobs/{jid}`,
-  `DELETE /api/jobs/{jid}/clips/{cid}`, `POST /api/bulk/delete` (`{videos[], clips[]}`)
+  `DELETE /api/jobs/{jid}/clips/{cid}`
 
 ## Downloads
 - `GET /api/clips/{clip_id}/download-zip` — single clip package
@@ -110,8 +107,6 @@ ZIP layout (`package_clips_into_zip`): one folder per clip `NN_Topic_Name/` cont
 - `POST /api/ai/b-roll` `{transcript}`
 - `POST /api/ai/edit-copilot` `{clip_id, instruction, current_state}` → `OllamaManager.ai_edit_copilot`
 - `POST /api/ai/social-kit` `{clip_id | transcript, title, hook}`
-- `POST /api/ai/ollama-generate`, `GET /api/ai/ollama-status`
-- `POST /api/podcast/summarize` `{project_id | ...}`
 
 ## Thumbnails / covers
 - `POST /api/clips/{clip_id}/thumbnail/generate-hooks`
@@ -129,7 +124,6 @@ ZIP layout (`package_clips_into_zip`): one folder per clip `NN_Topic_Name/` cont
 - `POST /api/gdrive/disconnect`
 
 ## Misc
-- `GET /api/bgm/tracks` → `BGMManager.get_tracks()`
 - `GET /api/video/{filename}` → `OUTPUTS_DIR` file with streaming
 
 ## In-memory job store

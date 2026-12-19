@@ -79,7 +79,7 @@ const I = {
   "menu": `<path d="M32 56h192v20H32zm0 62h192v20H32zm0 62h192v20H32z"/>`,
   "film": `<path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,88h80v80H40Zm96-16V56h32V72Zm-16,0H88V56h32Zm0,112v16H88V184Zm16,0h32v16H136Zm0-16V88h80v80Zm80-96H184V56h32ZM72,56V72H40V56ZM40,184H72v16H40Zm176,16H184V184h32v16Z"/>`,
   "film_f": `<path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM184,56h32V72H184ZM72,200H40V184H72ZM72,72H40V56H72Zm48,128H88V184h32Zm0-128H88V56h32Zm48,128H136V184h32Zm0-128H136V56h32Zm48,128H184V184h32v16Z"/>`,
-  "cog": `<path d="M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Z"/>`,
+  "cog": `<path d="M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm88-29.84q.06-2.16,0-4.32l14.92-18.64a8,8,0,0,0,1.48-7.06,107.21,107.21,0,0,0-10.88-26.25,8,8,0,0,0-6-3.93l-23.72-2.64q-1.48-1.56-3-3L186,40.54a8,8,0,0,0-3.94-6,107.71,107.71,0,0,0-26.25-10.87,8,8,0,0,0-7.06,1.49L130.16,40Q128,40,125.84,40L107.2,25.11a8,8,0,0,0-7.06-1.48A107.6,107.6,0,0,0,73.89,34.51a8,8,0,0,0-3.93,6L67.32,64.27q-1.56,1.49-3,3L40.54,70a8,8,0,0,0-6,3.94,107.71,107.71,0,0,0-10.87,26.25,8,8,0,0,0,1.49,7.06L40,125.84Q40,128,40,130.16L25.11,148.8a8,8,0,0,0-1.48,7.06,107.21,107.21,0,0,0,10.88,26.25,8,8,0,0,0,6,3.93l23.72,2.64q1.49,1.56,3,3L70,215.46a8,8,0,0,0,3.94,6,107.71,107.71,0,0,0,26.25,10.87,8,8,0,0,0,7.06-1.49L125.84,216q2.16.06,4.32,0l18.64,14.92a8,8,0,0,0,7.06,1.48,107.21,107.21,0,0,0,26.25-10.88,8,8,0,0,0,3.93-6l2.64-23.72q1.56-1.48,3-3L215.46,186a8,8,0,0,0,6-3.94,107.71,107.71,0,0,0,10.87-26.25,8,8,0,0,0-1.49-7.06Zm-16.1-6.5a73.93,73.93,0,0,1,0,8.68,8,8,0,0,0,1.74,5.48l14.19,17.73a91.57,91.57,0,0,1-6.23,15L187,173.11a8,8,0,0,0-5.1,2.64,74.11,74.11,0,0,1-6.14,6.14,8,8,0,0,0-2.64,5.1l-2.51,22.58a91.32,91.32,0,0,1-15,6.23l-17.74-14.19a8,8,0,0,0-5-1.75h-.48a73.93,73.93,0,0,1-8.68,0,8,8,0,0,0-5.48,1.74L100.45,215.8a91.57,91.57,0,0,1-15-6.23L82.89,187a8,8,0,0,0-2.64-5.1,74.11,74.11,0,0,1-6.14-6.14,8,8,0,0,0-5.1-2.64L46.43,170.6a91.32,91.32,0,0,1-6.23-15l14.19-17.74a8,8,0,0,0,1.74-5.48,73.93,73.93,0,0,1,0-8.68,8,8,0,0,0-1.74-5.48L40.2,100.45a91.57,91.57,0,0,1,6.23-15L69,82.89a8,8,0,0,0,5.1-2.64,74.11,74.11,0,0,1,6.14-6.14A8,8,0,0,0,82.89,69L85.4,46.43a91.32,91.32,0,0,1,15-6.23l17.74,14.19a8,8,0,0,0,5.48,1.74,73.93,73.93,0,0,1,8.68,0,8,8,0,0,0,5.48-1.74L155.55,40.2a91.57,91.57,0,0,1,15,6.23L173.11,69a8,8,0,0,0,2.64,5.1,74.11,74.11,0,0,1,6.14,6.14,8,8,0,0,0,5.1,2.64l22.58,2.51a91.32,91.32,0,0,1,6.23,15l-14.19,17.74A8,8,0,0,0,199.87,123.66Z"/>`,
   "plus": `<path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/>`,
   "plusc": `<path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm48,112H136v40a8,8,0,0,1-16,0V136H80a8,8,0,0,1,0-16h40V80a8,8,0,0,1,16,0v40h40a8,8,0,0,1,0,16Z"/>`,
   "scissors": `<path d="M157.73,113.13A8,8,0,0,1,159.82,102L227.48,55.7a8,8,0,0,1,9,13.21l-67.67,46.3a7.92,7.92,0,0,1-4.51,1.4A8,8,0,0,1,157.73,113.13Zm80.87,85.09a8,8,0,0,1-11.12,2.08L136,137.7,93.49,166.78a36,36,0,1,1-9-13.19L121.83,128,84.44,102.41a35.86,35.86,0,1,1,9-13.19l143,97.87A8,8,0,0,1,238.6,198.22ZM80,180a20,20,0,1,0-5.86,14.14A19.85,19.85,0,0,0,80,180ZM74.14,90.13a20,20,0,1,0-28.28,0A19.85,19.85,0,0,0,74.14,90.13Z"/>`,
@@ -115,8 +115,12 @@ const I = {
   "image": `<path d="M216 32H40a16 16 0 0 0-16 16v160a16 16 0 0 0 16 16h176a16 16 0 0 0 16-16V48a16 16 0 0 0-16-16zm0 176H40v-24l48-48 40 40 24-24 64 64zm-40-112a16 16 0 1 1 32 0 16 16 0 0 1-32 0z"/>`,
   "target": `<path d="M128 24a104 104 0 1 0 0 208 104 104 0 0 0 0-208zm0 24a80 80 0 1 1 0 160 80 80 0 0 1 0-160zm0 32a48 48 0 1 0 0 96 48 48 0 0 0 0-96zm0 24a24 24 0 1 1 0 48 24 24 0 0 1 0-48z"/>`,
   "alert": `<path d="M128 24 8 232h240L128 24zm0 48 78 136H50l78-136zm-8 40v52h16v-52zm8 64a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"/>`,
+  "stick": `<circle cx="128" cy="44" r="24"/><path d="M128 76v76M128 152l-40 72M128 152l40 72M72 108h112" stroke="currentColor" stroke-width="18" stroke-linecap="round" fill="none"/>`,
   "sparkles": `<path d="M128 16 151 89l73 23-73 23-23 73-23-73-73-23 73-23zm80 144 10 32 32 10-32 10-10 32-10-32-32-10 32-10zm-144 8 8 24 24 8-24 8-8 24-8-24-24-8 24-8z"/>`,
   "quiz": `<path d="M208 32H48a16 16 0 0 0-16 16v160a16 16 0 0 0 16 16h160a16 16 0 0 0 16-16V48a16 16 0 0 0-16-16zm-80 160a12 12 0 1 1 0-24 12 12 0 0 1 0 24zm8-46v2a8 8 0 0 1-16 0v-8a8 8 0 0 1 8-8 20 20 0 1 0-20-20 8 8 0 0 1-16 0 36 36 0 1 1 44 34z"/>`,
+  "undo": `<path d="M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z"/>`,
+  "shuffle": `<path d="M237.66,178.34a8,8,0,0,1,0,11.32l-24,24a8,8,0,0,1-11.32-11.32L212.69,192H200.94a72.12,72.12,0,0,1-58.59-30.15l-41.72-58.4A56.1,56.1,0,0,0,55.06,80H32a8,8,0,0,1,0-16H55.06a72.12,72.12,0,0,1,58.59,30.15l41.72,58.4A56.1,56.1,0,0,0,200.94,176h11.75l-10.35-10.34a8,8,0,0,1,11.32-11.32ZM143,107a8,8,0,0,0,11.16-1.86l1.2-1.67A56.1,56.1,0,0,1,200.94,80h11.75L202.34,90.34a8,8,0,0,0,11.32,11.32l24-24a8,8,0,0,0,0-11.32l-24-24a8,8,0,0,0-11.32,11.32L212.69,64H200.94a72.12,72.12,0,0,0-58.59,30.15l-1.2,1.67A8,8,0,0,0,143,107Zm-30,42a8,8,0,0,0-11.16,1.86l-1.2,1.67A56.1,56.1,0,0,1,55.06,176H32a8,8,0,0,0,0,16H55.06a72.12,72.12,0,0,0,58.59-30.15l1.2-1.67A8,8,0,0,0,113,149Z"/>`,
+  "dots": `<circle cx="60" cy="128" r="18"/><circle cx="128" cy="128" r="18"/><circle cx="196" cy="128" r="18"/>`,
   "share": `<path d="M208 32a32 32 0 1 0 31 40l-94 50a32 32 0 1 0 0 12l94 50a32 32 0 1 0 8-17l-94-50a32 32 0 0 0 0-8l94-50a32 32 0 0 0-39-27z"/>`
 };
 
@@ -139,20 +143,47 @@ const S = {
   accounts: [],
   status: {
     user: { name: "Studio Director", role: "admin" },
-    ai: { ready: false, provider: "Ollama (on this machine)", model: "qwen3.5:4b", processing_mode: "maximum_quality" },
+    ai: { ready: false, provider: "Ollama (on this machine)", model: "qwen3.5:9b", processing_mode: "maximum_quality" },
     styles: { bounce: "Bounce Word", hype: "MrBeast (Hype)", clean: "Modern Clean", neon_glow: "Neon Glow" },
     layouts: { fit_canvas: "Fit Full Video (Hook + Captions)", face_center: "Smart Face Center", gameplay: "Active speaker tracking", split: "Split screen (Host/Guest)", blur: "Blurred fill", crop: "Fill screen" }
   },
   gdrive: { connected: false, email: "", folder_name: "ClipForge Clips", has_credentials: false },
   sel: new Set(),
-  expandedBriefs: new Set()
+  expandedBriefs: new Set(),
+  jobOpen: new Map()
 };
 
 const D = { jid: null, cid: null, sig: "" };
 
+const PITCH_OPTIONS = [
+  ["none", "Original voice"],
+  ["pace_up", "Original voice, 3% faster (most natural)"],
+  ["pace_calm", "Original voice, calmer pace"],
+  ["micro_up", "Barely higher (+1.5%)"],
+  ["micro_down", "Barely warmer (−1.5%)"],
+  ["shield_subtle_up", "Slightly higher (+3%)"],
+  ["shield_subtle_down", "Slightly deeper (−3%)"],
+  ["stealth_cloak", "Higher and faster (+4%)"],
+  ["deep_radio", "Radio deep (−6%)"],
+];
+const pitchOptionsHtml = (sel = "none") =>
+  PITCH_OPTIONS.map(([v, l]) => `<option value="${v}" ${v === sel ? "selected" : ""}>${l}</option>`).join("");
+const pitchPreviewBtns = (forId, src = "") =>
+  `<span class="pitch-preview-row" style="display:flex;gap:6px;margin-top:6px">
+    <button type="button" class="btn sm" data-act="pitchpreview" data-for="${forId}" data-src="${src}">▶ Preview</button>
+    <button type="button" class="btn sm ghost" data-act="pitchpreview" data-for="${forId}" data-src="${src}" data-orig="1">Original</button>
+  </span>`;
+let pitchAudio = null;
+
 /* ============================================================ API Helper */
 async function api(path, opt = {}) {
-  const r = await fetch(path, opt);
+  let r;
+  try {
+    r = await fetch(path, opt);
+  } catch (e) {
+    if (e?.name === "AbortError") throw e;
+    throw new Error("Can't reach the Hookline server. Check that it is still running.");
+  }
   if (!r.ok) {
     let d = r.statusText;
     try {
@@ -311,7 +342,9 @@ function drawShell() {
     navItem("library", navIc("film", "library"), "Projects", workingBadge) +
     navItem("chat", ic("bolt"), "AI Assistant") +
     `<h4><span>Quiz</span></h4>` +
-    navItem("quiz", ic("quiz"), "Quiz Studio")
+    navItem("quiz", ic("quiz"), "Quiz Studio") +
+    `<h4><span>Animation</span></h4>` +
+    navItem("metaphor", ic("stick"), "Metaphor Shorts")
   );
   put($("#menuBtn"), ic("menu"));
   put($("#collapseBtn"), ic("arrowr"));
@@ -344,10 +377,11 @@ function drawShell() {
     </div>`
   );
 
-  let title = { overview: "Clip Studio", library: "Projects", chat: "AI Assistant", settings: "Settings", quiz: "Quiz Studio" }[S.view] || "Clip Studio";
+  let title = { overview: "Clip Studio", library: "Projects", chat: "AI Assistant", settings: "Settings", quiz: "Quiz Studio", metaphor: "Metaphor Shorts" }[S.view] || "Clip Studio";
   let sub = S.view === "overview" ? "Import a video, let AI find the best moments, then edit and export." : "Every clipping project: in progress, finished and failed.";
   if (S.view === "chat") sub = "Brainstorm hooks, scripts, and clip ideas.";
   if (S.view === "quiz") sub = "Turn a pasted quiz into an animated countdown video.";
+  if (S.view === "metaphor") sub = "Animated stick-figure shorts: two labeled characters act out a life lesson.";
   if (S.view === "settings") sub = "AI models, Google Drive, publishing, and storage.";
   put($("#title"), `<span>${esc(title)}</span>`);
   put($("#subtitle"), esc(sub));
@@ -361,24 +395,32 @@ function drawShell() {
       : `<button type="button" class="gdrive-top-btn" data-act="opengdrivetab" title="Connect Google Drive to sync clips to your mobile phone for TikTok">
           <span style="color:#007588;font-weight:900">▲</span> <span>Connect Drive</span>
          </button>`;
-    act = S.view === "overview" ? gdPill : `${gdPill}
+    const recentOpen = localStorage.getItem("hl_recent_open") === "1";
+    const recentBtn = `<button type="button" class="btn sm ghost recent-top-btn ${recentOpen ? "on" : ""}" data-act="togglerecent" aria-expanded="${recentOpen}" title="${recentOpen ? "Hide" : "Show"} recent projects">${ic("film")}<span>Recent projects</span>${S.jobs.length ? `<span class="count">${S.jobs.length}</span>` : ""}</button>`;
+    act = S.view === "overview" ? `${recentBtn}${gdPill}` : `${gdPill}
            <button class="btn primary" data-act="focusurl">${ic("plusc")}Create clips</button>`;
   }
+  if (S.view === "quiz") act = `<button class="btn primary" data-act="qz-new">${ic("plusc")}New quiz</button>`;
   put($("#actions"), act);
 }
 
-const ROUTES = { overview: "", library: "videos", chat: "chat", settings: "settings", quiz: "quiz" };
+const ROUTES = { overview: "", library: "videos", chat: "chat", settings: "settings", quiz: "quiz", metaphor: "metaphor" };
 function pathFor(v, tab) {
   if (v === "settings") return "/app/settings" + (tab ? "/" + tab : "");
+  if (v === "quiz") return "/app/quiz" + (tab ? "/" + tab : "");
+  if (v === "library") return "/app/videos" + (tab ? "/" + tab : "");
   return "/app" + (ROUTES[v] ? "/" + ROUTES[v] : "");
 }
 
 function routeFromPath(pathname) {
   const path = String(pathname || "/").replace(/\/+$/, "") || "/";
   if (path === "/" || path === "/app") return { view: "overview" };
-  if (path === "/app/videos") return { view: "library" };
+  const videosMatch = path.match(/^\/app\/videos(?:\/([^/]+(?:\/clip\/[^/]+|\/timeline)?))?$/);
+  if (videosMatch) return { view: "library", tab: videosMatch[1] || "" };
   if (path === "/app/chat") return { view: "chat" };
-  if (path === "/app/quiz") return { view: "quiz" };
+  const quizMatch = path.match(/^\/app\/quiz(?:\/(.+))?$/);
+  if (quizMatch) return { view: "quiz", tab: quizMatch[1] || "" };
+  if (path === "/app/metaphor") return { view: "metaphor" };
 
   const settingsMatch = path.match(/^\/app\/settings(?:\/([^/]+))?$/);
   if (settingsMatch) {
@@ -403,13 +445,12 @@ function go(v, tab, { historyMode = "push" } = {}) {
   if (window._gaStop) { window._gaStop(); window._gaStop = null; }
 
   $("#heroSlot").innerHTML = v === "overview" ? `
-    <section class="hero">
-      <h2>What do you want to clip today?</h2>
-      <p>Paste a link or upload a video. We turn it into vertical shorts.</p>
+    <section class="hero home-layout">
       <div id="add"></div>
+      <aside id="ov" class="home-side" aria-label="Recent projects"></aside>
     </section>` : "";
 
-  if (v === "overview") view.innerHTML = `<div id="ov"></div>`;
+  if (v === "overview") view.innerHTML = "";
   else if (v === "library") view.innerHTML = `
     <div class="job-filter">
       <div id="jobtabs" class="job-tabs" role="tablist"></div>
@@ -419,6 +460,7 @@ function go(v, tab, { historyMode = "push" } = {}) {
   else if (v === "chat") view.innerHTML = `<div id="chatview"></div>`;
   else if (v === "settings") view.innerHTML = `<div id="sform"></div>`;
   else if (v === "quiz") view.innerHTML = `<div id="quizview"></div>`;
+  else if (v === "metaphor") view.innerHTML = `<div id="metaphorview"></div>`;
   else view.innerHTML = `<div id="add"></div><div id="jobs"></div>`;
 
   if ($("#add")) drawAdd(v === "overview" ? "hero" : "compact");
@@ -426,17 +468,46 @@ function go(v, tab, { historyMode = "push" } = {}) {
   if (v === "settings") { SETTINGS_SIG = ""; drawSettings(); }
   else if (v === "chat") { CHAT_SIG = ""; drawChat(); }
   else if (v === "quiz") openQuizStudio();
+  else if (v === "metaphor") openMetaphorStudio();
   render();
   $("#main").scrollTo(0, 0);
 }
 
+let ROUTED_DLG = null;
+function routeDialog(dlg, path) {
+  if (!dlg || (ROUTED_DLG?.dlg === dlg && ROUTED_DLG.path === path)) return;
+  const base = location.pathname === path ? path.replace(/\/(clip\/[^/]+|timeline)$/, "") : location.pathname;
+  if (location.pathname !== path) history.pushState({ v: S.view, dlg: true }, "", path);
+  const entry = ROUTED_DLG = { dlg, path };
+  dlg.addEventListener("close", () => {
+    if (ROUTED_DLG === entry) ROUTED_DLG = null;
+    if (location.pathname !== path) return;
+    if (history.state?.dlg) history.back();
+    else history.replaceState({ v: S.view }, "", base);
+  }, { once: true });
+}
+
+async function applyVideosRoute(tab) {
+  const [jid, kind, cid] = String(tab || "").split("/");
+  if (!jid) return;
+  if (!S.jobs.length) await tick();
+  S.jobOpen.set(jid, true);
+  if (S.view === "library") drawJobs();
+  if (kind === "clip" && cid) openClip(jid, decodeURIComponent(cid));
+  else if (kind === "timeline") openTimelineEditor(jid);
+  else requestAnimationFrame(() => $(`.job[data-job="${CSS.escape(jid)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+}
+
 function navigateToCurrentLocation() {
   const route = routeFromPath(location.pathname);
+  if (ROUTED_DLG && ROUTED_DLG.path !== location.pathname && ROUTED_DLG.dlg.open) ROUTED_DLG.dlg.close();
   if (!route) {
     go("library", undefined, { historyMode: "replace" });
     return;
   }
+  if (route.view === "library" && S.view === "library" && $("#jobs")) { applyVideosRoute(route.tab); return; }
   go(route.view, route.tab, { historyMode: "none" });
+  if (route.view === "library") applyVideosRoute(route.tab);
 }
 
 window.addEventListener("popstate", navigateToCurrentLocation);
@@ -474,10 +545,23 @@ const TIKTOK_SAFE_SVG = `<svg class="tk-safe" viewBox="0 0 1080 1920" preserveAs
 </svg>`;
 
 /* ============================================================ Composer Add Bar */
+const PICK_HELP = {
+  ai: "The AI finds the best moments and renders them straight away. You set how many and how long.",
+  review: "The AI lists every strong moment with a score and a quote. You tick the ones you want, then render. No count needed.",
+  notes: "Paste anything: timestamps, chapter lists, topics, or a whole doc. Each timestamp line becomes one clip (a range keeps your start and end; a single time uses the lengths below). Topic and doc text is read by the AI, which finds the moments that match it. You review everything before it renders."
+};
+
+const PICK_TIPS = {
+  ai: "Fully automatic. The AI scores every part of the video (Gemini also watches it when connected), a panel of AI editors checks the best ones, and your chosen number of clips render straight away. Use it when you want results fast.",
+  review: "Same AI search, but nothing renders yet. You get a list of every strong moment with its score, hook and quote, tick the ones you want, then render. Use it when you want control without hunting yourself.",
+  notes: "Bring your own plan. Paste timestamps, chapters, topics, or a doc (or all of them mixed). Timestamps become clips exactly where you said; topics and doc text tell the AI what to look for. You review the list before anything renders."
+};
+
 const DRAFT = {
   link: null, file: null, busy: false, activeTab: "youtube", workflowMode: "auto",
   sourceProject: null, fetchingSource: false, fetchProgress: 0,
-  fetchMessage: "", fetchError: ""
+  fetchMessage: "", fetchError: "",
+  scan: null, scanKey: "", scanSel: [], scanning: false, scanProgress: 0, scanMessage: "", scanError: "", hints: "", pickMode: "ai", scanMode: ""
 };
 
 function drawAdd(variant) {
@@ -566,6 +650,52 @@ function drawAdd(variant) {
       <!-- Interactive File / Link Preview Card (Attachment) -->
       <div class="att" id="att"><div><div class="att-in" id="attIn"></div></div></div>
 
+      <section class="pick-step workflow-auto-setting" ${DRAFT.workflowMode === "custom" ? "hidden" : ""}>
+        <div class="composer-section-label">
+          <span>3</span>
+          <div><strong>Pick the moments</strong></div>
+        </div>
+        <div class="pick-body">
+          <div class="seg pick-modes" role="group" aria-label="How to pick moments">
+            ${[["ai", "AI picks", "Renders right away"], ["review", "Review first", "AI lists, you choose"], ["notes", "My timestamps", "Times, topics or docs"]].map(([v, label, sub]) =>
+              `<button type="button" data-act="pickmode" data-v="${v}" data-tip="${esc(PICK_TIPS[v])}" aria-describedby="pickTip_${v}" aria-pressed="${DRAFT.pickMode === v}"><span class="tip-i" aria-hidden="true">i</span>${label}<small>${sub}</small></button>`).join("")}
+          </div>
+          ${Object.entries(PICK_TIPS).map(([v, tip]) => `<span id="pickTip_${v}" hidden>${esc(tip)}</span>`).join("")}
+          <p class="setting-help pick-help" id="pickHelp"></p>
+          <div class="pick-notes" data-pick="notes">
+            <textarea id="clipHints" rows="6" aria-label="Pasted timestamps, topics or notes" aria-describedby="pickHelp"
+                      placeholder="Paste timestamps, topics or a doc, mixed is fine. For example:&#10;Why sleep matters 0:15:12-0:15:48&#10;The morning routine 1:02:30&#10;Find the part where he talks about his first failed business&#10;Topics: money mistakes, discipline, AI tools">${esc(DRAFT.hints)}</textarea>
+            <label class="sw"><input type="checkbox" id="o_hint_ai"><span>Also suggest extra AI moments (unticked in the list)</span></label>
+          </div>
+          <div class="pick-grid">
+            <div class="nstep" data-pick="ai">
+              <span>Number of clips</span>
+              <div class="ctl">
+                <button type="button" data-step="o_max" data-d="-1" aria-label="Fewer clips">${ic("minus")}</button>
+                <input id="o_max" type="number" min="1" max="20" step="1" value="5" aria-label="Number of clips">
+                <button type="button" data-step="o_max" data-d="1" aria-label="More clips">${ic("plus")}</button>
+              </div>
+            </div>
+            <div class="nstep">
+              <span>Shortest clip (sec)</span>
+              <div class="ctl">
+                <button type="button" data-step="o_min" data-d="-5" aria-label="Shorter minimum">${ic("minus")}</button>
+                <input id="o_min" type="number" min="10" max="300" step="5" value="60" aria-label="Shortest clip in seconds">
+                <button type="button" data-step="o_min" data-d="5" aria-label="Longer minimum">${ic("plus")}</button>
+              </div>
+            </div>
+            <div class="nstep">
+              <span>Longest clip (sec)</span>
+              <div class="ctl">
+                <button type="button" data-step="o_maxlen" data-d="-5" aria-label="Shorter maximum">${ic("minus")}</button>
+                <input id="o_maxlen" type="number" min="15" max="600" step="5" value="90" aria-label="Longest clip in seconds">
+                <button type="button" data-step="o_maxlen" data-d="5" aria-label="Longer maximum">${ic("plus")}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- Enhanced Composer Bottom Action Bar -->
       <div class="composer-bar">
         <div class="composer-quick-actions">
@@ -577,6 +707,10 @@ function drawAdd(variant) {
         </div>
 
         <div class="composer-source-actions">
+          <button class="btn source-fetch-btn workflow-auto-setting" id="scanBtn" type="button" data-act="viral_scan"
+                  ${DRAFT.workflowMode === "custom" ? "hidden" : ""}>
+            ${ic("search")} <span>Scan for viral clips</span>
+          </button>
           <button class="btn primary make-clips-btn" id="goBtn" type="submit" ${DRAFT.workflowMode === "custom" ? "hidden" : ""}>
             <span class="btn-shine"></span>
             ${ic("sparkles")}
@@ -601,13 +735,14 @@ function drawAdd(variant) {
           <span id="sourceFetchProgressFill"></span>
         </div>
       </div>
+      <div class="scan-panel workflow-auto-setting" id="scanPanel" ${DRAFT.workflowMode === "custom" ? "hidden" : ""}></div>
 
       <!-- Settings, one job at a time -->
       <div class="composer-opts" inert data-panel="${DRAFT.workflowMode === "custom" ? "style" : "ai"}">
         <div class="composer-opts-inner">
         <div class="opt-head">
           <div class="opt-tabs" role="tablist" aria-label="Clip settings">
-            <button type="button" class="opt-tab workflow-auto-tab" role="tab" data-act="optpanel" data-panel="ai" aria-selected="false">Clips</button>
+            <button type="button" class="opt-tab workflow-auto-tab" role="tab" data-act="optpanel" data-panel="ai" aria-selected="false">Language &amp; AI</button>
             <button type="button" class="opt-tab" role="tab" data-act="optpanel" data-panel="style" aria-selected="false">Captions</button>
             <button type="button" class="opt-tab" role="tab" data-act="optpanel" data-panel="frame" aria-selected="false">Frame</button>
             <button type="button" class="opt-tab" role="tab" data-act="optpanel" data-panel="sound" aria-selected="false">Look &amp; sound</button>
@@ -616,44 +751,6 @@ function drawAdd(variant) {
         </div>
         <div class="opt-body">
         <div class="og">
-          <section class="ob wide opt-panel workflow-auto-setting" data-panel="ai">
-            <div class="ot">Clip length</div>
-            <div class="dur-presets">
-              <div>
-                <button type="button" class="dur-preset-btn" data-act="setdurpreset" data-min="30" data-max="60">30–60s</button>
-                <button type="button" class="dur-preset-btn on" data-act="setdurpreset" data-min="60" data-max="90">60–90s</button>
-                <button type="button" class="dur-preset-btn" data-act="setdurpreset" data-min="60" data-max="180">1–3 min</button>
-                <button type="button" class="dur-preset-btn" data-act="setdurpreset" data-min="70" data-max="300">Long story</button>
-              </div>
-            </div>
-            <div class="nsteps">
-              <div class="nstep">
-                <span>Number of clips</span>
-                <div class="ctl">
-                  <button type="button" data-step="o_max" data-d="-1" aria-label="Fewer clips">${ic("minus")}</button>
-                  <input id="o_max" type="number" min="1" max="20" step="1" value="5" aria-label="Number of clips">
-                  <button type="button" data-step="o_max" data-d="1" aria-label="More clips">${ic("plus")}</button>
-                </div>
-              </div>
-              <div class="nstep">
-                <span>Shortest</span>
-                <div class="ctl">
-                  <button type="button" data-step="o_min" data-d="-5" aria-label="Shorter minimum">${ic("minus")}</button>
-                  <input id="o_min" type="number" min="10" max="300" step="5" value="60" aria-label="Shortest clip in seconds"><i>s</i>
-                  <button type="button" data-step="o_min" data-d="5" aria-label="Longer minimum">${ic("plus")}</button>
-                </div>
-              </div>
-              <div class="nstep">
-                <span>Longest</span>
-                <div class="ctl">
-                  <button type="button" data-step="o_maxlen" data-d="-5" aria-label="Shorter maximum">${ic("minus")}</button>
-                  <input id="o_maxlen" type="number" min="15" max="600" step="5" value="90" aria-label="Longest clip in seconds"><i>s</i>
-                  <button type="button" data-step="o_maxlen" data-d="5" aria-label="Longer maximum">${ic("plus")}</button>
-                </div>
-              </div>
-            </div>
-          </section>
-
           <section class="ob opt-panel workflow-auto-setting" data-panel="ai">
             <div class="ot">Spoken language</div>
             <input type="hidden" id="o_lang" value="en">
@@ -867,14 +964,10 @@ function drawAdd(variant) {
 
           <section class="ob opt-panel" data-panel="sound">
             <label class="f">Voice pitch
-              <select id="o_pitch">
-                <option value="none" selected>Original</option>
-                <option value="shield_subtle_up">Slightly higher (+3%)</option>
-                <option value="shield_subtle_down">Slightly deeper (−3%)</option>
-                <option value="stealth_cloak">Higher and faster (+4%)</option>
-                <option value="deep_radio">Radio deep (−6%)</option>
-              </select>
+              <select id="o_pitch">${pitchOptionsHtml()}</select>
             </label>
+            ${pitchPreviewBtns("o_pitch")}
+            <small class="setting-help">Preview uses a sample voice. "Original voice" options keep your tone exactly.</small>
           </section>
 
           <section class="ob wide option-toggle-grid opt-panel" data-panel="sound">
@@ -919,7 +1012,7 @@ function drawAdd(variant) {
 }
 
 const COMPOSER_PANELS = {
-  ai: ["Clips", "How many clips the AI should find and how long each one should be."],
+  ai: ["Language & AI", "The spoken language and how carefully the AI checks its picks."],
   style: ["Captions", "Caption look, the headline at the top, and where text sits."],
   frame: ["Frame", "How the video fills the 9:16 screen and how much space is kept for text."],
   sound: ["Look & sound", "Color, branding, music and voice."]
@@ -1023,8 +1116,13 @@ function updateSourceActions() {
       ? DRAFT.sourceProject
         ? "Video ready. Open the timeline and pick the moments."
         : "Fetch the video, then pick the moments yourself."
-      : "AI finds the moments. Customize look, frame, and sound only if you want to.";
+      : "Optional: change captions, frame, and sound before you start.";
   }
+  const mode = DRAFT.pickMode;
+  $$(".pick-modes [data-v]").forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.v === mode)));
+  $$("[data-pick]").forEach(el => { el.hidden = el.dataset.pick !== mode; });
+  const pickHelp = $("#pickHelp");
+  if (pickHelp) pickHelp.textContent = PICK_HELP[mode];
   if (settingsLabel) settingsLabel.textContent = "Customize";
   setComposerPanel($(".composer-opts")?.dataset.panel || "ai");
   if (fetchButton) {
@@ -1035,9 +1133,20 @@ function updateSourceActions() {
       : `${ic("down")} <span>Fetch video</span>`;
   }
   if (makeButton) {
-    makeButton.hidden = isCustom;
-    if (!DRAFT.busy) makeButton.disabled = DRAFT.fetchingSource;
+    makeButton.hidden = isCustom || mode !== "ai";
+    if (!DRAFT.busy) makeButton.disabled = DRAFT.fetchingSource || DRAFT.scanning;
   }
+  const scanButton = $("#scanBtn");
+  if (scanButton) {
+    scanButton.hidden = isCustom || mode === "ai";
+    scanButton.classList.toggle("primary", mode !== "ai");
+    scanButton.disabled = DRAFT.scanning;
+    const label = mode === "notes" ? "Read my notes" : "Find moments to review";
+    scanButton.innerHTML = DRAFT.scanning
+      ? `<span class="source-fetch-spinner" aria-hidden="true"></span><span>Scanning…</span>`
+      : `${ic("search")} <span>${scanShown() ? "Scan again" : label}</span>`;
+  }
+  drawScanPanel();
   if (customButton) customButton.hidden = !isCustom || !DRAFT.sourceProject;
   const showProgress = DRAFT.fetchingSource || DRAFT.fetchError || (isCustom && DRAFT.sourceProject);
   if (progress) progress.hidden = !showProgress;
@@ -1053,6 +1162,156 @@ function updateSourceActions() {
   if (track) track.setAttribute("aria-valuenow", String(Math.round(DRAFT.fetchProgress)));
   progress?.classList.toggle("is-error", Boolean(DRAFT.fetchError));
   progress?.classList.toggle("is-ready", Boolean(DRAFT.sourceProject));
+}
+
+function scanSourceKey() {
+  if (DRAFT.file) return `f:${DRAFT.file.name}:${DRAFT.file.size}`;
+  return `u:${DRAFT.link?.url || $("#url")?.value.trim() || ""}`;
+}
+
+function scanReady() {
+  return Boolean(DRAFT.scan) && DRAFT.scanKey === scanSourceKey();
+}
+
+function scanShown() {
+  return scanReady() && DRAFT.scanMode === DRAFT.pickMode;
+}
+
+function scanDefaultPick(clips) {
+  const mine = DRAFT.scanMode === "notes";
+  return clips.map((c, i) => c.origin !== "auto" && (!mine || c.origin !== "ai") ? i : -1).filter(i => i >= 0);
+}
+
+function fmtClock(sec) {
+  const t = Math.max(0, Math.round(Number(sec) || 0));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+  const ss = String(s).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+const SCAN_ORIGIN = {
+  both: ["Your notes + AI", "both"],
+  notes_range: ["Your timestamps", "notes"],
+  notes_chapter: ["Your chapter", "notes"],
+  brief: ["Matches your notes", "notes"],
+  ai: ["AI pick", "ai"],
+  auto: ["Backup", "auto"]
+};
+
+function drawScanPanel() {
+  const box = $("#scanPanel");
+  if (!box) return;
+  if (DRAFT.scanning || DRAFT.scanError) {
+    box.innerHTML = `
+      <div class="source-fetch-progress ${DRAFT.scanError ? "is-error" : ""}" role="status" aria-live="polite">
+        <div class="source-fetch-progress-copy">
+          <span>${esc(DRAFT.scanError ? `Scan failed: ${DRAFT.scanError}` : DRAFT.scanMessage)}</span>
+          <span>${DRAFT.scanning ? `${Math.round(DRAFT.scanProgress)}%` : ""}</span>
+        </div>
+        <div class="source-fetch-progress-track" role="progressbar" aria-label="Viral scan progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(DRAFT.scanProgress)}">
+          <span style="width:${DRAFT.scanProgress}%"></span>
+        </div>
+      </div>`;
+    return;
+  }
+  if (!scanShown()) { box.innerHTML = ""; return; }
+  const r = DRAFT.scan;
+  const strong = r.clips.filter(c => c.origin !== "auto").length;
+  const backup = r.clips.length - strong;
+  const sel = new Set(DRAFT.scanSel);
+  box.innerHTML = `
+    <section class="scan-overview" aria-label="Viral clip overview">
+      <header class="scan-head">
+        <div>
+          <strong>${strong} strong clip${strong === 1 ? "" : "s"} found${backup ? ` <small>+ ${backup} backup</small>` : ""}</strong>
+          <span>${esc(r.title)} · ${fmtClock(r.duration)}${r.hint_count ? ` · ${r.hint_count} timestamps from your notes` : ""} · transcript saved</span>
+        </div>
+        <div class="scan-head-actions">
+          <button type="button" class="chip" data-act="scan_pick" data-v="strong">${DRAFT.scanMode === "notes" ? "Select my timestamps" : "Select strong"}</button>
+          <button type="button" class="chip" data-act="scan_pick" data-v="none">Clear</button>
+        </div>
+      </header>
+      ${r.hint_warnings?.length ? `<details class="scan-warnings"><summary>${r.hint_warnings.length} pasted line${r.hint_warnings.length === 1 ? "" : "s"} skipped</summary><ul>${r.hint_warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul></details>` : ""}
+      ${r.overview ? `<p class="scan-summary">${esc(r.overview)}</p>` : ""}
+      <ol class="scan-list">
+        ${r.clips.map((c, i) => {
+          const [label, tone] = SCAN_ORIGIN[c.origin] || SCAN_ORIGIN.ai;
+          return `
+          <li>
+            <label class="scan-item ${sel.has(i) ? "on" : ""}">
+              <input type="checkbox" data-act="scan_toggle" data-i="${i}" ${sel.has(i) ? "checked" : ""}>
+              <span class="scan-item-body">
+                <span class="scan-item-meta">
+                  <span class="scan-badge ${tone}">${label}</span>
+                  <span>${fmtClock(c.start)}–${fmtClock(c.end)} · ${Math.round(c.duration || (c.end - c.start))}s</span>
+                  <span class="scan-score">${Math.round(c.virality_score || 0)}</span>
+                </span>
+                <strong>${esc(c.title || c.hook || "Untitled moment")}</strong>
+                ${c.hook && c.hook !== c.title ? `<span class="scan-hook">“${esc(c.hook)}”</span>` : ""}
+                ${c.full_transcript ? `<span class="scan-quote">${esc(String(c.full_transcript).slice(0, 220))}${String(c.full_transcript).length > 220 ? "…" : ""}</span>` : ""}
+              </span>
+            </label>
+          </li>`;
+        }).join("")}
+      </ol>
+      <footer class="scan-foot">
+        <span>Your Customize settings (captions, frame, sound) apply to every clip.</span>
+        <button type="button" class="btn primary" data-act="scan_create" ${sel.size ? "" : "disabled"}>
+          ${ic("sparkles")} <span>Create ${sel.size} selected clip${sel.size === 1 ? "" : "s"}</span>
+        </button>
+      </footer>
+    </section>`;
+}
+
+async function runViralScan() {
+  if (DRAFT.scanning) return;
+  const url = DRAFT.link?.url || $("#url")?.value.trim();
+  if (!DRAFT.file && !url) { toast("Paste a YouTube link or upload a file first", "bad"); return; }
+  const fd = new FormData();
+  if (DRAFT.file) fd.append("file", DRAFT.file);
+  else fd.append("youtube_url", url);
+  DRAFT.hints = $("#clipHints")?.value.trim() || "";
+  const notesMode = DRAFT.pickMode === "notes";
+  if (notesMode && !DRAFT.hints) {
+    toast("Paste timestamps, topics or notes first", "bad");
+    $("#clipHints")?.focus();
+    return;
+  }
+  fd.append("hints", notesMode ? DRAFT.hints : "");
+  fd.append("include_ai", String(!notesMode || Boolean($("#o_hint_ai")?.checked)));
+  fd.append("language", $("#o_lang")?.value || "en");
+  fd.append("min_clip_seconds", $("#o_min")?.value || "25");
+  fd.append("max_clip_seconds", $("#o_maxlen")?.value || "65");
+  fd.append("ai_processing_mode", $("#o_ai_mode")?.value || S.status.ai.processing_mode || "maximum_quality");
+  const key = scanSourceKey();
+  Object.assign(DRAFT, { scanning: true, scanProgress: 0, scanError: "", scan: null, scanSel: [],
+    scanMessage: DRAFT.file ? "Uploading video…" : "Downloading video…" });
+  updateSourceActions();
+  try {
+    const resp = await fetch("/api/viral-scan/start", { method: "POST", body: fd });
+    const accepted = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(accepted.detail || resp.statusText);
+    let job;
+    do {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      job = await api(`/api/viral-scan/${accepted.job_id}`);
+      DRAFT.scanProgress = Math.max(DRAFT.scanProgress, Number(job.progress) || 0);
+      DRAFT.scanMessage = `${job.stage || "Scanning"} · ${job.detail || ""}`;
+      drawScanPanel();
+      if (job.status === "failed") throw new Error(job.error || "Scan failed.");
+    } while (job.status !== "completed");
+    DRAFT.scan = { ...job.result, id: accepted.job_id };
+    DRAFT.scanKey = key;
+    DRAFT.scanMode = DRAFT.pickMode;
+    DRAFT.scanSel = scanDefaultPick(DRAFT.scan.clips);
+    toast(`Scan done: ${DRAFT.scanSel.length} clips selected. Untick any you don't want.`, "ok");
+  } catch (err) {
+    DRAFT.scanError = err.message || String(err);
+    toast(DRAFT.scanError, "bad");
+  } finally {
+    DRAFT.scanning = false;
+    updateSourceActions();
+  }
 }
 
 function drawAtt() {
@@ -1074,16 +1333,12 @@ function drawAtt() {
         </div>
         <div class="tx">
           <b>${esc(l.title || "YouTube Podcast")}</b>
-          <span>${esc(l.uploader || "YouTube Video")} · <b style="color:var(--brand-text)">AI Research &amp; Verification Ready</b></span>
-          <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
-            <button type="button" class="btn sm" data-act="ytresearch" style="background:rgba(132, 184, 18,0.14);color:var(--brand-text);border:1px solid rgba(132, 184, 18,0.35)">${ic("bolt")} Research Viral Clips (AI)</button>
-            <button type="button" class="btn sm" data-act="openytchat">Ask in AI Chat</button>
-          </div>
+          <span>${esc(l.uploader || "YouTube video")}${l.duration ? ` · ${fmtLen(l.duration)}` : ""}</span>
         </div>
+        <button type="button" class="btn sm ghost" data-act="openytchat" title="Ask the AI Assistant about this video">${ic("bolt")} Ask AI</button>
         <span class="ok">${ic("check")}Ready</span>
-        <button type="button" class="rm" data-act="clearlink">${ic("x")}</button>
-      </div>
-      <div id="ytResearchBox"></div>`;
+        <button type="button" class="rm" data-act="clearlink" aria-label="Remove video">${ic("x")}</button>
+      </div>`;
   } else if (DRAFT.file) {
     const f = DRAFT.file;
     box.innerHTML = `
@@ -1091,10 +1346,10 @@ function drawAtt() {
         <div class="th" style="background:#222523;display:grid;place-items:center;color:#D2F466">${ic("film")}</div>
         <div class="tx">
           <b>${esc(f.name)}</b>
-          <span>${(f.size / (1024 * 1024)).toFixed(1)} MB · <b style="color:var(--brand-text)">AI Research &amp; Verification Ready</b></span>
+          <span>${(f.size / (1024 * 1024)).toFixed(1)} MB</span>
         </div>
         <span class="ok">${ic("check")}Ready</span>
-        <button type="button" class="rm" data-act="clearfile">${ic("x")}</button>
+        <button type="button" class="rm" data-act="clearfile" aria-label="Remove video">${ic("x")}</button>
       </div>`;
   }
 }
@@ -1149,16 +1404,20 @@ function clipHtml(j, c) {
         ` : ""}
       </button>
       <div class="clip-body">
-        ${folderLabel ? `<div class="clip-folder-badge" title="Saved in folder: ${esc(folderName)}">${ic("folder")}<span class="f-name">${esc(folderLabel)}</span></div>` : ""}
-        <div class="hook">${esc(hookText)}</div>
+        <div class="hook" title="${esc(folderLabel ? `${hookText} · folder: ${folderLabel}` : hookText)}">${esc(hookText)}</div>
         ${detailText ? `<div class="ttl">${esc(detailText)}</div>` : ""}
         <div class="clip-foot">
-          <label class="selck" title="Select clip"><input type="checkbox" data-sel="${key}" ${S.sel.has(key) ? "checked" : ""}></label>
-          ${videoSrc ? `<a class="btn sm icon ghost" href="${videoSrc}" download title="Download MP4">${ic("down")}</a>` : ""}
-          ${thumbSrc ? `<a class="btn sm icon ghost card-thumb-dl" href="${thumbSrc}" download="${esc(activeCover ? activeCover.split('/').pop() : (c.filename ? c.filename.replace(/\.[^.]+$/, '.jpg') : 'thumbnail.jpg'))}" title="Download cover image">${ic("image")}</a>` : ""}
-          <a class="btn sm ghost clip-zip-btn" href="/api/clips/${c.id}/download-zip" download title="Download clip package">${ic("archive")}<span>ZIP</span></a>
-          <button type="button" class="btn sm icon ghost" data-act="delclip" ${a} title="Delete clip" aria-label="Delete clip">${ic("trash")}</button>
-          <button type="button" class="btn sm clip-edit-btn" data-act="openclip" ${a}>${ic("sliders")}<span>Edit</span></button>
+          <label class="selck" title="Select clip"><input type="checkbox" data-sel="${key}" ${S.sel.has(key) ? "checked" : ""} aria-label="Select clip"></label>
+          ${videoSrc ? `<a class="btn sm icon ghost" href="${videoSrc}" download title="Download MP4" aria-label="Download MP4">${ic("down")}</a>` : ""}
+          <details class="more-menu">
+            <summary class="btn sm icon ghost" title="More actions" aria-label="More clip actions">${ic("dots")}</summary>
+            <div class="more-pop">
+              ${thumbSrc ? `<a href="${thumbSrc}" download="${esc(activeCover ? activeCover.split('/').pop() : (c.filename ? c.filename.replace(/\.[^.]+$/, '.jpg') : 'thumbnail.jpg'))}">${ic("image")}Download cover</a>` : ""}
+              <a href="/api/clips/${c.id}/download-zip" download>${ic("archive")}Download package (ZIP)</a>
+              <button type="button" class="danger" data-act="delclip" ${a}>${ic("trash")}Delete clip</button>
+            </div>
+          </details>
+          <button type="button" class="btn sm clip-edit-btn" data-act="openclip" ${a} aria-label="Edit clip">Edit</button>
         </div>
       </div>
     </article>`;
@@ -1179,26 +1438,32 @@ function jobTitle(j) {
   return raw;
 }
 
-function jobHtml(j) {
+function latestDoneJobId() {
+  const done = S.jobs.filter(j => !["queued", "running", "failed"].includes(j.status));
+  return done.reduce((best, j) => !best || Number(j.created_at || 0) > Number(best.created_at || 0) ? j : best, null)?.id;
+}
+
+function jobHtml(j, latestId) {
   const isFailed = j.status === "failed";
   const busy = j.status === "queued" || j.status === "running";
+  const open = busy || (S.jobOpen.has(j.id) ? S.jobOpen.get(j.id) : S.jobs.length === 1 && j.id === latestId);
   const progressPct = j.progress <= 1.0 ? Math.round((j.progress || 0) * 100) : Math.round(j.progress || 0);
   const clips = j.clips || [];
-  const hasBrief = (j.podcast_summary && j.podcast_summary.overview) || (j.transcript_segments && j.transcript_segments.length);
+  const hasBrief = (j.podcast_summary && j.podcast_summary.overview) || j.has_transcript || (j.transcript_segments && j.transcript_segments.length);
   const briefExpanded = S.expandedBriefs.has(j.id);
 
   if (isFailed) {
     return `
-    <section class="job" data-job="${j.id}" style="border:1px solid #FF3B30;background:#111412">
+    <section class="job failed collapsed" data-job="${j.id}">
       <div class="job-head">
         <div class="jt">
-          <span class="jthumb" style="background:#1B1E1C;color:#FF453A">${ic("trash")}</span>
+          <span class="jthumb">${ic("warn")}</span>
           <div>
-            <h3 style="color:#FF453A">${esc(j.title || "Video Processing Error")}</h3>
-            <p class="sub" style="color:#FF6961">${esc(j.stage || j.error || "An error occurred during clipping")}</p>
+            <h3>${esc(jobTitle(j) || "Video processing error")}</h3>
+            <p class="sub">Failed · ${esc(j.error || j.stage || "An error occurred during clipping")}</p>
           </div>
         </div>
-        <div class="row" style="gap:6px">
+        <div class="job-actions">
           <button class="btn sm danger" data-act="deljob" data-j="${j.id}">Dismiss</button>
         </div>
       </div>
@@ -1206,25 +1471,31 @@ function jobHtml(j) {
   }
 
   return `
-    <section class="job" data-job="${j.id}">
+    <section class="job${open ? "" : " collapsed"}" data-job="${j.id}">
       <div class="job-head">
-        <div class="jt">
+        <label class="selck" title="Select project"><input type="checkbox" data-sel="j:${j.id}" ${S.sel.has("j:" + j.id) ? "checked" : ""} aria-label="Select project"></label>
+        <button type="button" class="jt" ${busy ? "disabled" : `data-act="togglejob" data-j="${j.id}"`} aria-expanded="${open}" title="${busy ? "" : open ? "Hide clips" : "Show clips"}">
+          ${busy ? "" : `<span class="jchev">${ic("caret")}</span>`}
           <span class="jthumb">
             ${j.thumbnail_url ? `<img src="${j.thumbnail_url}" alt="">` : ic("film")}
             ${j.duration ? `<span class="du">${fmt(j.duration)}</span>` : ""}
           </span>
-          <div>
-            <h3>${esc(jobTitle(j))}</h3>
-            <p class="sub">${clips.length} clip${clips.length === 1 ? "" : "s"} · ${j.duration ? fmt(j.duration) + " long · " : ""} ${busy ? (j.stage || "Processing...") : "Ready"}</p>
-          </div>
-        </div>
-        <div class="row" style="gap:6px">
+          <span class="jt-text">
+            <span class="jt-title">${esc(jobTitle(j))}</span>
+            <span class="sub">${busy ? esc(j.stage || "Processing…") : `${clips.length} clip${clips.length === 1 ? "" : "s"}${j.duration ? ` · ${fmt(j.duration)} source` : ""}`}</span>
+          </span>
+        </button>
+        <div class="job-actions">
+          ${hasBrief && !busy ? `<button class="btn sm ghost" data-act="togglebrief" data-j="${j.id}" aria-pressed="${briefExpanded}" title="Episode summary, takeaways and chapters">${briefExpanded ? "Hide brief" : "Brief"}</button>` : ""}
+          ${clips.length ? `<a class="btn sm ghost" href="/api/projects/${j.id}/download-zip" download title="Download every clip as a ZIP">${ic("down")}Download all</a>` : ""}
           ${!busy ? `<button class="btn sm highlight-editor-btn" data-act="openeditor" data-j="${j.id}" title="Open the timeline editor">${ic("scissors")}Open editor</button>` : ""}
-          ${hasBrief ? `<button class="btn sm" data-act="togglebrief" data-j="${j.id}" title="Episode brief and virality heatmap">${briefExpanded ? "Hide brief" : "Brief"}</button>` : ""}
-          ${clips.length ? `<a class="btn sm job-dl" href="/api/projects/${j.id}/download-docs" download title="Download session docs (.docx)">${ic("folder")}Docs</a>` : ""}
-          ${clips.length ? `<a class="btn sm job-dl" href="/api/projects/${j.id}/download-zip" download title="Download every clip as a ZIP package">${ic("archive")}Download all</a>` : ""}
-          <button class="btn sm icon ghost" data-act="deljob" data-j="${j.id}" title="Delete project">${ic("trash")}</button>
-          <label class="selck" title="Select project"><input type="checkbox" data-sel="j:${j.id}" ${S.sel.has("j:" + j.id) ? "checked" : ""}></label>
+          <details class="more-menu">
+            <summary class="btn sm icon ghost" title="More actions" aria-label="More project actions">${ic("dots")}</summary>
+            <div class="more-pop">
+              ${clips.length ? `<a href="/api/projects/${j.id}/download-docs" download>${ic("folder")}Download docs (.docx)</a>` : ""}
+              <button type="button" class="danger" data-act="deljob" data-j="${j.id}">${ic("trash")}Delete project</button>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -1234,7 +1505,7 @@ function jobHtml(j) {
       ${hasBrief && briefExpanded ? briefHtml(j) : ""}
 
       <!-- 9:16 Vertical Clip Cards -->
-      ${clips.length ? `<div class="grid">${clips.map(c => clipHtml(j, c)).join("")}</div>` : ""}
+      ${open && clips.length ? `<div class="grid">${clips.map(c => clipHtml(j, c)).join("")}</div>` : ""}
     </section>`;
 }
 
@@ -1266,7 +1537,7 @@ function pipelineTrackerHtml(j, pct) {
         <div class="pipeline-tracker-title">
           <span class="pipeline-tracker-badge">
             <span class="pipeline-pulse-dot"></span>
-            AI Studio Pipeline Active
+            Processing
           </span>
           <span style="font-size:12px;color:var(--dim);font-weight:600">Step ${activeStep} of 5: ${esc(stages[activeStep - 1]?.name || "Processing")}</span>
         </div>
@@ -1340,20 +1611,20 @@ function briefHtml(j) {
   return `
     <div class="podcast-brief-card">
       <div class="brief-header">
-        <span class="brief-badge">🧠 Executive Podcast Brief & Discussion Chapters (Local Ollama)</span>
+        <span class="brief-badge">Episode brief</span>
       </div>
       <div class="brief-section">
-        <div class="brief-section-title">Executive Overview</div>
+        <div class="brief-section-title">Overview</div>
         <p class="brief-overview-text">${esc(overview)}</p>
       </div>
       ${takeaways.length ? `
         <div class="brief-section">
-          <div class="brief-section-title">Key Core Takeaways</div>
+          <div class="brief-section-title">Key takeaways</div>
           <ul class="brief-takeaways-list">${takeaways.map(t => `<li>${esc(t)}</li>`).join("")}</ul>
         </div>` : ""}
       ${chapters.length ? `
         <div class="brief-section">
-          <div class="brief-section-title">Topic Chapters — 1-Click Extraction</div>
+          <div class="brief-section-title">Chapters · clip any one</div>
           <div class="chapters-grid">
             ${chapters.map(ch => `
               <div class="chapter-card">
@@ -1403,7 +1674,8 @@ function drawJobs() {
     `<button type="button" role="tab" class="job-tab ${f === k ? "on" : ""}" aria-selected="${f === k}" data-act="jobfilter" data-f="${k}">${label} <span>${S.jobs.filter(groups[k]).length}</span></button>`).join(""));
   const q = (S.jq || "").trim().toLowerCase();
   const list = S.jobs.filter(groups[f]).filter(j => !q || jobTitle(j).toLowerCase().includes(q));
-  root.innerHTML = list.length ? list.map(j => jobHtml(j)).join("") : `<div class="empty"><b>No matching projects</b>Try another filter or search.</div>`;
+  const latestId = latestDoneJobId();
+  root.innerHTML = list.length ? list.map(j => jobHtml(j, latestId)).join("") : `<div class="empty"><b>No matching projects</b>Try another filter or search.</div>`;
 }
 
 function drawSelBar() {
@@ -1416,9 +1688,7 @@ function drawSelBar() {
     <b>${n} selected</b>
     <button class="btn sm" data-act="selall">Select all</button>
     <button class="btn sm primary" data-act="seldl">${ic("down")}Download ZIP</button>
-    <button class="btn sm" data-act="selgdrive" style="background:rgba(0,229,255,0.15);border:1px solid rgba(0,229,255,0.5);color:#00E5FF;font-weight:700">
-      <span style="font-weight:900">▲</span> Send to Drive (${n})
-    </button>
+    <button class="btn sm" data-act="selgdrive">${ic("cloud")}Send to Drive</button>
     <button class="btn sm danger" data-act="seldel">${ic("trash")}Delete</button>
     <button class="btn sm" data-act="selclear">Cancel</button>`;
 }
@@ -2104,7 +2374,17 @@ function openClipPreview(jid, cid) {
   if (videoSrc) startClipPreviewPlayback(video);
 }
 
-function openClip(jid, cid) {
+async function openClip(jid, cid) {
+  const listed = S.jobs.find(x => x.id === jid)?.clips?.find(x => x.id === cid);
+  if (listed && !Array.isArray(listed.words)) {
+    try {
+      const proj = await api(`/api/projects/${jid}`);
+      const full = (proj.clips || []).find(x => x.id === cid);
+      listed.words = Array.isArray(full?.words) ? full.words : [];
+    } catch (e) {
+      listed.words = [];
+    }
+  }
   D.jid = jid;
   D.cid = cid;
   const j = S.jobs.find(x => x.id === jid);
@@ -2118,7 +2398,7 @@ function openClip(jid, cid) {
   const filename = c.filename || c.output_file;
   const videoSrc = filename ? `/media/${j.id}/${encodeURIComponent(filename)}` : "";
   const thumbSrc = c.cover ? `/media/${j.id}/${encodeURIComponent(c.cover)}` : (c.filename ? `/media/${j.id}/${encodeURIComponent(c.filename.replace(/\.[^.]+$/, '.jpg'))}` : "");
-  const words = c.words || [];
+  const words = c.words || listed?.words || [];
   D.activeWords = JSON.parse(JSON.stringify(words));
   D.selectedWordIdx = null;
 
@@ -2424,14 +2704,9 @@ function openClip(jid, cid) {
 
           <div style="margin-bottom:12px">
             <label class="f">Voice Pitch (Anti-Copyright Shield)
-              <select id="ed_pitch">
-                <option value="none" selected>Natural (Original Voice Pitch)</option>
-                <option value="shield_subtle_up">Subtle Shield (+3% Pitch) — Anti-Copyright</option>
-                <option value="shield_subtle_down">Deeper Voice (-3% Pitch) — Warm Authority</option>
-                <option value="stealth_cloak">Stealth Cloak (+4% Pitch & 1.02x Tempo) — Max Bypass</option>
-                <option value="deep_radio">Deep Radio Host (-6% Pitch)</option>
-              </select>
+              <select id="ed_pitch">${pitchOptionsHtml()}</select>
             </label>
+            ${pitchPreviewBtns("ed_pitch", jid)}
           </div>
 
           <div class="two">
@@ -2647,6 +2922,7 @@ function openClip(jid, cid) {
     </div>`;
 
   dlg.showModal();
+  routeDialog(dlg, `/app/videos/${jid}/clip/${encodeURIComponent(cid)}`);
 }
 
 /* ============================================================ Settings Views */
@@ -2684,10 +2960,17 @@ function drawSettings() {
 const fmtBytes = n => n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : `${(n / 1048576).toFixed(1)} MB`;
 
 async function refreshTempSize() {
-  const el = $("#temp_size");
-  if (!el) return;
-  try { el.textContent = fmtBytes((await api("/api/storage/temp")).bytes); }
-  catch { el.textContent = "unknown"; }
+  if (!$("#temp_size")) return;
+  const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+  try {
+    const u = await api("/api/storage/usage");
+    set("#st_uploads", fmtBytes(u.uploads));
+    set("#st_outputs", fmtBytes(u.outputs));
+    set("#temp_size", fmtBytes(u.temp));
+    set("#st_unused", `${fmtBytes(u.unused)} in ${u.unused_count} item${u.unused_count === 1 ? "" : "s"}`);
+  } catch {
+    ["#st_uploads", "#st_outputs", "#temp_size", "#st_unused"].forEach(id => set(id, "unknown"));
+  }
 }
 
 const GEMINI_MODEL_LABELS = {
@@ -2738,9 +3021,9 @@ function aiSettingsHtml() {
     .sort((a, b) => Number(Boolean(b.health?.ok)) - Number(Boolean(a.health?.ok)) || Number(b.has_api_key) - Number(a.has_api_key));
 
   const assignments = ai.model_assignments || {
-    primary: "qwen3.5:4b",
-    reviewer: "qwen2.5:7b",
-    fallback: "llama3.2:latest",
+    primary: "qwen3.5:9b",
+    reviewer: "qwen3.5:9b",
+    fallback: "qwen3.5:9b",
     embedding: "nomic-embed-text:latest"
   };
   const models = Array.isArray(ai.models) ? ai.models : [];
@@ -2874,6 +3157,12 @@ function aiSettingsHtml() {
           <select id="set_ai_model_routing">
             <option value="per_task" ${ai.model_routing !== "single" ? "selected" : ""}>Best model per feature (recommended)</option>
             <option value="single" ${ai.model_routing === "single" ? "selected" : ""}>Use the selected model for everything</option>
+          </select>
+        </label>
+        <label class="f">Gemini video analysis
+          <select id="set_ai_video_analysis">
+            <option value="on" ${ai.video_analysis !== false ? "selected" : ""}>On: Gemini watches and listens to find on-camera moments (uses more tokens)</option>
+            <option value="off" ${ai.video_analysis === false ? "selected" : ""}>Off: pick clips from the transcript only</option>
           </select>
         </label>
       </div>
@@ -3071,12 +3360,15 @@ function storageSettingsHtml() {
   return `
     <section class="set-sec">
       <h2>Storage & Cache</h2>
-      <p class="help">Where videos, rendered clips, and .ass subtitle files are stored.</p>
+      <p class="help">Disk space used by each folder. Deleting a project from the library also deletes its clips and uploaded source video from disk.</p>
       <div class="ai-form">
-        <label class="f">Rendered Outputs Directory
+        <label class="f">Uploaded source videos · <b id="st_uploads">…</b>
+          <input value="storage/uploads" disabled>
+        </label>
+        <label class="f">Rendered clips & covers · <b id="st_outputs">…</b>
           <input value="storage/outputs" disabled>
         </label>
-        <label class="f">Temporary Cache
+        <label class="f">Temporary cache · <b id="temp_size">…</b>
           <input value="storage/temp" disabled>
         </label>
       </div>
@@ -3084,8 +3376,13 @@ function storageSettingsHtml() {
     <section class="set-sec">
       <h2>Clear temporary files</h2>
       <p class="help">Removes leftover audio, subtitles, frames, drafts and zips from storage/temp. Your clips, uploads and the speech model are kept. Files used in the last hour are skipped.</p>
-      <p class="help">Temp size: <b id="temp_size">…</b></p>
       <button type="button" class="btn sm danger" data-act="cleartemp">${ic("x")}Clear temp files</button>
+    </section>
+    <section class="set-sec">
+      <h2>Delete unused files</h2>
+      <p class="help">Removes uploads, clips, covers, sequence exports and quiz renders that no project in your library uses anymore, for example leftovers from deleted or failed projects. Everything shown in your library is kept. Files used in the last hour are skipped.</p>
+      <p class="help">Unused: <b id="st_unused">…</b></p>
+      <button type="button" class="btn sm danger" data-act="clearunused">${ic("x")}Delete unused files</button>
     </section>`;
 }
 
@@ -3096,66 +3393,81 @@ function drawOverview() {
   const clipsTotal = S.jobs.reduce((a, j) => a + (j.clips || []).length, 0);
   const projectCount = S.jobs.filter(j => j.status !== "failed").length;
   const ai = S.status.ai || {};
-  const dec = ai.decision || {};
   const isCloud = Boolean(ai.free_api_working);
   const aiOnline = isCloud || Boolean(ai.ready);
-  const aiModel = isCloud ? (dec.model || "Gemini") : (ai.model || "Local model");
   const aiSource = isCloud ? "Online · Gemini" : (ai.ready ? "Offline · Ollama on this PC" : "Not connected");
-  const modeLabel = { fast: "Fast", balanced: "Balanced", maximum_quality: "Maximum quality" }[ai.processing_mode] || "Maximum quality";
+  const processing = S.jobs.filter(j => j.status === "queued" || j.status === "running").length;
+  const failed = S.jobs.filter(j => j.status === "failed").length;
   const recent = S.jobs
     .filter(j => j.status !== "failed")
     .sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0))
-    .slice(0, 4);
+    .slice(0, 6);
+  const stat = (f, n, label, tone = "") => `<button type="button" class="home-stat ${tone}" data-act="jobfilter" data-f="${f}"><b>${n}</b>${label}</button>`;
 
-  box.innerHTML = `
-    <div class="tiles">
-      <button type="button" class="tile" data-act="jobfilter" data-f="processing"><i>${ic("bolt")}</i><b>${S.jobs.filter(j => j.status === "queued" || j.status === "running").length}</b><span>Processing</span></button>
-      <button type="button" class="tile" data-act="jobfilter" data-f="completed"><i>${ic("film")}</i><b>${projectCount - S.jobs.filter(j => j.status === "queued" || j.status === "running").length}</b><span>Completed projects</span></button>
-      <button type="button" class="tile" data-act="jobfilter" data-f="all"><i>${ic("scissors")}</i><b>${clipsTotal}</b><span>Clips ready</span></button>
-      <button type="button" class="tile" data-act="jobfilter" data-f="failed"><i>${ic("chart")}</i><b>${S.jobs.filter(j => j.status === "failed").length}</b><span>Failed</span></button>
-    </div>
-    <div class="home-grid">
-      <div class="card">
-        <div class="card-head">
-          <div><h2>Recent videos</h2><p class="sub">${clipsTotal ? `${clipsTotal} clip${clipsTotal === 1 ? "" : "s"} ready to post` : "Your clipped videos show up here"}</p></div>
-          ${recent.length ? `<button type="button" class="btn sm" data-act="go" data-v="library">View all</button>` : ""}
-        </div>
-        ${recent.length ? `<div class="recent-list">${recent.map(j => {
-          const n = (j.clips || []).length;
-          return `
-          <div class="recent-row">
-            <span class="recent-thumb">${j.thumbnail_url ? `<img src="${j.thumbnail_url}" alt="">` : ic("film")}</span>
-            <span class="recent-meta"><b>${esc(jobTitle(j))}</b><span>${n} clip${n === 1 ? "" : "s"}${j.duration ? ` · ${fmt(j.duration)}` : ""}</span></span>
-            ${n ? `<button type="button" class="btn sm" data-act="openeditor" data-j="${j.id}">Edit</button>` : ""}
-          </div>`;
-        }).join("")}</div>` : `
-        <div class="activity-empty">
-          <b>No clips yet</b>
-          <span>Paste a link above to make your first clips.</span>
-        </div>`}
-      </div>
-      <div class="card">
-        <div class="card-head">
-          <div><h2>AI engine</h2><p class="sub">${esc(aiSource)}</p></div>
-          <button type="button" class="btn sm" data-act="go" data-v="settings" data-tab="ai">Settings</button>
-        </div>
-        <div class="ai-status">
-          <span class="ai-dot ${aiOnline ? "on" : ""}" aria-hidden="true"></span>
-          <b>${esc(aiOnline ? aiModel : "No AI model available")}</b>
-        </div>
-        <p class="sub">${aiOnline ? `${esc(modeLabel)} mode` : "Add a Gemini key or start Ollama in Settings."}</p>
-      </div>
+  const open = localStorage.getItem("hl_recent_open") === "1";
+  box.closest(".home-layout")?.classList.toggle("side-open", open);
+  box.classList.toggle("collapsed", !open);
+  const alert = aiOnline ? "" : `
+    <button type="button" class="home-alert" data-act="go" data-v="settings" data-tab="ai">
+      <span class="ai-dot" aria-hidden="true"></span>
+      <span><b>${esc(aiSource === "Not connected" ? "No AI model connected" : aiSource)}</b>Add a Gemini key or start Ollama in Settings.</span>
+    </button>`;
+  const head = `
+    <div class="home-side-head">
+      <button type="button" class="home-side-toggle" data-act="togglerecent" aria-expanded="${open}" title="${open ? "Hide" : "Show"} recent projects">
+        <span class="jchev">${ic("caret")}</span>
+        <h2>Recent projects</h2>
+      </button>
+      ${S.jobs.length ? `<button type="button" class="btn sm ghost" data-act="go" data-v="library">View all</button>` : ""}
     </div>`;
+  if (!open) { box.innerHTML = alert; return; }
+
+  box.innerHTML = `${head}
+    <div class="home-stats">
+      ${stat("all", clipsTotal, "clips ready")}
+      ${stat("completed", projectCount - processing, "projects")}
+      ${processing ? stat("processing", processing, "processing", "busy") : ""}
+      ${failed ? stat("failed", failed, "failed", "bad") : ""}
+    </div>
+    ${alert}
+    ${recent.length ? `<div class="recent-list">${recent.map(j => {
+      const n = (j.clips || []).length;
+      const busy = j.status === "queued" || j.status === "running";
+      return `
+      <div class="recent-row">
+        <span class="recent-thumb">${j.thumbnail_url ? `<img src="${j.thumbnail_url}" alt="">` : ic("film")}</span>
+        <span class="recent-meta"><b title="${esc(jobTitle(j))}">${esc(jobTitle(j))}</b><span>${busy ? `Processing${j.progress ? ` · ${Math.round(j.progress <= 1 ? j.progress * 100 : j.progress)}%` : ""}` : `${n} clip${n === 1 ? "" : "s"}${j.duration ? ` · ${fmt(j.duration)}` : ""}`}</span></span>
+        ${n && !busy ? `<button type="button" class="btn sm ghost" data-act="openeditor" data-j="${j.id}" aria-label="Edit ${esc(jobTitle(j))}">Edit</button>` : ""}
+      </div>`;
+    }).join("")}</div>` : `
+    <div class="activity-empty">
+      <b>No clips yet</b>
+      <span>Your projects show up here.</span>
+    </div>`}`;
 }
 
 /* ============================================================ Synchronization & Polling */
-async function tick() {
+let SYNC_SIG = "";
+async function tick(fromPoll = false) {
   try {
     const data = await api("/api/sync");
+    const sig = JSON.stringify([data.jobs, S.view === "settings" ? data.ai : { ...data.ai, hardware: null }]);
+    const unchanged = sig === SYNC_SIG && !S.offline;
+    SYNC_SIG = sig;
+    if (fromPoll && unchanged) return;
     if (data.jobs) S.jobs = data.jobs;
     if (data.ai) S.status.ai = data.ai;
+    if (S.offline) {
+      S.offline = false;
+      toast("Connection to the server is back.", "ok", "Reconnected");
+    }
     render();
-  } catch {}
+  } catch (e) {
+    if (!S.offline) {
+      S.offline = true;
+      toast(e.message, "bad", "Server unreachable");
+    }
+  }
 }
 
 function render() {
@@ -3205,7 +3517,7 @@ function loop() {
   const hasBusyJobs = (S.jobs || []).some(j => j.status === "queued" || j.status === "running");
   const pollInterval = document.hidden ? 10000 : (hasBusyJobs ? 1000 : 3000);
   setTimeout(async () => {
-    await tick();
+    await tick(true);
     loop();
   }, pollInterval);
 }
@@ -3367,36 +3679,6 @@ function ccCompactTimeline(clips) {
     });
 }
 
-function ccTimelineToSource(time) {
-  if (!TL_STATE.clips.length) {
-    return { clipIdx: -1, sourceTime: Math.max(0, Math.min(TL_STATE.duration, time)) };
-  }
-  const position = Math.max(0, Number(time) || 0);
-  const containing = TL_STATE.clips.findIndex(clip =>
-    position >= ccTimelineStart(clip) &&
-    position <= ccTimelineStart(clip) + ccClipDuration(clip)
-  );
-  if (containing >= 0) {
-    const clip = TL_STATE.clips[containing];
-    return {
-      clipIdx: containing,
-      sourceTime: ccSourceStart(clip) + position - ccTimelineStart(clip)
-    };
-  }
-  let nearest = null;
-  TL_STATE.clips.forEach((clip, clipIdx) => {
-    const start = ccTimelineStart(clip);
-    const end = start + ccClipDuration(clip);
-    const candidate = position < start
-      ? { clipIdx, timelineTime: start, sourceTime: ccSourceStart(clip) }
-      : { clipIdx, timelineTime: end, sourceTime: ccSourceEnd(clip) };
-    if (!nearest || Math.abs(candidate.timelineTime - position) < Math.abs(nearest.timelineTime - position)) {
-      nearest = candidate;
-    }
-  });
-  return nearest;
-}
-
 function ccSeekTimeline(time, updateSelection = true) {
   if (TL_STATE.outputPreviewUrl || document.getElementById("ccExactPreviewBtn")?.disabled) {
     ccClearOutputPreview();
@@ -3470,19 +3752,6 @@ function ccCreateClipId() {
 function ccCurrentTimelineTime() {
   const video = document.getElementById("ccVideo");
   return video ? Math.max(0, Math.min(TL_STATE.duration, video.currentTime || 0)) : TL_STATE.playheadSourceTime;
-}
-
-function ccSnapTimelineTime(value, excludedClipId) {
-  const snapDistance = Math.max(0.08, 8 / (60 * TL_STATE.zoom));
-  const anchors = [0];
-  TL_STATE.clips.forEach(clip => {
-    if (clip.id === excludedClipId) return;
-    anchors.push(ccTimelineStart(clip));
-    anchors.push(ccTimelineStart(clip) + ccClipDuration(clip));
-  });
-  const nearest = anchors.reduce((best, anchor) =>
-    Math.abs(anchor - value) < Math.abs(best - value) ? anchor : best, value);
-  return Math.abs(nearest - value) <= snapDistance ? nearest : value;
 }
 
 function fmtFrameTimecode(frames) {
@@ -4128,7 +4397,7 @@ async function openTimelineEditor(projectId) {
     renderCapCutStudio();
 
     const dlg = $("#timelinedlg");
-    if (dlg) dlg.showModal();
+    if (dlg) { dlg.showModal(); routeDialog(dlg, `/app/videos/${projectId}/timeline`); }
     requestAnimationFrame(ccZoomToClips);
   } catch (err) {
     console.error("Timeline Editor Error:", err);
@@ -4171,10 +4440,7 @@ function renderSubInspector(tab) {
     ${TL_STATE.selectedClipIds.includes(clip.id)
       ? '<div class="cc-insp-section cc-clip-actions"><button class="cc-insp-del-btn" data-act="cc_del_clip">Delete</button></div>'
       : ""}
-    <div class="cc-insp-section cc-clip-meta">
-      <span>Source ${fmtTimecode(ccSourceStart(clip))} – ${fmtTimecode(ccSourceEnd(clip))}</span>
-      ${Number.isFinite(Number(clip.virality_score)) ? `<span class="cc-viral-badge">${Number(clip.virality_score)}% virality</span>` : ""}
-    </div>`;
+    ${Number.isFinite(Number(clip.virality_score)) ? `<div class="cc-insp-section cc-clip-meta"><span class="cc-viral-badge">${Number(clip.virality_score)}% virality</span></div>` : ""}`;
   }
 
   if (tab === "captions") {
@@ -4197,19 +4463,17 @@ function renderSubInspector(tab) {
           </label>`).join('')}
       </div>
     </div>
-    <div class="cc-insp-section">
-      <div class="cc-insp-label">Word case</div>
-      <select class="cc-select" data-field="word_case">
-        <option value="upper" ${wordCase==="upper"?"selected":""}>UPPER CASE</option>
-        <option value="title" ${wordCase==="title"?"selected":""}>Title Case</option>
-        <option value="lower" ${wordCase==="lower"?"selected":""}>lower case</option>
-      </select>
-    </div>
-    <div class="cc-insp-section">
-      <div class="cc-insp-label">Emojis</div>
+    <div class="cc-insp-section cc-insp-row">
+      <label class="cc-insp-label">Word case
+        <select class="cc-select" data-field="word_case">
+          <option value="upper" ${wordCase==="upper"?"selected":""}>UPPER CASE</option>
+          <option value="title" ${wordCase==="title"?"selected":""}>Title Case</option>
+          <option value="lower" ${wordCase==="lower"?"selected":""}>lower case</option>
+        </select>
+      </label>
       <label class="cc-toggle"><input type="checkbox" data-field="inject_emojis" ${injectEmojis ? "checked" : ""}> <span>Auto-add emojis</span></label>
     </div>
-    <p class="cc-property-note">Use Render exact frame above the preview to see captions as they will be exported.</p>`;
+    <p class="cc-property-note">Tip: Render exact frame shows captions exactly as exported.</p>`;
   }
 
   if (tab === "framing") {
@@ -4267,13 +4531,8 @@ function renderSubInspector(tab) {
     </div>
     <div class="cc-insp-section">
       <div class="cc-insp-label">Voice pitch</div>
-      <select class="cc-select" id="ccVoicePitch">
-        <option value="none" ${TL_STATE.studioSettings.pitch_preset === "none" ? "selected" : ""}>Natural (Original Pitch)</option>
-        <option value="shield_subtle_up" ${TL_STATE.studioSettings.pitch_preset === "shield_subtle_up" ? "selected" : ""}>Subtle Shield (+3% Pitch)</option>
-        <option value="shield_subtle_down" ${TL_STATE.studioSettings.pitch_preset === "shield_subtle_down" ? "selected" : ""}>Deeper Voice (-3% Pitch)</option>
-        <option value="stealth_cloak" ${TL_STATE.studioSettings.pitch_preset === "stealth_cloak" ? "selected" : ""}>Stealth Cloak (+4% Pitch & 1.02x Tempo)</option>
-        <option value="deep_radio" ${TL_STATE.studioSettings.pitch_preset === "deep_radio" ? "selected" : ""}>Deep Radio Host (-6% Pitch)</option>
-      </select>
+      <select class="cc-select" id="ccVoicePitch">${pitchOptionsHtml(TL_STATE.studioSettings.pitch_preset)}</select>
+      ${pitchPreviewBtns("ccVoicePitch", TL_STATE.projectId || "")}
     </div>
     <div class="cc-insp-section">
       <div class="cc-insp-label">Background music</div>
@@ -4400,7 +4659,7 @@ function renderEditorMediaLibrary() {
   return `
     <aside class="cc-media-library" aria-label="Project media">
       <div class="cc-panel-heading">
-        <div><strong>Clips</strong><span>Click a clip to edit it</span></div>
+        <div><strong>Clips</strong></div>
         <span class="cc-media-count">${TL_STATE.clips.length}</span>
       </div>
       <label class="cc-media-search">
@@ -4460,8 +4719,8 @@ function renderCapCutStudio() {
         <button class="${TL_STATE.mode === "sequence" ? "active" : ""}" data-act="cc_mode" data-mode="sequence">Sequence</button>
       </div>
       <div class="cc-topbar-right">
-        <button class="cc-tool-btn" data-act="cc_undo" title="Undo (Ctrl+Z)" ${TL_STATE._undoStack.length ? "" : "disabled"}>Undo</button>
-        <button class="cc-tool-btn" data-act="cc_redo" title="Redo (Ctrl+Shift+Z)" ${TL_STATE._redoStack.length ? "" : "disabled"}>Redo</button>
+        <button class="cc-tool-btn cc-icon-btn" data-act="cc_undo" title="Undo (Ctrl+Z)" aria-label="Undo" ${TL_STATE._undoStack.length ? "" : "disabled"}>${ic("undo")}</button>
+        <button class="cc-tool-btn cc-icon-btn cc-redo" data-act="cc_redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" ${TL_STATE._redoStack.length ? "" : "disabled"}>${ic("undo")}</button>
         <button class="cc-tool-btn" data-act="cc_save" title="Save project (Ctrl+S)">Save</button>
         <button class="cc-export-selected-btn" data-act="cc_export_selected" ${hasSelectedClips ? "" : "disabled"} ${TL_STATE.mode === "sequence" ? "hidden" : ""}>Export selected</button>
         <button class="cc-apply-btn" data-act="cc_apply">${TL_STATE.mode === "sequence" ? "Export sequence" : "Export all clips"}</button>
@@ -4473,7 +4732,6 @@ function renderCapCutStudio() {
 
       <div class="cc-center-canvas">
         <div class="cc-preview-heading">
-          <strong>Preview</strong>
           <span>9:16 · ${TL_STATE.width} × ${TL_STATE.height} · ${TL_STATE.fps} fps</span>
           <button id="ccExactPreviewBtn" class="cc-exact-preview-btn" data-act="cc_exact_preview" aria-pressed="false" title="Render an exact frame using the export layout and subtitles">Render exact frame</button>
           <button class="cc-exact-preview-btn ${TL_STATE.showTikTokGuides ? "active" : ""}" data-act="cc_tiktok_guides" aria-pressed="${TL_STATE.showTikTokGuides}" title="Show TikTok buttons and safe zone over the preview">TikTok UI</button>
@@ -4508,9 +4766,7 @@ function renderCapCutStudio() {
           <button class="cc-transport-btn" data-act="cc_step" data-sec="${(1 / TL_STATE.fps).toFixed(6)}" title="Next frame">›|</button>
         </div>
           <span class="cc-timecode-display" id="ccTimecodeDisplay">00:00:00.000</span>
-          <div class="cc-speed-group">
-            ${[0.5, 1, 1.5, 2].map(r => `<button class="cc-speed-btn ${r===1?'active':''}" data-act="cc_speed" data-rate="${r}">${r}x</button>`).join('')}
-          </div>
+          <button class="cc-transport-btn cc-speed-cycle" data-act="cc_speed" data-rate="1" title="Playback speed (click to change)" aria-label="Playback speed 1x">1x</button>
           <button class="cc-transport-btn ${TL_STATE.isMuted ? 'active' : ''}" data-act="cc_mute" title="Mute preview">${TL_STATE.isMuted ? "Unmute" : "Mute"}</button>
         </div>
         </div>
@@ -4540,9 +4796,9 @@ function renderCapCutStudio() {
 
       <div class="cc-tracks-layout">
         <div class="cc-track-headers">
-          <div class="cc-track-header-cell cc-ruler-header">Time</div>
-          <div class="cc-track-header-cell">Original video</div>
-          <div class="cc-track-header-cell">Generated clips</div>
+          <div class="cc-track-header-cell cc-ruler-header"></div>
+          <div class="cc-track-header-cell">Source</div>
+          <div class="cc-track-header-cell">Clips</div>
         </div>
 
         <div class="cc-tracks-viewport" id="ccTracksViewport">
@@ -5401,12 +5657,14 @@ document.addEventListener("keydown", (e) => {
 
 /* ============================================================ Event Handlers */
 document.addEventListener("click", async e => {
+  $$("details.more-menu[open]").forEach(m => { if (!m.contains(e.target) || e.target.closest(".more-pop [data-act], .more-pop a")) m.open = false; });
   const b = e.target.closest("[data-act]");
   if (!b) return;
   const a = b.dataset.act, d = b.dataset;
 
   if (a === "go") { go(d.v, d.tab); return; }
   if (a.startsWith("qz-")) { quizAction(a, d, b, e); return; }
+  if (a.startsWith("mt-")) { metaphorAction(a, d); return; }
   if (a === "jobfilter") { S.jf = d.f; if (S.view !== "library") go("library"); else drawJobs(); return; }
   if (a === "collapse") { $("#app").classList.toggle("mini"); return; }
   if (a === "menu") {
@@ -5442,6 +5700,25 @@ document.addEventListener("click", async e => {
     drawAtt(); updateSourceActions(); return;
   }
   if (a === "fetch_source") { fetchSourceForCustomEditing(); return; }
+  if (a === "viral_scan") { runViralScan(); return; }
+  if (a === "scan_toggle") {
+    const i = Number(d.i);
+    DRAFT.scanSel = b.checked ? [...new Set([...DRAFT.scanSel, i])] : DRAFT.scanSel.filter(x => x !== i);
+    drawScanPanel();
+    return;
+  }
+  if (a === "scan_pick") {
+    DRAFT.scanSel = d.v === "none" ? [] : scanDefaultPick(DRAFT.scan.clips);
+    drawScanPanel();
+    return;
+  }
+  if (a === "pickmode") {
+    DRAFT.pickMode = ["review", "notes"].includes(d.v) ? d.v : "ai";
+    updateSourceActions();
+    if (DRAFT.pickMode === "notes") $("#clipHints")?.focus();
+    return;
+  }
+  if (a === "scan_create") { submitClipJob(b, true); return; }
   if (a === "selectworkflow") {
     DRAFT.workflowMode = d.workflow === "custom" ? "custom" : "auto";
     updateSourceActions();
@@ -5502,12 +5779,14 @@ document.addEventListener("click", async e => {
     return;
   }
   if (a === "cc_speed") {
-    const rate = Number(d.rate || 1);
+    const rates = [0.5, 1, 1.5, 2];
+    const rate = rates[(rates.indexOf(Number(d.rate || 1)) + 1) % rates.length];
     const v = document.getElementById("ccVideo");
     if (v) v.playbackRate = rate;
-    document.querySelectorAll("[data-act='cc_speed']").forEach(btn => {
-      btn.classList.toggle("active", Number(btn.dataset.rate) === rate);
-    });
+    b.dataset.rate = String(rate);
+    b.textContent = `${rate}x`;
+    b.setAttribute("aria-label", `Playback speed ${rate}x`);
+    b.classList.toggle("active", rate !== 1);
     return;
   }
   if (a === "cc_loop") {
@@ -5617,6 +5896,18 @@ document.addEventListener("click", async e => {
     ccRedo();
     return;
   }
+  if (a === "togglerecent") {
+    const opening = b.getAttribute("aria-expanded") !== "true";
+    localStorage.setItem("hl_recent_open", opening ? "1" : "0");
+    render();
+    if (opening) $("#ov")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    return;
+  }
+  if (a === "togglejob") {
+    S.jobOpen.set(d.j, b.getAttribute("aria-expanded") !== "true");
+    drawJobs();
+    return;
+  }
   if (a === "togglebrief") {
     if (S.expandedBriefs.has(d.j)) S.expandedBriefs.delete(d.j);
     else S.expandedBriefs.add(d.j);
@@ -5690,6 +5981,22 @@ document.addEventListener("click", async e => {
   }
   if (a === "captionpreviewstop") {
     stopCaptionPreview();
+    return;
+  }
+  if (a === "pitchpreview") {
+    if (pitchAudio) { pitchAudio.pause(); pitchAudio = null; }
+    const preset = d.orig ? "none" : ($("#" + d.for)?.value || "none");
+    const start = d.for === "ed_pitch" ? Number($("#ed_start")?.value || 0)
+      : d.for === "ccVoicePitch" ? Number(TL_STATE.clips[TL_STATE.activeClipIdx]?.start || 0) : 0;
+    const q = new URLSearchParams({ preset, start, source: d.src || "" });
+    const label = b.textContent;
+    b.disabled = true;
+    b.textContent = "Loading…";
+    pitchAudio = new Audio(`/api/voice/preview?${q}`);
+    const reset = () => { b.disabled = false; b.textContent = label; };
+    pitchAudio.addEventListener("playing", reset, { once: true });
+    pitchAudio.addEventListener("error", () => { reset(); toast("Voice preview failed.", "bad"); }, { once: true });
+    pitchAudio.play().catch(reset);
     return;
   }
   if (a === "rendercomposerframe") { refreshComposerPreview(0, true); return; }
@@ -6252,22 +6559,6 @@ document.addEventListener("click", async e => {
     }
     return;
   }
-  if (a === "setdurpreset") {
-    const minVal = Number(d.min);
-    const maxVal = Number(d.max);
-    if ($("#o_min")) $("#o_min").value = minVal;
-    if ($("#o_maxlen")) $("#o_maxlen").value = maxVal;
-    document.querySelectorAll(".dur-preset-btn").forEach(btn => {
-      const isThis = Number(btn.getAttribute("data-min")) === minVal && Number(btn.getAttribute("data-max")) === maxVal;
-      btn.classList.toggle("on", isThis);
-      btn.style.background = isThis ? "rgba(132, 184, 18,0.14)" : "";
-      btn.style.borderColor = isThis ? "var(--brand)" : "";
-      btn.style.color = isThis ? "var(--brand)" : "";
-      btn.style.fontWeight = isThis ? "800" : "500";
-    });
-    toast(`Duration set: ${minVal}s to ${maxVal}s (AI prioritizes complete thoughts in 60–90s sweet spot)`, "ok");
-    return;
-  }
   if (a === "switchstagemode") {
     const mode = d.mode;
     const v = $("#editorVideo");
@@ -6785,6 +7076,20 @@ document.addEventListener("click", async e => {
     }
     return;
   }
+  if (a === "clearunused") {
+    if (!await ask("Delete unused files?", "Uploads, clips and exports that no project in your library uses will be permanently deleted from disk. Everything in your library is kept.", "Delete", true)) return;
+    b.disabled = true;
+    try {
+      const r = await send("/api/storage/unused/clear");
+      toast(`Freed ${fmtBytes(r.freed_bytes)} (${r.removed} removed${r.skipped ? `, ${r.skipped} recent skipped` : ""}).`, "info");
+    } catch (err) {
+      toast(`Could not delete unused files: ${err.message}`, "bad");
+    } finally {
+      b.disabled = false;
+      refreshTempSize();
+    }
+    return;
+  }
   if (a === "clearproviderkey") {
     const pid = b.dataset.provider || "gemini";
     b.disabled = true;
@@ -6852,6 +7157,7 @@ document.addEventListener("click", async e => {
       const processing_mode = $("#set_ai_mode")?.value || "maximum_quality";
       const routing_mode = $("#set_ai_routing")?.value || "auto";
       const model_routing = $("#set_ai_model_routing")?.value || "per_task";
+      const video_analysis = ($("#set_ai_video_analysis")?.value || "on") === "on";
       const cloud_providers = {};
       document.querySelectorAll(".cloud-provider-card[data-provider]").forEach(card => {
         const pid = card.dataset.provider;
@@ -6863,7 +7169,7 @@ document.addEventListener("click", async e => {
         };
       });
       toast("Saving AI & Free API settings and verifying active engine...", "loading", "AI Engine");
-      const saved = await send("/api/ai/save", { model_assignments, base_url, processing_mode, routing_mode, model_routing, cloud_providers });
+      const saved = await send("/api/ai/save", { model_assignments, base_url, processing_mode, routing_mode, model_routing, video_analysis, cloud_providers });
       settingsSaved = true;
       await tick();
       if (S.view === "settings" && S.stab === "ai") drawSettings();
@@ -6881,51 +7187,6 @@ document.addEventListener("click", async e => {
         "bad",
         "AI Engine"
       );
-    } finally {
-      b.disabled = false;
-    }
-    return;
-  }
-  if (a === "ytresearch") {
-    const url = DRAFT.link?.url || $("#url")?.value?.trim() || "";
-    const out = $("#ytResearchBox");
-    if (!url || !out) return;
-    b.disabled = true;
-    out.innerHTML = `<div class="hint" style="margin-top:8px">Researching YouTube video &amp; captions with AI Decision Engine...</div>`;
-    try {
-      const res = await send("/api/ai/youtube-research", {
-        youtube_url: url,
-        min_duration: Number($("#o_min")?.value || 30),
-        max_duration: Number($("#o_maxlen")?.value || 90),
-        top_k: Number($("#o_max")?.value || 5)
-      });
-      const clips = res.clips || [];
-      const dec = res.decision || {};
-      const srcBadge = res.sources?.length ? res.sources.join(", ") : (dec.provider || "heuristic");
-      if (!clips.length) {
-        out.innerHTML = `<div class="hint" style="margin-top:8px">${esc(res.warning || "No viral clip candidates returned yet. Click Make clips to transcribe the full audio.")}</div>`;
-      } else {
-        out.innerHTML = `
-          <div style="margin-top:10px;padding:12px;background:#141715;border:1px solid rgba(132, 184, 18,0.3);border-radius:10px">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-              <b style="font-size:13px;color:var(--strong-text)">🔍 AI Viral Research (${clips.length} ideas · via ${esc(srcBadge)})</b>
-              <span style="font-size:11.5px;color:var(--soft-text)">${esc(dec.reason || "")}</span>
-            </div>
-            <div style="display:grid;gap:8px">
-              ${clips.map(c => `
-                <div style="padding:8px 10px;background:#0D100E;border-radius:8px;border:1px solid rgba(255,255,255,0.08)">
-                  <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
-                    <b style="font-size:12.5px;color:var(--brand-text)">${esc(c.title || "CLIP IDEA")}</b>
-                    <span class="pill ok" style="font-size:11px">${c.virality_score || 80}/100 · ${fmtLen(c.start || 0)}–${fmtLen(c.end || 0)}</span>
-                  </div>
-                  ${c.hook ? `<div style="font-size:12px;color:var(--strong-text);margin-top:3px">"${esc(c.hook)}"</div>` : ""}
-                  ${c.reason ? `<div style="font-size:11.5px;color:var(--soft-text);margin-top:2px">${esc(c.reason)}</div>` : ""}
-                </div>`).join("")}
-            </div>
-          </div>`;
-      }
-    } catch (err) {
-      out.innerHTML = `<div class="hint" style="margin-top:8px;color:#ff8b8b">Research failed: ${esc(err.message)}</div>`;
     } finally {
       b.disabled = false;
     }
@@ -7189,11 +7450,19 @@ document.addEventListener("submit", async e => {
       fetchSourceForCustomEditing();
       return;
     }
-    const btn = $("#goBtn");
+    if (DRAFT.pickMode !== "ai") { runViralScan(); return; }
+    submitClipJob($("#goBtn"), false);
+  }
+});
+
+async function submitClipJob(btn, onlySelected) {
     btn.disabled = true;
     try {
       const fd = new FormData();
-      if (DRAFT.file) {
+      if (scanReady()) {
+        fd.append("scan_id", DRAFT.scan.id);
+        if (onlySelected) fd.append("selected_clips", JSON.stringify(DRAFT.scanSel));
+      } else if (DRAFT.file) {
         fd.append("file", DRAFT.file);
       } else if (DRAFT.link) {
         fd.append("youtube_url", DRAFT.link.url);
@@ -7262,7 +7531,11 @@ document.addEventListener("submit", async e => {
       DRAFT.file = null;
       DRAFT.sourceProject = null;
       DRAFT.fetchError = "";
+      DRAFT.scan = null;
+      DRAFT.scanSel = [];
+      DRAFT.hints = "";
       if ($("#url")) $("#url").value = "";
+      if ($("#clipHints")) $("#clipHints").value = "";
       drawAtt();
       updateSourceActions();
       go("library");
@@ -7272,8 +7545,7 @@ document.addEventListener("submit", async e => {
     } finally {
       btn.disabled = false;
     }
-  }
-});
+}
 
 // Handle source tabs (YouTube vs Upload)
 document.addEventListener("click", e => {
@@ -7389,6 +7661,7 @@ $("#file")?.addEventListener("change", e => {
 });
 
 document.addEventListener("input", e => {
+  if (e.target?.id === "clipHints") DRAFT.hints = e.target.value;
   if (e.target?.id !== "url") return;
   DRAFT.sourceProject = null;
   DRAFT.fetchError = "";

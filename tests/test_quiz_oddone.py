@@ -28,7 +28,7 @@ def test_narration_and_frames():
     lines = narration_lines(quiz, normalize_settings({}))
     assert "Row" in lines["a0"]
     c = QuizComposer(quiz, {"voice": {"enabled": False}}, size=(270, 480))
-    seg = c.timeline["segments"][1]
+    seg = next(s for s in c.timeline["segments"] if s["kind"] == "question")
     before = c.render_frame(seg["phases"]["countdown"][0] + 1)
     after = c.render_frame(seg["phases"]["reveal"][0] + 0.8)
     assert before.size == (270, 480) and before.tobytes() != after.tobytes()

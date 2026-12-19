@@ -8,7 +8,6 @@ import app as app_module
 @pytest.mark.parametrize("name", [
     "remake_clip",
     "apply_timeline_edits",
-    "trim_clip",
     "reburn_clip_subtitles",
     "extract_custom_clip",
 ])

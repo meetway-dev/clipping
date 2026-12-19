@@ -1,9 +1,16 @@
+import math
 import re
+import subprocess
+import uuid
 from typing import List, Dict, Any, Optional
 import yake
 
 from .ai_engine import AIEngineError, MultiModelAIEngine
 from .sentence_aligner import SemanticSentenceAligner
+from .config import FFMPEG_PATH, TEMP_DIR
+
+VISION_STRETCH_SECONDS = 2400.0
+VISION_MAX_STRETCHES = 6
 
 class ViralDetector:
     """
@@ -39,6 +46,7 @@ class ViralDetector:
     def __init__(self, ai_engine: Optional[MultiModelAIEngine] = None):
         self.ai_engine = ai_engine or MultiModelAIEngine.get_instance()
         self._last_ai_provenance: Dict[str, Any] = {}
+        self._visual_cache: Dict[str, List[Dict[str, Any]]] = {}
         self.kw_extractor = yake.KeywordExtractor(
             lan="en",
             n=3,
@@ -46,10 +54,6 @@ class ViralDetector:
             top=6,
             features=None
         )
-
-    def check_ollama_alive(self) -> bool:
-        """Check Ollama connectivity through the centralized model registry."""
-        return bool(self.ai_engine.get_status(refresh=True).get("connected"))
 
     def is_anchor_starter(self, sentence: Dict[str, Any]) -> bool:
         """Determines if a sentence is a clean, self-contained conversational anchor starter."""
@@ -88,7 +92,10 @@ class ViralDetector:
         top_k: int = 5,
         clip_mode: str = "highlights",
         progress_cb: Optional[Any] = None,
-        processing_mode: Optional[str] = None
+        processing_mode: Optional[str] = None,
+        replay_heatmap: Optional[List[Dict[str, Any]]] = None,
+        video_path: Optional[str] = None,
+        brief: str = ""
     ) -> List[Dict[str, Any]]:
         """
         Discovers complete narrative viral segments.
@@ -114,6 +121,7 @@ class ViralDetector:
             try:
                 if progress_cb:
                     progress_cb("Checking active AI engine (Free API / Offline Ollama) before story analysis...", 32.5)
+                visual_moments = self.find_visual_moments(video_path, sentences[-1]["end"], progress_cb)
                 llm_clips = self._detect_with_llm(
                     sentences,
                     min_seconds,
@@ -121,6 +129,9 @@ class ViralDetector:
                     top_k,
                     processing_mode=processing_mode,
                     progress_cb=progress_cb,
+                    replay_heatmap=replay_heatmap,
+                    visual_moments=visual_moments,
+                    brief=brief,
                 )
                 if llm_clips:
                     if progress_cb:
@@ -133,7 +144,7 @@ class ViralDetector:
                         if len(llm_clips) >= top_k:
                             if progress_cb:
                                 progress_cb(f"Finalized {top_k} complete viral clips from AI story arcs...", 41.0)
-                            return llm_clips[:top_k]
+                            return self._lead_with_question(sentences, llm_clips[:top_k], max_seconds)
                         initial_clips = llm_clips
                 else:
                     ai_fallback_reason = "The assigned model returned no valid clips."
@@ -174,9 +185,97 @@ class ViralDetector:
                 clip.setdefault("model_provenance", heuristic_provenance)
 
         res = self._finalize_clip_edges(sentences, res)
+        if clip_mode == "highlights":
+            res = self._lead_with_question(sentences, res, max_seconds)
         if progress_cb:
             progress_cb(f"Finalized {len(res)} complete high-retention viral clips...", 41.0)
         return res
+
+    QUESTION_GAP_SECONDS = 4.0
+    QUESTION_CORE_SECONDS = 7.0
+    QUESTION_AUX = {"do", "does", "did", "can", "could", "would", "will", "are", "were", "have", "is", "was", "should"}
+    QUESTION_OPENERS = {"what", "why", "how", "who", "where", "when", "which"} | QUESTION_AUX
+    QUESTION_FILLER = {"so", "and", "but", "um", "uh", "like", "okay", "ok", "well", "now", "right", "yeah", "anyway"}
+
+    @classmethod
+    def _is_question(cls, text: str) -> bool:
+        text = text.strip()
+        tokens = [re.sub(r"[^\w']", "", t).lower() for t in text.split()[:2]]
+        return text.endswith("?") or (len(tokens) == 2 and (
+            (tokens[0] in cls.QUESTION_AUX and tokens[1] == "you") or tokens == ["tell", "me"]
+        ))
+
+    @classmethod
+    def _question_core_start(cls, sentence: Dict[str, Any]) -> tuple:
+        words = [w for w in (sentence.get("words") or []) if "start" in w and "end" in w]
+        start = float(sentence["start"])
+        if not words or float(sentence["end"]) - start <= cls.QUESTION_CORE_SECONDS:
+            return start, sentence["text"].strip()
+        end = float(words[-1]["end"])
+        norm = [re.sub(r"[^\w']", "", str(w["word"])).lower() for w in words]
+        bounds = [
+            i for i in range(1, len(words) - 2)
+            if str(words[i - 1]["word"]).strip().endswith((",", ";", ":", "-", "—", "."))
+            or norm[i] in cls.QUESTION_OPENERS
+        ]
+        fitting = [i for i in bounds if end - float(words[i]["start"]) <= cls.QUESTION_CORE_SECONDS]
+        idx = fitting[0] if fitting else (bounds[-1] if bounds else 0)
+        while idx < len(words) - 3 and norm[idx] in cls.QUESTION_FILLER:
+            idx += 1
+        text = " ".join(str(w["word"]).strip() for w in words[idx:])
+        return float(words[idx]["start"]), text[:1].upper() + text[1:]
+
+    @classmethod
+    def _lead_with_question(
+        cls,
+        sentences: List[Dict[str, Any]],
+        clips: List[Dict[str, Any]],
+        max_seconds: float,
+    ) -> List[Dict[str, Any]]:
+        """Pulls a clip that opens on an answer back to the question that prompted it."""
+        led = []
+        for clip in clips:
+            try:
+                clip_start, clip_end = float(clip["start"]), float(clip["end"])
+            except (KeyError, TypeError, ValueError):
+                led.append(clip)
+                continue
+            first = next(
+                (i for i, s in enumerate(sentences) if (float(s["start"]) + float(s["end"])) / 2.0 >= clip_start),
+                None,
+            )
+            if not first or cls._is_question(sentences[first]["text"]):
+                led.append(clip)
+                continue
+            question = sentences[first - 1]
+            if float(sentences[first]["start"]) - float(question["end"]) > cls.QUESTION_GAP_SECONDS \
+                    or not cls._is_question(question["text"]):
+                led.append(clip)
+                continue
+            q_idx = first - 1
+            if len(question["text"].split()) < 4 and q_idx >= 1:
+                setup = sentences[q_idx - 1]
+                if float(question["start"]) - float(setup["end"]) <= 1.5 \
+                        and float(question["end"]) - float(setup["start"]) <= cls.QUESTION_CORE_SECONDS:
+                    q_idx -= 1
+                    question = {**question, "start": setup["start"], "text": f"{setup['text']} {question['text']}", "words": []}
+            core_start, core_text = cls._question_core_start(question)
+            floor = float(sentences[q_idx - 1]["end"]) if q_idx >= 1 else 0.0
+            if core_start > float(question["start"]):
+                floor = core_start
+            start = round(max(floor, core_start - 0.15, 0.0), 2)
+            if start >= clip_start or clip_end - start > max_seconds + 10.0:
+                led.append(clip)
+                continue
+            transcript = str(clip.get("full_transcript") or "").strip()
+            led.append({
+                **clip,
+                "start": start,
+                "duration": round(clip_end - start, 2),
+                "lead_question": core_text,
+                "full_transcript": f"{core_text} {transcript}".strip(),
+            })
+        return led
 
     def _extract_topic_headline(self, full_text: str, fallback_hook: str) -> str:
         """
@@ -472,7 +571,6 @@ class ViralDetector:
                     })
 
         for i in range(n):
-            start_sentence = sentences[i]
             
             # Anchor enforcement: find clean topic premise
             actual_start_idx = i
@@ -810,6 +908,112 @@ class ViralDetector:
 
         return parted_clips[:top_k]
 
+    def find_visual_moments(
+        self,
+        video_path: Optional[str],
+        duration: float,
+        progress_cb: Optional[Any] = None,
+    ) -> List[Dict[str, Any]]:
+        if not video_path or duration < 60 or not self.ai_engine.video_analysis_available():
+            return []
+        if video_path in self._visual_cache:
+            return self._visual_cache[video_path]
+        moments: List[Dict[str, Any]] = []
+        stretches = self._vision_stretches(duration)
+        for number, (start, end) in enumerate(stretches, 1):
+            if progress_cb:
+                progress_cb(f"Gemini is watching part {number}/{len(stretches)} of the video for on-camera moments...", 32.2)
+            proxy = TEMP_DIR / f"vision_{uuid.uuid4().hex}.mp4"
+            try:
+                self._vision_proxy(video_path, start, end, str(proxy))
+                parsed, _ = self.ai_engine.analyze_video_json(str(proxy), self._vision_prompt(end - start))
+                moments.extend(self._parse_visual_moments(parsed, start, end))
+            except AIEngineError as exc:
+                if progress_cb:
+                    progress_cb(f"Video analysis skipped: {exc}", 32.4)
+                break
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                print(f"[ViralDetector] Vision proxy failed: {exc}")
+                break
+            finally:
+                proxy.unlink(missing_ok=True)
+        self._visual_cache[video_path] = moments
+        if progress_cb and moments:
+            progress_cb(f"Gemini found {len(moments)} on-camera moments to weigh in.", 32.5)
+        return moments
+
+    @staticmethod
+    def _vision_stretches(duration: float) -> List[tuple]:
+        count = max(1, math.ceil(duration / VISION_STRETCH_SECONDS))
+        size = duration / count
+        spans = [(round(i * size, 3), round((i + 1) * size, 3)) for i in range(count)]
+        if count <= VISION_MAX_STRETCHES:
+            return spans
+        # shortcut: past 4 hours only 6 evenly spread stretches are watched, raise VISION_MAX_STRETCHES for full coverage.
+        step = (count - 1) / (VISION_MAX_STRETCHES - 1)
+        return [spans[round(i * step)] for i in range(VISION_MAX_STRETCHES)]
+
+    @staticmethod
+    def _vision_proxy(video_path: str, start: float, end: float, out_path: str) -> None:
+        base = [FFMPEG_PATH, "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(video_path),
+                "-vf", "scale=-2:360,fps=1", "-c:v", "libx264", "-preset", "veryfast", "-crf", "30"]
+        result = None
+        for audio in (["-c:a", "aac", "-b:a", "48k", "-ac", "1"], ["-an"]):
+            result = subprocess.run(base + audio + [out_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True, timeout=1800)
+            if result.returncode == 0:
+                return
+        raise RuntimeError((result.stderr or "")[-400:] if result else "FFmpeg did not run.")
+
+    @staticmethod
+    def _vision_prompt(seconds: float) -> str:
+        count = max(5, int(seconds // 180))
+        return (
+            f"You are a senior short-form video editor. Watch AND listen to this {seconds:.0f}-second video. "
+            f"Find up to {count} moments that would stop a scroll as a standalone TikTok, Reel or Short because of "
+            "what is SEEN or HEARD, not only what is said: big reactions, laughter, shouting, an emotional shift, a "
+            "demonstration, a visual reveal, a dramatic gesture, on-screen text or graphics, physical comedy or a "
+            "surprising sound.\n"
+            "Rules:\n"
+            "1. start and end are seconds from the start of THIS video. Each moment lasts 10 to 60 seconds and opens "
+            "a few seconds before the peak.\n"
+            "2. score is 0 to 100. Reserve 70+ for moments whose first 2 seconds would stop a cold viewer.\n"
+            "3. Skip intros, outros, ads and static talking with nothing happening on screen or in the audio.\n"
+            "4. reason names what happens, in under 15 words.\n"
+            'Return JSON only: {"moments":[{"start":12.0,"end":40.0,"score":85,"reason":"Guest bursts out laughing at the price"}]}'
+        )
+
+    @staticmethod
+    def _parse_visual_moments(parsed: Any, offset: float, limit: float) -> List[Dict[str, Any]]:
+        def seconds(value: Any) -> float:
+            if isinstance(value, str) and ":" in value:
+                total = 0.0
+                for part in value.strip().split(":"):
+                    total = total * 60 + float(part)
+                return total
+            return float(value)
+
+        entries = parsed.get("moments", []) if isinstance(parsed, dict) else parsed
+        moments = []
+        for item in entries if isinstance(entries, list) else []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                start = offset + seconds(item["start"])
+                end = min(limit, offset + seconds(item["end"]))
+                score = float(item.get("score", 0))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if end <= start or score <= 0:
+                continue
+            moments.append({
+                "start": round(start, 2),
+                "end": round(end, 2),
+                "value": min(1.0, score / 100.0),
+                "reason": str(item.get("reason", "") or "").strip()[:160],
+            })
+        return moments
+
     def _detect_with_llm(
         self,
         sentences: List[Dict[str, Any]],
@@ -818,6 +1022,9 @@ class ViralDetector:
         top_k: int,
         processing_mode: Optional[str] = None,
         progress_cb: Optional[Any] = None,
+        replay_heatmap: Optional[List[Dict[str, Any]]] = None,
+        visual_moments: Optional[List[Dict[str, Any]]] = None,
+        brief: str = "",
     ) -> List[Dict[str, Any]]:
         """Generate candidates through the centralized, mode-aware AI service."""
         result = self.ai_engine.select_clip_candidates(
@@ -827,6 +1034,9 @@ class ViralDetector:
             top_k=top_k,
             processing_mode=processing_mode,
             progress_cb=progress_cb,
+            replay_heatmap=replay_heatmap,
+            visual_moments=visual_moments,
+            brief=brief,
         )
         self._last_ai_provenance = result["provenance"]
         clips = result["candidates"]

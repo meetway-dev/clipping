@@ -1,5 +1,8 @@
 import functools
 import json
+import os
+import re
+import zlib
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +15,8 @@ KOKORO_VOICES = KOKORO_DIR / "voices-v1.0.bin"
 KOKORO_DEFAULT = "af_bella"
 KOKORO_LANGS = {"a": ("en-us", "American English"), "b": ("en-gb", "British English"), "e": ("es", "Spanish"), "f": ("fr-fr", "French"),
                 "h": ("hi", "Hindi"), "i": ("it", "Italian"), "j": ("ja", "Japanese"), "p": ("pt-br", "Portuguese"), "z": ("cmn", "Chinese")}
+KOKORO_BLEND = {"af_bella": ("af_heart", 0.2), "af_nicole": ("af_heart", 0.2), "am_michael": ("am_fenrir", 0.2)}
+KOKORO_TONE = {"hook": 1.07, "intro": 1.03, "q": 0.96, "a": 1.05, "e": 1.0, "outro": 1.03}
 
 
 def _run(payload: Dict[str, Any], timeout: float) -> Dict[str, Any]:
@@ -62,10 +67,15 @@ def _kokoro():
     if not (KOKORO_MODEL.exists() and KOKORO_VOICES.exists()):
         return None
     try:
+        import onnxruntime as rt
         from kokoro_onnx import Kokoro
+        from kokoro_onnx.session import resolve_providers
     except ImportError:
         return None
-    return Kokoro(str(KOKORO_MODEL), str(KOKORO_VOICES))
+    opts = rt.SessionOptions()
+    # all logical cores (E-cores and hyperthreads included) run ~2x slower than 4 threads on hybrid laptop CPUs
+    opts.intra_op_num_threads = min(4, os.cpu_count() or 4)
+    return Kokoro.from_session(rt.InferenceSession(str(KOKORO_MODEL), opts, providers=resolve_providers()), str(KOKORO_VOICES))
 
 
 def kokoro_voice_info(vid: str) -> Dict[str, str]:
@@ -85,9 +95,17 @@ def _speak_kokoro(kokoro, payload: Dict[str, Any]) -> None:
     lang = KOKORO_LANGS.get(vid[:1], ("en-us", ""))[0]
     speed = min(2.0, max(0.5, float(payload.get("rate") or 1.0)))
     volume = float(payload.get("volume") if payload.get("volume") is not None else 1.0)
+    style = kokoro.get_voice_style(vid)
+    partner, share = KOKORO_BLEND.get(vid, ("", 0))
+    if partner in kokoro.get_voices():
+        style = (1 - share) * style + share * kokoro.get_voice_style(partner)
     for item in payload.get("items") or []:
-        samples, sr = kokoro.create(item["text"], voice=vid, speed=speed, lang=lang)
-        samples = np.asarray(samples, dtype=np.float32) * volume
+        jitter = 1 + ((zlib.crc32(item["text"].encode("utf-8")) % 9) - 4) / 200
+        pace = min(2.0, max(0.5, speed * KOKORO_TONE.get(re.sub(r"\d+", "", str(item.get("id") or "")), 1.0) * jitter))
+        samples, sr = kokoro.create(item["text"], voice=style, speed=pace, lang=lang, sentence_pause=0.34, clause_pause=0.14)
+        samples = np.asarray(samples, dtype=np.float32)
+        peak = float(np.abs(samples).max()) if len(samples) else 0.0
+        samples = samples * (0.89 / peak if peak > 1e-4 else 1.0) * volume
         fade = min(len(samples) // 2, int(sr * 0.01))
         if fade:
             ramp = np.linspace(0, 1, fade, dtype=np.float32)

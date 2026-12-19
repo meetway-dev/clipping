@@ -1,4 +1,5 @@
 import logging
+import math
 import re
 import unicodedata
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -19,7 +20,17 @@ OPTION_RE = re.compile(r"^\s*[\(\[]?([A-Fa-f])\s*[\.\)\]:\-–]\s*(.+)$")
 INLINE_OPT_RE = re.compile(r"(?:^|\s{1,})[\(\[]?([A-F])\s*[\.\)\]]\s*")
 ANSWER_RE = re.compile(r"^\s*(?:correct\s*answer|right\s*answer|correct\s*option|answer\s*key|answer|ans|correct|key)\s*[:\-–=]\s*(.+)$", re.I)
 EXPLANATION_RE = re.compile(r"^\s*(?:explanation|explain|reason|why|note|fact)\s*[:\-–]\s*(.*)$", re.I)
+SECTION_RE = re.compile(r"^\s*[#*_\-–=\s]*(?:(?:quiz|round|part|section|set|level|stage|chapter)\s*(?:#|no\.?)?\s*(?:\d{1,3}|(?-i:[A-Z])|(?-i:[IVX]{1,4}))\b|(?:bonus|final|lightning|speed|tiebreak(?:er)?)\s+round\b)[^?]{0,60}$", re.I)
 DIFFICULTY_RE = re.compile(r"^\s*(?:difficulty|level)\s*[:\-–]\s*(.+)$", re.I)
+COPY_KEYS = {
+    "intro title": "intro_title", "intro subtitle": "intro_subtitle", "intro subtext": "intro_subtitle", "intro text": "intro_subtitle",
+    "outro title": "outro_title", "outro subtitle": "outro_subtitle", "outro message": "outro_subtitle", "outro text": "outro_subtitle",
+    "outro cta": "outro_cta", "outro call to action": "outro_cta", "call to action": "outro_cta",
+    "thumbnail headline": "thumbnail.headline", "thumbnail title": "thumbnail.headline", "thumbnail text": "thumbnail.headline",
+    "thumbnail primary text": "thumbnail.headline", "thumbnail subline": "thumbnail.subline", "thumbnail subtext": "thumbnail.subline",
+    "thumbnail secondary text": "thumbnail.subline", "thumbnail badge": "thumbnail.badge",
+}
+COPY_RE = re.compile(r"^\s*(" + "|".join(sorted((k.replace(" ", r"\s*") for k in COPY_KEYS), key=len, reverse=True)) + r")\s*[:\-–]\s*(.+)$", re.I)
 CORRECT_MARK_RE = re.compile(r"\s*(?:\(correct\)|\[correct\]|✓|✔|✅|\*)\s*$", re.I)
 
 SYSTEM_PROMPT = (
@@ -81,6 +92,8 @@ def _classify(line: str) -> Tuple[str, Any]:
         m = rx.match(line)
         if m:
             return kind, m.group(1).strip()
+    if SECTION_RE.match(line):
+        return "section", line.strip()
     m = HEADER_RE.match(line)
     if m:
         return "header", m.group(2).strip()
@@ -100,6 +113,19 @@ def _new_block() -> Dict[str, Any]:
     return {"question": [], "options": [], "answer": None, "explanation": [], "difficulty": "", "marked": None, "lines": []}
 
 
+def extract_copy(text: str) -> Tuple[str, Dict[str, str]]:
+    copy: Dict[str, str] = {}
+    kept = []
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        m = COPY_RE.match(line)
+        if not m:
+            kept.append(line)
+            continue
+        key = COPY_KEYS[re.sub(r"\s+", " ", m.group(1).strip().lower())]
+        copy.setdefault(key, _clean(m.group(2))[:120])
+    return "\n".join(kept), {k: v for k, v in copy.items() if v}
+
+
 def _tokenize(text: str) -> Tuple[str, List[Dict[str, Any]]]:
     title = ""
     blocks: List[Dict[str, Any]] = []
@@ -108,8 +134,11 @@ def _tokenize(text: str) -> Tuple[str, List[Dict[str, Any]]]:
     prev_blank = False
 
     def flush():
-        nonlocal cur
-        if cur and (cur["question"] or cur["options"]):
+        nonlocal cur, title
+        if cur and cur.get("section") and not cur["options"] and cur["answer"] is None:
+            if not title and not blocks:
+                title = cur["question"][0]
+        elif cur and (cur["question"] or cur["options"]):
             blocks.append(cur)
         cur = None
 
@@ -118,6 +147,15 @@ def _tokenize(text: str) -> Tuple[str, List[Dict[str, Any]]]:
         if kind == "blank":
             prev_blank = True
             continue
+        if kind == "section":
+            flush()
+            cur = _new_block()
+            cur.update(headed=False, section=True, question=[value], lines=[raw])
+            state = "question"
+            prev_blank = False
+            continue
+        if kind == "text" and cur is not None and cur.get("section") and not cur["options"]:
+            cur.update(section=False, question=[], lines=[])
         if kind == "title" and not blocks and not (cur and cur["options"]):
             title = title or value
             prev_blank = False
@@ -180,7 +218,25 @@ def resolve_answer(raw: Any, options: List[Dict[str, str]]) -> Optional[str]:
     return hits[0] if len(hits) == 1 else None
 
 
+TRUE_FALSE = {"true": "A", "t": "A", "false": "B", "f": "B"}
+
+
+def _short_form(block: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if block["options"] or not block["answer"] or not block["question"]:
+        return None
+    answer = _clean(block["answer"])
+    q = {"question": _clean(" ".join(block["question"])), "explanation": _clean(" ".join(block["explanation"])),
+         "difficulty": _clean(block["difficulty"]).lower(), "sourceAnswer": answer, "parsedBy": "rules"}
+    tf = TRUE_FALSE.get(answer.casefold().rstrip(". "))
+    if tf:
+        return {**q, "options": [{"id": "A", "text": "True"}, {"id": "B", "text": "False"}], "correctAnswer": tf}
+    return {**q, "type": "open", "answer": answer, "options": [], "correctAnswer": None}
+
+
 def _block_to_question(block: Dict[str, Any]) -> Dict[str, Any]:
+    short = _short_form(block)
+    if short:
+        return short
     options = [{"id": letter, "text": _clean(text)} for letter, text in block["options"][:MAX_OPTIONS]]
     answer = resolve_answer(block["answer"], options) if block["answer"] else block["marked"]
     q = {
@@ -198,7 +254,7 @@ def _block_to_question(block: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _needs_llm(block: Dict[str, Any]) -> bool:
-    return len(block["options"]) < 2 or not block["question"]
+    return (len(block["options"]) < 2 and _short_form(block) is None) or not block["question"]
 
 
 def _answer_evident(block_text: str, letter: str, text: str) -> bool:
@@ -283,6 +339,17 @@ def validate_quiz(quiz: Dict[str, Any]) -> Dict[str, Any]:
         q["difficulty"] = diff if diff in DIFFICULTIES else ""
         issues: List[str] = []
         status = "valid"
+        if q.get("type") == "open":
+            q["answer"] = _clean(q.get("answer"))[:120]
+            q["options"], q["correctAnswer"] = [], None
+            if not q["question"]:
+                issues.append("Question text is missing.")
+            if not q["answer"]:
+                issues.append("Type the answer.")
+            q["issues"] = issues
+            q["validationStatus"] = "invalid" if issues else "valid"
+            questions.append(q)
+            continue
         if "grid" in q:
             q["grid"] = clean_grid(q["grid"])
             q["options"], q["correctAnswer"] = [], None
@@ -334,6 +401,15 @@ def validate_quiz(quiz: Dict[str, Any]) -> Dict[str, Any]:
             seen[key] = q["id"]
         if q.get("parsedBy") == "llm" and status == "valid":
             issues.append("Read by the local AI. Check the wording.")
+        fc = q.get("factCheck")
+        if isinstance(fc, dict) and (fc.get("answer") != q["correctAnswer"] or fc.get("question") != q["question"]):
+            q.pop("factCheck")
+        elif isinstance(fc, dict) and fc.get("status") == "disagree":
+            ai = next((o["text"] for o in q["options"] if o["id"] == fc.get("aiAnswer")), "")
+            note = f" {fc['note']}" if fc.get("note") else ""
+            issues.append(f"AI fact-check picked {fc.get('aiAnswer')}{f' ({ai})' if ai else ''}, not {q['correctAnswer']}. Double-check it.{note}")
+        elif isinstance(fc, dict) and fc.get("status") == "unsure" and fc.get("note"):
+            issues.append(f"AI fact-check is unsure: {fc['note']}")
         q["issues"] = issues
         q["validationStatus"] = status
         questions.append(q)
@@ -343,8 +419,17 @@ def validate_quiz(quiz: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def quiz_stats(questions: List[Dict[str, Any]]) -> Dict[str, int]:
+def answer_skew(questions: List[Dict[str, Any]]) -> str:
+    answers = [q["correctAnswer"] for q in questions if q.get("correctAnswer") and not q.get("grid")]
+    if len(answers) < 5:
+        return ""
+    top = max(set(answers), key=answers.count)
+    return top if answers.count(top) >= max(3, math.ceil(len(answers) * 0.5)) else ""
+
+
+def quiz_stats(questions: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {
+        "answer_skew": answer_skew(questions),
         "total": len(questions),
         "valid": sum(q.get("validationStatus") == "valid" for q in questions),
         "needs_attention": sum(q.get("validationStatus") != "valid" for q in questions),
@@ -359,6 +444,7 @@ def parse_quiz_text(
     progress: Optional[Callable[[int, int], None]] = None,
 ) -> Dict[str, Any]:
     text, cleanup = clean_quiz_text(str(text or ""))
+    text, copy = extract_copy(text)
     title, blocks = _tokenize(text)
     questions: List[Dict[str, Any]] = []
     notes: List[str] = []
@@ -392,6 +478,7 @@ def parse_quiz_text(
         "questions": questions,
     })
     quiz["notes"] = notes
+    quiz["copy"] = copy
     quiz["cleanup"] = cleanup
     quiz["llm_blocks"] = len(pending)
     return quiz

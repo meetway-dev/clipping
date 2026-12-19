@@ -2,6 +2,7 @@ import os
 import subprocess
 import wave
 import ctypes
+import threading
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import numpy as np
@@ -19,6 +20,28 @@ except Exception:
 
 from .config import FFMPEG_PATH, TEMP_DIR
 
+CPU_THREADS = max(4, (os.cpu_count() or 8) // 2)
+
+
+def _register_nvidia_dlls() -> None:
+    try:
+        import nvidia
+    except ImportError:
+        return
+    for root in getattr(nvidia, "__path__", []):
+        for bin_dir in Path(root).glob("*/bin"):
+            if not bin_dir.is_dir():
+                continue
+            try:
+                os.add_dll_directory(str(bin_dir))
+            except (AttributeError, OSError):
+                pass
+            if str(bin_dir) not in os.environ.get("PATH", ""):
+                os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+
+
+_register_nvidia_dlls()
+
 class AudioTranscriber:
     """
     High-performance audio extractor and speech-to-text transcriber
@@ -26,6 +49,9 @@ class AudioTranscriber:
     Uses direct FFmpeg PCM extraction + NumPy decoding for maximum stability.
     Features bulletproof hardware detection and automatic CPU fallback if CUDA libraries are missing.
     """
+
+    _shared_models: Dict[tuple, Any] = {}
+    _shared_lock = threading.Lock()
 
     def __init__(
         self,
@@ -67,32 +93,40 @@ class AudioTranscriber:
     def _get_model(self):
         """Lazy load the Whisper model with hardware auto-detection."""
         if self._model is None:
-            from faster_whisper import WhisperModel
+            key = (self.model_size, self.device, self.compute_type)
+            with AudioTranscriber._shared_lock:
+                self._model = AudioTranscriber._shared_models.get(key)
+                if self._model is None:
+                    from faster_whisper import WhisperModel
 
-            target_device = self.device
-            if target_device == "auto":
-                target_device = "cuda" if self._is_cuda_ready() else "cpu"
+                    target_device = self.device
+                    if target_device == "auto":
+                        target_device = "cuda" if self._is_cuda_ready() else "cpu"
 
-            comp_type = self.compute_type
-            if comp_type == "default":
-                comp_type = "float16" if target_device == "cuda" else "int8"
+                    comp_type = self.compute_type
+                    if comp_type == "default":
+                        comp_type = "float16" if target_device == "cuda" else "int8"
 
-            print(f"[Transcriber] Loading faster-whisper '{self.model_size}' on {target_device} ({comp_type})...")
-            try:
-                self._model = WhisperModel(
-                    self.model_size,
-                    device=target_device,
-                    compute_type=comp_type,
-                    download_root=str(TEMP_DIR / "whisper_cache")
-                )
-            except Exception as e:
-                print(f"[Transcriber Warning] Initialization on {target_device} failed ({e}). Falling back to CPU int8...")
-                self._model = WhisperModel(
-                    self.model_size,
-                    device="cpu",
-                    compute_type="int8",
-                    download_root=str(TEMP_DIR / "whisper_cache")
-                )
+                    print(f"[Transcriber] Loading faster-whisper '{self.model_size}' on {target_device} ({comp_type})...")
+                    try:
+                        self._model = WhisperModel(
+                            self.model_size,
+                            device=target_device,
+                            compute_type=comp_type,
+                            cpu_threads=CPU_THREADS,
+                            download_root=str(TEMP_DIR / "whisper_cache")
+                        )
+                    except Exception as e:
+                        print(f"[Transcriber Warning] Initialization on {target_device} failed ({e}). Falling back to CPU int8...")
+                        self._model = WhisperModel(
+                            self.model_size,
+                            device="cpu",
+                            compute_type="int8",
+                            cpu_threads=CPU_THREADS,
+                            download_root=str(TEMP_DIR / "whisper_cache")
+                        )
+                    AudioTranscriber._shared_models.clear()
+                    AudioTranscriber._shared_models[key] = self._model
         return self._model
 
     def extract_audio(self, video_path: str, output_audio_path: Optional[str] = None) -> Path:
@@ -133,7 +167,7 @@ class AudioTranscriber:
             audio_data = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
             return audio_data
 
-    def transcribe(self, video_path: str, language: Optional[str] = None) -> Dict[str, Any]:
+    def transcribe(self, video_path: str, language: Optional[str] = None, progress_cb=None) -> Dict[str, Any]:
         """
         Transcribes the video audio and returns structured segments
         with full word-level timestamps.
@@ -183,19 +217,25 @@ class AudioTranscriber:
                     "text": seg.text.strip(),
                     "words": words_data
                 })
+                if progress_cb:
+                    progress_cb(seg.end, info.duration)
 
         except RuntimeError as run_err:
             # If cublas or CUDA runtime DLL error occurs during generator evaluation
             err_msg = str(run_err).lower()
-            if "cublas" in err_msg or "cudnn" in err_msg or "cannot be loaded" in err_msg:
+            if "cublas" in err_msg or "cudnn" in err_msg or "cannot be loaded" in err_msg or "out of memory" in err_msg:
                 print(f"[Transcriber Warning] CUDA runtime exception ({run_err}). Automatically recovering on CPU (int8)...")
                 from faster_whisper import WhisperModel
                 self._model = WhisperModel(
                     self.model_size,
                     device="cpu",
                     compute_type="int8",
-                    download_root=str(TEMP_DIR / "whisper_cache")
+                    cpu_threads=CPU_THREADS,
+                            download_root=str(TEMP_DIR / "whisper_cache")
                 )
+                with AudioTranscriber._shared_lock:
+                    AudioTranscriber._shared_models.clear()
+                    AudioTranscriber._shared_models[(self.model_size, self.device, self.compute_type)] = self._model
                 segments_gen, info = self._model.transcribe(
                     audio_input,
                     language=language,
@@ -226,6 +266,8 @@ class AudioTranscriber:
                         "text": seg.text.strip(),
                         "words": words_data
                     })
+                    if progress_cb:
+                        progress_cb(seg.end, info.duration)
             else:
                 raise run_err
 

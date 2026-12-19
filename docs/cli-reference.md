@@ -45,9 +45,7 @@ pytest tests/test_cloud_ai_routing.py
 ollama list
 
 # Pull a model
-ollama run llama3.2
-ollama run qwen3.5:4b
-ollama run mistral
+ollama run qwen3.5:9b
 ollama run nomic-embed-text:latest
 
 # Start Ollama service

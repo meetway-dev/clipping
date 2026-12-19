@@ -1,8 +1,11 @@
 import hashlib
+import json
 import re
 import shutil
-import time
+import threading
+import traceback
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Callable
 from .config import TEMP_DIR, OUTPUTS_DIR, DEFAULT_CONFIG
@@ -13,10 +16,11 @@ from .subtitles import SubtitleGenerator
 from .renderer import VideoRenderer
 from .tight_cut import TightCutEngine
 from .thumbnail_designer import TikTokThumbnailDesigner
-from .docs_generator import add_session_docs_to_zip, create_clip_docs_files
+from .docs_generator import create_clip_docs_files
 from .clip_brief_agent import ClipBriefAgent
 
 MAX_TOPIC_FILENAME_LENGTH = 40
+CLIP_WORKERS = 3
 
 
 def sanitize_topic_filename(raw_topic: str) -> str:
@@ -33,6 +37,32 @@ def sanitize_topic_filename(raw_topic: str) -> str:
         prefix_length = MAX_TOPIC_FILENAME_LENGTH - len(suffix) - 1
         safe = f"{safe[:prefix_length].rstrip('_')}_{suffix}"
     return safe or "Video_Clip"
+
+
+def _clock(seconds: float) -> str:
+    seconds = int(max(0.0, seconds))
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def cached_transcribe(transcriber: Any, video_path: str, language: Optional[str] = None, progress_cb: Optional[Callable[[float, float], None]] = None) -> Dict[str, Any]:
+    """Transcribes once per file, model and language; later calls read the saved transcript."""
+    stat = Path(video_path).stat()
+    model = getattr(transcriber, "model_size", "")
+    key = f"{Path(video_path).resolve()}|{stat.st_size}|{int(stat.st_mtime)}|{language or 'auto'}|{model}"
+    cache_file = TEMP_DIR / "transcripts" / f"{hashlib.sha1(key.encode('utf-8')).hexdigest()}.json"
+    if cache_file.is_file():
+        try:
+            return json.loads(cache_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    result = transcriber.transcribe(str(video_path), language=language, progress_cb=progress_cb)
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(json.dumps(result), encoding="utf-8")
+    except OSError as exc:
+        print(f"[Pipeline] Could not cache transcript: {exc}")
+    return result
+
 
 class ClipForgePipeline:
     """
@@ -91,6 +121,8 @@ class ClipForgePipeline:
         top_caption_style: str = "editorial_glass",
         language: Optional[str] = "en",
         ai_processing_mode: Optional[str] = None,
+        selected_clips: Optional[List[Dict[str, Any]]] = None,
+        replay_heatmap: Optional[List[Dict[str, Any]]] = None,
         progress_cb: Optional[Callable[[str, float], None]] = None
     ) -> Dict[str, Any]:
         """
@@ -99,17 +131,22 @@ class ClipForgePipeline:
         layout_mode ('speaker_focus', 'split_screen', 'blur', 'center_crop'),
         TightCut dead-air removal, retention progress bar, and smart auto-ducked background music.
         """
+        progress_lock = threading.RLock()
+        progress_peak = [0.0]
+
         def update_progress(msg: str, percent: float, step: int = 1, step_name: str = "", detail: str = ""):
-            print(f"[{percent:.0f}%] [Step {step}: {step_name}] {msg}")
-            if progress_cb:
-                # Support both 2-arg callbacks (msg, percent) and 5-arg callbacks with step info
-                try:
-                    progress_cb(msg, percent, step, step_name, detail)
-                except TypeError:
+            with progress_lock:
+                percent = progress_peak[0] = max(progress_peak[0], percent)
+                print(f"[{percent:.0f}%] [Step {step}: {step_name}] {msg}")
+                if progress_cb:
+                    # Support both 2-arg callbacks (msg, percent) and 5-arg callbacks with step info
                     try:
-                        progress_cb(msg, percent)
-                    except Exception:
-                        pass
+                        progress_cb(msg, percent, step, step_name, detail)
+                    except TypeError:
+                        try:
+                            progress_cb(msg, percent)
+                        except Exception:
+                            pass
 
         video_p = Path(video_path)
         if not video_p.exists():
@@ -124,7 +161,17 @@ class ClipForgePipeline:
             detail="Whisper AI extracting audio waveforms & word timings"
         )
         transcribe_lang = None if (not language or language.lower() in ["auto", "none"]) else language
-        transcription_result = self.transcriber.transcribe(str(video_p), language=transcribe_lang)
+        def on_transcribe(done: float, total: float):
+            if total > 0:
+                update_progress(
+                    f"Transcribing speech... {_clock(done)} of {_clock(total)}",
+                    10 + 17 * min(1.0, done / total),
+                    step=1,
+                    step_name="Transcribe",
+                    detail="Whisper AI extracting audio waveforms & word timings"
+                )
+
+        transcription_result = cached_transcribe(self.transcriber, str(video_p), transcribe_lang, on_transcribe)
         segments = transcription_result["segments"]
         words = transcription_result["words"]
 
@@ -148,7 +195,7 @@ class ClipForgePipeline:
         def viral_sub_progress(sub_msg: str, sub_pct: float):
             update_progress(sub_msg, sub_pct, step=2, step_name="AI Research", detail=sub_msg)
 
-        viral_clips = self.viral_detector.find_viral_clips(
+        viral_clips = [dict(c) for c in selected_clips] if selected_clips else self.viral_detector.find_viral_clips(
             segments=segments,
             min_seconds=min_clip_seconds,
             max_seconds=max_clip_seconds,
@@ -156,6 +203,8 @@ class ClipForgePipeline:
             clip_mode=clip_mode,
             progress_cb=viral_sub_progress,
             processing_mode=ai_processing_mode,
+            replay_heatmap=replay_heatmap,
+            video_path=video_path,
         )
 
         update_progress(
@@ -166,7 +215,7 @@ class ClipForgePipeline:
             detail=f"AI verified {len(viral_clips)} complete-thought clips with 90%+ viral scores"
         )
 
-        if not viral_clips:
+        if not viral_clips and not selected_clips:
             # Last-resort extraction must still be a complete sentence, never a blind 0-to-45 second cut.
             relax_min = max(8.0, min_clip_seconds * 0.5)
             relax_max = max(max_clip_seconds, 75.0)
@@ -178,6 +227,8 @@ class ClipForgePipeline:
                 clip_mode="highlights",
                 progress_cb=viral_sub_progress,
                 processing_mode=ai_processing_mode,
+                replay_heatmap=replay_heatmap,
+                video_path=video_path,
             )
             if not viral_clips:
                 dur = min(relax_max, transcription_result["duration"])
@@ -197,7 +248,7 @@ class ClipForgePipeline:
 
         # Guarantee requested clip count if video duration permits
         total_vid_dur = float(transcription_result.get("duration", 0.0))
-        if len(viral_clips) < max_clips and total_vid_dur >= min_clip_seconds * 1.5 and segments:
+        if not selected_clips and len(viral_clips) < max_clips and total_vid_dur >= min_clip_seconds * 1.5 and segments:
             relax_min = max(15.0, min_clip_seconds * 0.75)
             relax_max = max(max_clip_seconds, 75.0)
             more_clips = self.viral_detector.find_viral_clips(
@@ -207,6 +258,8 @@ class ClipForgePipeline:
                 top_k=max_clips,
                 clip_mode="highlights",
                 processing_mode=ai_processing_mode,
+                replay_heatmap=replay_heatmap,
+                video_path=video_path,
             )
             for mc in more_clips:
                 # Add if not overlapping with existing clips
@@ -288,18 +341,19 @@ class ClipForgePipeline:
             ) if part
         )
 
-        rendered_clips = []
         total_clips = len(viral_clips)
+        clips_done = [0]
+
+        def clip_pct(frac: float) -> float:
+            return 40 + (clips_done[0] + frac) * (50 / max(1, total_clips))
 
         # Process Each Selected Clip
-        for idx, clip in enumerate(viral_clips, 1):
+        def process_clip(idx: int, clip: Dict[str, Any]) -> Dict[str, Any]:
             clip_start = clip["start"]
             clip_end = clip["end"]
             clip_duration = clip["duration"]
 
-            base_pct = 40 + (idx - 1) * (50 / total_clips)
-
-            # Filter words for this clip
+                # Filter words for this clip
             clip_words = [
                 w for w in words
                 if clip_start <= (float(w["start"]) + float(w["end"])) / 2.0 <= clip_end
@@ -314,7 +368,7 @@ class ClipForgePipeline:
             if enable_tightcut and clip_words:
                 update_progress(
                     f"Clip {idx}/{total_clips}: Tightening pacing (cutting dead air)...",
-                    base_pct,
+                    clip_pct(0.0),
                     step=3,
                     step_name="Framing & Pacing",
                     detail=f"TightCut: removing dead air silences >0.65s for clip {idx}"
@@ -359,7 +413,7 @@ class ClipForgePipeline:
 
             update_progress(
                 f"Clip {idx}/{total_clips}: Applying '{layout_mode}' layout with safe area framing...",
-                base_pct + 5,
+                clip_pct(0.1),
                 step=3,
                 step_name="Framing & Pacing",
                 detail=f"Layout: {layout_mode} | Top safe margin: {top_pad_px}px"
@@ -382,7 +436,7 @@ class ClipForgePipeline:
             # Step 4: Kinetic Subtitles + Power Keywords + Top Topic Banner
             update_progress(
                 f"Clip {idx}/{total_clips}: Generating animated captions & topic banner...",
-                base_pct + 12,
+                clip_pct(0.25),
                 step=4,
                 step_name="Subtitles",
                 detail=f"Applying '{subtitle_style}' kinetic captions & power keywords"
@@ -410,12 +464,12 @@ class ClipForgePipeline:
             top_title_source = "custom"
             top_caption_details: List[str] = []
             top_caption_analysis = ""
-            if custom_headline:
-                banner_headline = str(custom_headline).strip()
+            if custom_headline or clip.get("top_caption"):
+                banner_headline = str(custom_headline or clip["top_caption"]).strip()
             else:
                 update_progress(
                     f"Clip {idx}/{total_clips}: Analyzing full clip transcript for explanatory top caption...",
-                    base_pct + 10,
+                    clip_pct(0.2),
                     step=4,
                     step_name="Subtitles",
                     detail="AI reading full clip transcript & minor details to craft engaging explanatory top caption"
@@ -486,7 +540,7 @@ class ClipForgePipeline:
             # Step 5: Render 1080x1920 MP4 via Hardware NVENC / CPU
             update_progress(
                 f"Clip {idx}/{total_clips}: Rendering 1080x1920 MP4...",
-                base_pct + 20,
+                clip_pct(0.4),
                 step=5,
                 step_name="Render & Covers",
                 detail=f"FFmpeg NVENC/CPU encoding 1080x1920 60fps vertical output"
@@ -554,7 +608,7 @@ class ClipForgePipeline:
                 try:
                     update_progress(
                         f"Clip {idx}/{total_clips}: Designing {t_label} cover...",
-                        base_pct + 25,
+                        clip_pct(0.5),
                         step=5,
                         step_name="Render & Covers",
                         detail=f"Designing TikTok cover with {copy_source}"
@@ -640,7 +694,7 @@ class ClipForgePipeline:
                 print(f"[Clip Docs Warning] Failed to generate clip docs: {doc_err}")
                 clip_docs_paths = {}
 
-            rendered_clips.append({
+            clip_result = {
                 **clip,
                 "topic": clip.get("topic", banner_headline),
                 "title": banner_headline or clip.get("title", ""),
@@ -670,7 +724,31 @@ class ClipForgePipeline:
                 "bottom_padding": float(bottom_padding),
                 "social_kit": social_kit,
                 "words": clip_words
-            })
+            }
+            with progress_lock:
+                clips_done[0] += 1
+            return clip_result
+
+        # Clips run concurrently so AI calls, face tracking, FFmpeg encodes and covers overlap.
+        workers = max(1, min(int(self.config.get("clip_workers", CLIP_WORKERS)), total_clips or 1))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(process_clip, idx, clip) for idx, clip in enumerate(viral_clips, 1)]
+            rendered_clips = []
+            first_error: Optional[Exception] = None
+            try:
+                for idx, future in enumerate(futures, 1):
+                    try:
+                        rendered_clips.append(future.result())
+                    except Exception as exc:
+                        first_error = first_error or exc
+                        traceback.print_exc()
+                        print(f"[Pipeline] Clip {idx}/{total_clips} failed and was skipped: {exc}")
+            except BaseException:
+                for future in futures:
+                    future.cancel()
+                raise
+        if not rendered_clips and first_error:
+            raise first_error
 
         update_progress(
             "Building full video virality heatmap...",

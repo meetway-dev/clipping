@@ -1,8 +1,7 @@
-import os
 import subprocess
 from pathlib import Path
-from typing import Dict, Any, Optional, Callable
-from .config import FFMPEG_PATH, OUTPUTS_DIR, TEMP_DIR
+from typing import Optional, Callable
+from .config import FFMPEG_PATH, OUTPUTS_DIR
 from .bgm_manager import BGMManager
 from .audio_enhancer import MediaEnhancer
 from .subtitles import SubtitleGenerator
@@ -108,9 +107,7 @@ class VideoRenderer:
                 post_vf_parts.append(wm_vf)
 
         # 3. Subtitles (.ass)
-        safe_ass = None
         if ass_subtitle_path and Path(ass_subtitle_path).exists():
-            safe_ass = Path(ass_subtitle_path).resolve().as_posix()
             post_vf_parts.append(SubtitleGenerator.ass_filter(ass_subtitle_path))
 
         # 4. Progress bar

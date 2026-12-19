@@ -155,5 +155,6 @@ def test_template_art_skips_quiz_background(tmp_path, monkeypatch):
     c = C.create_creator("Art")
     t = C.save_template(c["id"], {**C.DEFAULT_SPEC, "art": {"background": "b" * 32 + ".png"}})
     quiz = {"questions": [{"question": "Q?", "options": [{"id": "A", "text": "x"}], "correctAnswer": "A"}]}
-    assert visuals.needs(quiz, {"template": "notebook"})["background"] is True
-    assert visuals.needs(quiz, {"template": t["id"]})["background"] is False
+    bg = {"ai_visuals": {"background": True}}
+    assert visuals.needs(quiz, {"template": "notebook", **bg})["background"] is True
+    assert visuals.needs(quiz, {"template": t["id"], **bg})["background"] is False

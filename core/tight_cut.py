@@ -1,7 +1,23 @@
 import subprocess
 from pathlib import Path
-from typing import List, Dict, Any, Tuple, Optional
-from .config import FFMPEG_PATH, TEMP_DIR
+from typing import List, Dict, Any, Tuple
+from .config import FFMPEG_PATH
+
+_NVENC: Dict[str, bool] = {}
+
+
+def _nvenc_available(ffmpeg_path: str) -> bool:
+    if ffmpeg_path not in _NVENC:
+        try:
+            res = subprocess.run(
+                [ffmpeg_path, "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=320x240:d=0.2",
+                 "-c:v", "h264_nvenc", "-f", "null", "-"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,
+            )
+            _NVENC[ffmpeg_path] = res.returncode == 0
+        except Exception:
+            _NVENC[ffmpeg_path] = False
+    return _NVENC[ffmpeg_path]
 
 class TightCutEngine:
     """
@@ -139,47 +155,32 @@ class TightCutEngine:
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
+        base = max(0.0, keep_intervals[0][0] - 1.0)
+        span = keep_intervals[-1][1] - base
+        seek = ["-ss", f"{base:.3f}", "-t", f"{span:.3f}", "-i", str(video_path)]
         if len(keep_intervals) == 1:
-            # Single continuous range: simple seek and cut
             s, e = keep_intervals[0]
-            dur = e - s
-            cmd = [
-                ffmpeg_path, "-y",
-                "-ss", f"{s:.3f}",
-                "-t", f"{dur:.3f}",
-                "-i", str(video_path),
-                "-c:v", "libx264", "-preset", "ultrafast",
-                "-c:a", "aac",
-                str(output_path)
-            ]
-            subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
-            return output_path
+            seek = ["-ss", f"{s:.3f}", "-t", f"{e - s:.3f}", "-i", str(video_path)]
+            mapping = ["-c:a", "aac"]
+        else:
+            filter_parts = []
+            concat_inputs = []
+            for i, (ks, ke) in enumerate(keep_intervals):
+                ks, ke = ks - base, ke - base
+                filter_parts.append(f"[0:v]trim=start={ks:.3f}:end={ke:.3f},setpts=PTS-STARTPTS[v{i}]")
+                filter_parts.append(f"[0:a:0]atrim=start={ks:.3f}:end={ke:.3f},asetpts=PTS-STARTPTS[a{i}]")
+                concat_inputs.append(f"[v{i}][a{i}]")
+            fc = ";".join(filter_parts) + ";" + "".join(concat_inputs) + f"concat=n={len(keep_intervals)}:v=1:a=1[outv][outa]"
+            mapping = ["-filter_complex", fc, "-map", "[outv]", "-map", "[outa]",
+                       "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2"]
 
-        # Multi-segment concat
-        filter_parts = []
-        concat_inputs = []
-        for i, (ks, ke) in enumerate(keep_intervals):
-            filter_parts.append(f"[0:v]trim=start={ks:.3f}:end={ke:.3f},setpts=PTS-STARTPTS[v{i}]")
-            filter_parts.append(f"[0:a:0]atrim=start={ks:.3f}:end={ke:.3f},asetpts=PTS-STARTPTS[a{i}]")
-            concat_inputs.append(f"[v{i}][a{i}]")
-
-        fc = ";".join(filter_parts) + ";" + "".join(concat_inputs) + f"concat=n={len(keep_intervals)}:v=1:a=1[outv][outa]"
-
-        cmd = [
-            ffmpeg_path, "-y",
-            "-i", str(video_path),
-            "-filter_complex", fc,
-            "-map", "[outv]", "-map", "[outa]",
-            "-c:v", "libx264", "-preset", "ultrafast",
-            "-c:a", "aac",
-            "-b:a", "192k",
-            "-ar", "44100",
-            "-ac", "2",
-            str(output_path)
-        ]
-
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if result.returncode != 0:
-            raise RuntimeError(f"TightCut render failed: {result.stderr[-300:]}")
-
-        return output_path
+        encoders = [["-c:v", "libx264", "-preset", "ultrafast"]]
+        if _nvenc_available(ffmpeg_path):
+            encoders.insert(0, ["-c:v", "h264_nvenc", "-preset", "p1", "-rc", "vbr", "-cq", "20", "-b:v", "0"])
+        result = None
+        for encoder in encoders:
+            cmd = [ffmpeg_path, "-y", *seek, *mapping, *encoder, str(output_path)]
+            result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if result.returncode == 0:
+                return output_path
+        raise RuntimeError(f"TightCut render failed: {result.stderr[-300:]}")

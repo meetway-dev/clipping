@@ -1,11 +1,10 @@
-import os
 import wave
 import subprocess
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import numpy as np
 
-from .config import BASE_DIR, STORAGE_DIR, FFMPEG_PATH
+from .config import STORAGE_DIR, FFMPEG_PATH
 
 BGM_DIR = STORAGE_DIR / "assets" / "bgm"
 

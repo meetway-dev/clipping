@@ -42,6 +42,17 @@ class SourceResolutionTests(unittest.TestCase):
         original.write_bytes(b"x")
         self.assertEqual(app_module._resolve_video_source("abcdef12-project"), original)
 
+    def test_unknown_source_does_not_fall_back_to_newest_upload(self):
+        (self.uploads / "unrelated.mp4").write_bytes(b"x")
+        with mock.patch.object(app_module.HistoryManager, "get_project_by_id", return_value=None):
+            self.assertIsNone(app_module._resolve_video_source("no-such-project-id"))
+            self.assertIsNone(app_module._resolve_video_source("a"))
+
+    def test_empty_source_uses_newest_upload(self):
+        newest = self.uploads / "latest.mp4"
+        newest.write_bytes(b"x")
+        self.assertEqual(app_module._resolve_video_source(""), newest)
+
 
 if __name__ == "__main__":
     unittest.main()
