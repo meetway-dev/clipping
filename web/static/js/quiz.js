@@ -246,6 +246,7 @@ const QZ_TYPES = [
   ["word", "Guess the word", "One word per screen on letter tiles, like A _ _ L E.", "chat", () => QZ.options?.word_templates?.[0]],
   ["odd", "Find the odd one out", "Grids of lookalike numbers or letters with one hidden odd one.", "sparkles", null],
   ["math", "Math challenge", "Sums from easy to impossible, made for you.", "sparkles", () => QZ.options?.math_templates?.[0]],
+  ["batch", "Batch production", "A list of topics in, a week of finished videos out. Each one generates, renders and gets its title, tags and thumbnail automatically.", "sparkles", null],
 ];
 
 function qzPickerHtml() {
@@ -311,6 +312,21 @@ function qzInputHtml() {
         <button class="btn primary" data-act="qz-generate" ${parsing ? "disabled" : ""}>${ic("sparkles")}${parsing ? "Generating…" : "Generate quiz"}</button>
       </div>
       <div id="qzParse">${qzParseHtml()}</div>
+    </div>`;
+  if (qzInputKind() === "batch") return `${mode}
+    <div class="qz-card qz-input">
+      <div class="qz-input-foot qz-odd">
+        <p><b>Batch production.</b> One topic per line, up to 20 videos. Each video is generated, fact-checked (AI topics), rendered with your saved defaults, and saved with its title, description, tags and thumbnail in the batch folder. One topic failing never stops the rest. For word guess, each line is a category: ${QZ_WORD_CATS.map(([v]) => v).join(", ")}.</p>
+        <select id="qzBatchType" aria-label="Batch type">
+          <option value="ai">AI topics</option><option value="math">Math challenge</option>
+          <option value="wordguess">Guess the word</option><option value="oddone">Find the odd one out</option>
+        </select>
+        <label>Questions each <input id="qzBatchCount" type="number" min="1" max="100" value="10" aria-label="Questions per quiz"></label>
+        <button class="btn primary" data-act="qz-batch-start" ${QZ.batch && ["queued", "running"].includes(QZ.batch.status) ? "disabled" : ""}>${ic("sparkles")}Start batch</button>
+        ${QZ.batch && ["queued", "running"].includes(QZ.batch.status) ? `<button class="btn" data-act="qz-batch-cancel">Cancel batch</button>` : ""}
+        <textarea id="qzBatchTopics" class="qz-raw qz-words" spellcheck="false" aria-label="Topics, one per line" placeholder="One topic per line, e.g.&#10;World capitals&#10;Human body facts&#10;Cricket trivia&#10;Space facts">${esc(QZ.batchTopics || "")}</textarea>
+      </div>
+      <div id="qzBatchBox">${qzBatchHtml()}</div>
     </div>`;
   if (qzInputKind() === "math") return `${mode}
     <div class="qz-card qz-input">
@@ -769,6 +785,62 @@ async function qzMathQuiz() {
     drawQuiz();
     toast(`${quiz.stats.total} questions ready.`, "ok", "Math challenge");
   } catch (err) { toast(err.message, "bad", "Could not make questions"); }
+}
+
+/* ---------- Batch production ---------- */
+function qzBatchHtml() {
+  const b = QZ.batch;
+  if (!b) return "";
+  const rows = (b.items || []).map(item => {
+    const detail = item.status === "done" ? esc(item.export?.path || item.folder || "")
+      : item.status === "failed" ? esc(item.error || "Failed")
+      : esc(item.stage || item.status);
+    return `<div class="qz-alert ${item.status === "done" ? "good" : item.status === "failed" ? "bad" : ""}">
+      <span><b>${item.index + 1}. ${esc(item.topic)}</b> — ${esc(item.status)}<br><small>${detail}</small></span></div>`;
+  }).join("");
+  const counts = Object.entries(b.counts || {}).map(([k, v]) => `${v} ${k}`).join(" · ");
+  return `<p><b>Batch ${esc(b.id)}</b> — ${esc(b.status)}${counts ? ` (${esc(counts)})` : ""}<br>
+    <small>Output folder: ${esc(b.output_dir || "")}</small></p>${rows}`;
+}
+
+async function qzBatchStart() {
+  const topics = $("#qzBatchTopics").value.split("\n").map(s => s.trim()).filter(Boolean);
+  QZ.batchTopics = $("#qzBatchTopics").value;
+  if (!topics.length) { toast("Add at least one topic, one per line.", "warn"); $("#qzBatchTopics").focus(); return; }
+  try {
+    QZ.batch = await send("/api/quiz/batch", {
+      type: $("#qzBatchType").value, topics, count: +$("#qzBatchCount").value || 10,
+    });
+    drawQuiz();
+    toast(`${topics.length} videos queued. They will be made one at a time.`, "ok", "Batch started");
+    qzBatchPoll();
+  } catch (err) { toast(err.message, "bad", "Could not start batch"); }
+}
+
+async function qzBatchPoll() {
+  if (QZ.batchPolling || !QZ.batch) return;
+  QZ.batchPolling = true;
+  try {
+    while (QZ.batch && ["queued", "running"].includes(QZ.batch.status)) {
+      await qzSleep(2000);
+      try { QZ.batch = await api(`/api/quiz/batch/${QZ.batch.id}`); } catch { break; }
+      const box = $("#qzBatchBox");
+      if (box) put(box, qzBatchHtml());
+    }
+    if (QZ.batch?.status === "completed") {
+      const done = QZ.batch.counts?.done || 0, failed = QZ.batch.counts?.failed || 0;
+      toast(`${done} done${failed ? `, ${failed} failed (see list)` : ""}. Files are in the batch folder.`,
+        failed ? "warn" : "ok", "Batch finished");
+      qzLoadList();
+    }
+    if (qzInputKind() === "batch") drawQuiz();
+  } finally { QZ.batchPolling = false; }
+}
+
+async function qzBatchCancel() {
+  if (!QZ.batch) return;
+  try { QZ.batch = await send(`/api/quiz/batch/${QZ.batch.id}/cancel`, {}); drawQuiz(); qzBatchPoll(); }
+  catch (err) { toast(err.message, "bad", "Could not cancel batch"); }
 }
 
 /* ---------- Step 2: Review */
@@ -2947,6 +3019,8 @@ async function quizAction(a, d, b, e) {
     case "qz-cdel": qzCreatorDelete("creator", d); return;
     case "qz-tpl-toggle": QZ.tplOpen = !QZ.tplOpen; drawQuiz(); return;
     case "qz-parse": qzParse(); return;
+    case "qz-batch-start": qzBatchStart(); return;
+    case "qz-batch-cancel": qzBatchCancel(); return;
     case "qz-oddone": qzOddOne(); return;
     case "qz-wordguess": qzWordGuess(); return;
     case "qz-math": qzMathQuiz(); return;

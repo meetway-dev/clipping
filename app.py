@@ -96,6 +96,7 @@ from core.visual_style import rgb_to_hex
 from core.quiz.hooks import ai_hook as quiz_ai_hook, batch_quiz as quiz_batch
 from core.quiz.tts import list_voices as list_quiz_voices, preview as preview_quiz_voice, voice_warning as quiz_voice_warning, warm as warm_quiz_voice
 from core.quiz import visuals as quiz_visuals
+from core.quiz.batch import BatchManager, BatchCancelled
 from core.metaphor import MetaphorRenderer, SCENES as METAPHOR_SCENES, DEFAULT_SPEC as METAPHOR_DEFAULTS, DURATION as METAPHOR_DURATION, normalize_spec as normalize_metaphor_spec, write_script as write_metaphor_script
 from core.metaphor import PALETTES as METAPHOR_PALETTES, PARTICLES as METAPHOR_PARTICLES, CAMERAS as METAPHOR_CAMERAS, FPS_OPTIONS as METAPHOR_FPS, preview_jpeg as metaphor_preview_jpeg, scene_thumb as metaphor_scene_thumb
 from core.config import METAPHOR_DIR
@@ -4637,6 +4638,157 @@ async def cancel_quiz_job(job_id: str):
     if proc is not None:
         await run_in_threadpool(kill_quiz_render, proc)
     return {"job_id": job_id, "status": "cancelled"}
+
+
+# ==== Quiz batch production
+# Topics in, finished videos + metadata packs out, one at a time. The worker
+# lives in core/quiz/batch.py; these are the real generate/check/save/render
+# steps it calls. Rendering goes through _launch_quiz_render, so the global
+# one-render-at-a-time cap still holds.
+
+def _batch_generate(item: Dict[str, Any], spec: Dict[str, Any]) -> Dict[str, Any]:
+    kind, topic, count, difficulty = spec["type"], item["topic"], spec["count"], spec["difficulty"]
+    if kind == "ai":
+        quiz = generate_quiz(topic, count=count, difficulty=difficulty, options=spec["options"],
+                             language=spec["language"], avoid=quiz_used.questions(limit=100000))
+    elif kind == "math":
+        quiz = generate_math_quiz(count, difficulty)
+        quiz["title"] = topic
+    elif kind == "wordguess":
+        category = topic.strip().lower().replace(" ", "_")
+        if category not in WORD_CATEGORIES:
+            raise ValueError(f"Unknown word category '{topic}'. Use one of: {', '.join(WORD_CATEGORIES)}")
+        quiz = generate_word_guess(count, difficulty, category)
+    else:
+        quiz = generate_odd_one_out(count, difficulty, "mixed")
+        quiz["title"] = topic
+    quiz = validate_quiz(quiz)
+    quiz["confirmed"] = True
+    return quiz
+
+
+def _batch_check(quiz: Dict[str, Any], item: Dict[str, Any], spec: Dict[str, Any]):
+    notes = []
+    checks = quiz_fact_check(quiz)
+    tally: Dict[str, int] = {}
+    for c in checks:
+        q = quiz["questions"][c["index"]] if c["index"] < len(quiz["questions"]) else None
+        if q and q.get("question") == c.get("question"):
+            q["factCheck"] = c["factCheck"]
+            tally[c["factCheck"]["status"]] = tally.get(c["factCheck"]["status"], 0) + 1
+    if tally:
+        notes.append("Fact-check: " + ", ".join(f"{tally[k]} {k}" for k in ("agree", "disagree", "unsure") if tally.get(k)))
+    marked = quiz_used.mark(quiz)
+    used_idx = [i for i, q in enumerate(marked["questions"]) if q.get("usedBefore")]
+    if used_idx:
+        swaps = quiz_replace_used(marked, quiz_used.questions(limit=100000), only=set(used_idx))
+        for swap in swaps:
+            marked["questions"][swap["index"]] = swap["replacement"]
+        notes.append(f"Replaced {len(swaps)} of {len(used_idx)} previously used questions")
+        quiz = validate_quiz(marked)
+        quiz["confirmed"] = True
+    return quiz, notes
+
+
+def _batch_save(quiz: Dict[str, Any], item: Dict[str, Any], spec: Dict[str, Any]) -> Dict[str, Any]:
+    settings = {**quiz_defaults.load(), **(spec.get("settings") or {})}
+    template = str(settings.get("template") or "")
+    if item["type"] == "math" and not template.startswith("mt_") and MATH_TEMPLATES:
+        settings["template"] = next(iter(MATH_TEMPLATES))
+    elif item["type"] == "wordguess" and not template.startswith("wg_") and WORD_TEMPLATES:
+        settings["template"] = next(iter(WORD_TEMPLATES))
+    settings["intro_title"] = settings.get("intro_title") or quiz.get("title") or item["topic"]
+    return HistoryManager.save_quiz_project({
+        "title": quiz.get("title") or item["topic"],
+        "raw_input": f"Batch production: {item['topic']}",
+        "quiz": quiz,
+        "settings": normalize_quiz_settings(settings),
+    })
+
+
+def _batch_render(project: Dict[str, Any], item: Dict[str, Any], is_cancelled, on_stage) -> Dict[str, Any]:
+    quiz_id, quiz = project["id"], project["quiz"]
+    bad = quiz_missing_answers(quiz)
+    if bad:
+        raise RuntimeError(f"Questions {', '.join(map(str, bad[:10]))} need text, 2+ options and a correct answer")
+    with QUIZ_JOBS_LOCK:
+        if any(j.get("quiz_id") == quiz_id and j["kind"] == "render" and j["status"] in ("queued", "running") for j in QUIZ_JOBS.values()):
+            raise RuntimeError("A render is already running for this quiz")
+        job_id = uuid.uuid4().hex
+        QUIZ_JOBS[job_id] = {"job_id": job_id, "kind": "render", "quiz_id": quiz_id, "preview": False, "status": "queued",
+                             "progress": 0, "stage": "Starting renderer", "question": 0,
+                             "total": len(quiz["questions"]), "created_at": time.time()}
+    _launch_quiz_render(job_id, project, False)
+    deadline = time.time() + 4 * 3600
+    while time.time() < deadline:
+        with QUIZ_JOBS_LOCK:
+            job = dict(QUIZ_JOBS.get(job_id) or {})
+        if not job:
+            raise RuntimeError("Render job was lost")
+        on_stage(job.get("stage") or "Rendering")
+        if job["status"] == "completed":
+            return job.get("result") or {}
+        if job["status"] == "failed":
+            raise RuntimeError(job.get("error") or "Render failed")
+        if job["status"] == "cancelled":
+            raise BatchCancelled()
+        if is_cancelled():
+            with QUIZ_JOBS_LOCK:
+                current = QUIZ_JOBS.get(job_id)
+                proc = current.get("_proc") if current else None
+                if current and current["status"] in ("queued", "running"):
+                    current.update({"status": "cancelled", "stage": "Cancelled"})
+            if proc is not None:
+                kill_quiz_render(proc)
+            raise BatchCancelled()
+        time.sleep(0.5)
+    raise RuntimeError("Render timed out after 4 hours")
+
+
+def _batch_metadata(quiz: Dict[str, Any], settings: Dict[str, Any], export: Dict[str, Any], item: Dict[str, Any]) -> Dict[str, Any]:
+    meta = export.get("metadata")
+    if isinstance(meta, list):
+        meta = meta[0] if meta else None
+    if isinstance(meta, dict) and meta.get("title"):
+        return meta
+    norm = normalize_quiz_settings(settings)
+    return quiz_publish.metadata(quiz, norm, build_quiz_timeline(quiz, norm))
+
+
+QUIZ_BATCHES = BatchManager(
+    {"generate": _batch_generate, "check": _batch_check, "save": _batch_save,
+     "render": _batch_render, "metadata": _batch_metadata},
+    OUTPUTS_DIR / "Quiz" / "quiz-batches",
+)
+
+
+@app.post("/api/quiz/batch", status_code=202)
+def start_quiz_batch(payload: Dict[str, Any] = Body(...)):
+    try:
+        return QUIZ_BATCHES.create(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/quiz/batches")
+def list_quiz_batches():
+    return {"batches": QUIZ_BATCHES.list()}
+
+
+@app.get("/api/quiz/batch/{batch_id}")
+def get_quiz_batch(batch_id: str):
+    batch = QUIZ_BATCHES.get(batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return batch
+
+
+@app.post("/api/quiz/batch/{batch_id}/cancel")
+def cancel_quiz_batch(batch_id: str):
+    batch = QUIZ_BATCHES.cancel(batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return batch
 
 
 # ==== Metaphor Shorts
