@@ -19,6 +19,22 @@ KOKORO_BLEND = {"af_bella": ("af_heart", 0.2), "af_nicole": ("af_heart", 0.2), "
 KOKORO_TONE = {"hook": 1.07, "intro": 1.03, "q": 0.96, "a": 1.05, "e": 1.0, "outro": 1.03}
 
 
+def voice_warning() -> str:
+    """Clear reason narration voices are unavailable, or '' when a voice engine exists."""
+    if KOKORO_MODEL.exists() and KOKORO_VOICES.exists():
+        return ""
+    if os.name == "nt":
+        try:
+            import pyttsx3  # noqa: F401
+            return ""
+        except ImportError:
+            pass
+    return ("No narration voice is available: the Kokoro model files "
+            f"({KOKORO_MODEL.name}, {KOKORO_VOICES.name}) are missing from {KOKORO_DIR} "
+            "and no fallback voice engine was found. Download the Kokoro model into that "
+            "folder to enable voice narration.")
+
+
 def _run(payload: Dict[str, Any], timeout: float) -> Dict[str, Any]:
     proc = subprocess.run(
         [sys.executable, "-m", "core.quiz.tts"], input=json.dumps(payload), capture_output=True, text=True,
@@ -26,7 +42,8 @@ def _run(payload: Dict[str, Any], timeout: float) -> Dict[str, Any]:
     )
     lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("{")]
     if proc.returncode != 0 or not lines:
-        raise RuntimeError((proc.stderr or "TTS failed").strip().splitlines()[-1][:300] if proc.stderr else "TTS failed")
+        detail = (proc.stderr or "TTS failed").strip().splitlines()[-1][:300] if proc.stderr else "TTS failed"
+        raise RuntimeError(voice_warning() or detail)
     return json.loads(lines[-1])
 
 

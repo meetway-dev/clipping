@@ -2,6 +2,7 @@ import json
 import multiprocessing
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -146,8 +147,10 @@ def run(job: Dict[str, Any]) -> Dict[str, Any]:
                     narration_files[it["id"]] = p
                     durations[it["id"]] = audio.wav_duration(p)
         except Exception as exc:
-            warnings.append(f"Voice skipped: {exc}")
+            warnings.append(f"Narration voice unavailable, rendered without voice: {exc}")
             narration_files, durations = {}, {}
+        if not narration_files and not warnings:
+            warnings.append("Narration voice unavailable (no voice audio was produced), rendered without voice.")
 
     full_w, full_h = frame_size(settings)
     size = preview_size(full_w, full_h) if preview else (full_w, full_h)
@@ -229,7 +232,7 @@ def run(job: Dict[str, Any]) -> Dict[str, Any]:
         brief = publish.quiz_doc(quiz, settings, {"duration": tl["duration"], "metadata": meta}, get_template(settings["template"]).label)
         out_path.with_suffix(".txt").write_text(f"{publish.metadata_text(meta)}\n\n{brief.replace(chr(13), '')}", encoding="utf-8")
         result["metadata"] = meta
-        captions = "" if settings["format"] == "9:16" else publish.srt(audio.audio_events(tl, settings, narration_files), lines, durations)
+        captions = publish.srt(audio.audio_events(tl, settings, narration_files), lines, durations)
         if captions:
             out_path.with_suffix(".srt").write_text(captions, encoding="utf-8")
             result["captions"] = str(out_path.with_suffix(".srt"))
@@ -267,6 +270,7 @@ def start_process(job_path: Path) -> subprocess.Popen:
     return subprocess.Popen(
         [sys.executable, "-m", "core.quiz.render", str(job_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         cwd=str(BASE_DIR), creationflags=NO_WINDOW, text=True, encoding="utf-8", errors="replace",
+        start_new_session=os.name != "nt",
     )
 
 
@@ -282,8 +286,24 @@ def kill_tree(proc: subprocess.Popen) -> None:
         return
     if os.name == "nt":
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, creationflags=NO_WINDOW)
-    else:
+        return
+    # Render runs in its own session, so signalling the group also stops the
+    # frame workers and their FFmpeg children, not just the parent.
+    try:
+        pgid = os.getpgid(proc.pid)
+    except OSError:
         proc.kill()
+        return
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pgid, sig)
+        except OSError:
+            return
+        try:
+            proc.wait(timeout=3)
+            return
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def main(job_path: str) -> int:

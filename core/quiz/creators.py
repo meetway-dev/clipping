@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from PIL import Image, ImageDraw, ImageOps
 
 from core.config import QUIZ_ART_DIR, QUIZ_DIR
+from core.quiz.jsonstore import load_json, save_json
 from .templates import (
     COUNTDOWN_STYLES, FONT_FILES, FUN_COUNTDOWNS, GREEN, GREEN_DEEP, Template, draw_check, draw_text, load_font, particles,
     radial_gradient, supersample, vertical_gradient,
@@ -491,20 +492,12 @@ def generate_art(spec: Dict[str, Any], brief: str = "", studio=None, llm=None, r
 # ============================================================ Store
 
 def _load() -> Dict[str, Any]:
-    try:
-        data = json.loads(STORE_PATH.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("creators"), list):
-            return data
-    except (OSError, ValueError):
-        pass
-    return {"creators": []}
+    return load_json(STORE_PATH, {"creators": []},
+                     lambda data: isinstance(data, dict) and isinstance(data.get("creators"), list))
 
 
 def _save(data: Dict[str, Any]):
-    STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = STORE_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, STORE_PATH)
+    save_json(STORE_PATH, data)
 
 
 def _find(data, cid: str) -> Dict[str, Any]:
@@ -817,18 +810,11 @@ def _builtins() -> Dict[str, Template]:
 
 
 def _load_overrides() -> Dict[str, Any]:
-    try:
-        data = json.loads(OVERRIDES_PATH.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return load_json(OVERRIDES_PATH, {}, lambda data: isinstance(data, dict))
 
 
 def _write_overrides(data: Dict[str, Any]):
-    OVERRIDES_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = OVERRIDES_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, OVERRIDES_PATH)
+    save_json(OVERRIDES_PATH, data)
 
 
 def _builtin_or_404(tid: str) -> Template:

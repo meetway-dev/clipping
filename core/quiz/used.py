@@ -1,6 +1,4 @@
 import difflib
-import json
-import os
 import re
 import threading
 import time
@@ -8,6 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
 from core import config
+from core.quiz.jsonstore import load_json, save_json
 
 _LOCK = threading.Lock()
 SIMILAR = 0.85
@@ -24,11 +23,7 @@ def _words(key: str) -> set:
 
 
 def _load(path: Path) -> Dict[str, Dict[str, Any]]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return load_json(path, {}, lambda data: isinstance(data, dict))
 
 
 def record(questions: Iterable[Dict[str, Any]], path: Optional[Path] = None) -> int:
@@ -42,9 +37,7 @@ def record(questions: Iterable[Dict[str, Any]], path: Optional[Path] = None) -> 
                 used[key] = {"question": str(q["question"]).strip()[:500], "used_at": time.time()}
                 added += 1
         if added:
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(used, ensure_ascii=False, indent=1), encoding="utf-8")
-            os.replace(tmp, path)
+            save_json(path, used)
         return added
 
 

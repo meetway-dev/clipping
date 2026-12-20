@@ -94,7 +94,7 @@ from core.quiz.render import (
 from core.quiz.thumbnail import ai_copy as quiz_thumbnail_copy, render_thumbnail as render_quiz_thumbnail, LAYOUTS as QUIZ_THUMB_LAYOUTS, STYLES as QUIZ_THUMB_STYLES, EFFECTS as QUIZ_THUMB_EFFECTS
 from core.visual_style import rgb_to_hex
 from core.quiz.hooks import ai_hook as quiz_ai_hook, batch_quiz as quiz_batch
-from core.quiz.tts import list_voices as list_quiz_voices, preview as preview_quiz_voice, warm as warm_quiz_voice
+from core.quiz.tts import list_voices as list_quiz_voices, preview as preview_quiz_voice, voice_warning as quiz_voice_warning, warm as warm_quiz_voice
 from core.quiz import visuals as quiz_visuals
 from core.metaphor import MetaphorRenderer, SCENES as METAPHOR_SCENES, DEFAULT_SPEC as METAPHOR_DEFAULTS, DURATION as METAPHOR_DURATION, normalize_spec as normalize_metaphor_spec, write_script as write_metaphor_script
 from core.metaphor import PALETTES as METAPHOR_PALETTES, PARTICLES as METAPHOR_PARTICLES, CAMERAS as METAPHOR_CAMERAS, FPS_OPTIONS as METAPHOR_FPS, preview_jpeg as metaphor_preview_jpeg, scene_thumb as metaphor_scene_thumb
@@ -3342,6 +3342,8 @@ def download_job_docs(job_id: str, format: str = "docx"):
 # ==== Quiz Studio
 QUIZ_JOBS: Dict[str, Dict[str, Any]] = {}
 QUIZ_JOBS_LOCK = threading.Lock()
+QUIZ_JOBS_MAX = 50
+QUIZ_RENDER_SEMAPHORE = threading.Semaphore(1)
 QUIZ_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 QUIZ_ASSET_RE = re.compile(r"^[a-f0-9]{32}\.(png|jpg|jpeg|webp)$")
 QUIZ_COMPOSERS: Dict[str, Any] = {}
@@ -3361,6 +3363,17 @@ def _quiz_project_or_404(quiz_id: str) -> Dict[str, Any]:
     return project
 
 
+def _prune_quiz_jobs():
+    # Caller must hold QUIZ_JOBS_LOCK. Keep the newest jobs; never evict active ones.
+    if len(QUIZ_JOBS) <= QUIZ_JOBS_MAX:
+        return
+    for job_id, job in sorted(QUIZ_JOBS.items(), key=lambda kv: kv[1].get("created_at") or 0):
+        if len(QUIZ_JOBS) <= QUIZ_JOBS_MAX:
+            break
+        if job.get("status") not in ("queued", "running"):
+            QUIZ_JOBS.pop(job_id, None)
+
+
 def _set_quiz_job(job_id: str, **fields):
     with QUIZ_JOBS_LOCK:
         job = QUIZ_JOBS.get(job_id)
@@ -3368,6 +3381,7 @@ def _set_quiz_job(job_id: str, **fields):
             if "progress" in fields:
                 fields["progress"] = max(job.get("progress", 0), round(min(100.0, float(fields["progress"])), 1))
             job.update(fields)
+            _prune_quiz_jobs()
 
 
 def _public_quiz_job(job: Dict[str, Any]) -> Dict[str, Any]:
@@ -3702,7 +3716,11 @@ def quiz_reset_defaults():
 @app.get("/api/quiz/voices")
 async def quiz_voices():
     threading.Thread(target=warm_quiz_voice, daemon=True).start()
-    return {"voices": await run_in_threadpool(list_quiz_voices)}
+    voices = await run_in_threadpool(list_quiz_voices)
+    out: Dict[str, Any] = {"voices": voices}
+    if not voices:
+        out["warning"] = quiz_voice_warning() or "No narration voices are available on this machine."
+    return out
 
 
 QUIZ_VOICE_LOCK = threading.Lock()
@@ -4537,6 +4555,31 @@ def write_quiz_background_prompt(quiz_id: str, payload: Dict[str, Any] = Body(de
 
 
 def _launch_quiz_render(job_id: str, project: Dict[str, Any], preview: bool):
+    # One quiz render at a time globally; extra renders wait in line instead of
+    # each spawning their own frame workers + FFmpeg and exhausting the machine.
+    threading.Thread(target=_queued_quiz_render, args=(job_id, project, preview), daemon=True).start()
+
+
+def _queued_quiz_render(job_id: str, project: Dict[str, Any], preview: bool):
+    if not QUIZ_RENDER_SEMAPHORE.acquire(blocking=False):
+        _set_quiz_job(job_id, stage="Waiting for another render to finish")
+        while not QUIZ_RENDER_SEMAPHORE.acquire(timeout=0.5):
+            if _quiz_job_cancelled(job_id):
+                return
+    try:
+        if _quiz_job_cancelled(job_id):
+            return
+        _set_quiz_job(job_id, stage="Starting renderer")
+        watcher = _start_quiz_render(job_id, project, preview)
+        if watcher is not None:
+            watcher.join()
+    except OSError as exc:
+        _set_quiz_job(job_id, status="failed", stage="Render failed", error=f"Could not start renderer: {exc}")
+    finally:
+        QUIZ_RENDER_SEMAPHORE.release()
+
+
+def _start_quiz_render(job_id: str, project: Dict[str, Any], preview: bool):
     quiz_id, quiz = project["id"], project["quiz"]
     settings = normalize_quiz_settings(project["settings"])
     n = len(quiz.get("questions") or [])
@@ -4550,7 +4593,7 @@ def _launch_quiz_render(job_id: str, project: Dict[str, Any], preview: bool):
         out_path = QUIZ_DIR / quiz_id / "preview.mp4"
     else:
         stamp = time.strftime("%Y%m%d_%H%M%S")
-        out_path = OUTPUTS_DIR / "Quiz" / f"{sanitize_topic_filename(project['title']) or 'Quiz'}_{settings['format'].replace(':', 'x')}_{stamp}{'' if split else '.mp4'}"
+        out_path = OUTPUTS_DIR / "Quiz" / f"{sanitize_topic_filename(project['title']) or 'Quiz'}_{settings['format'].replace(':', 'x')}_{stamp}_{uuid.uuid4().hex[:6]}{'' if split else '.mp4'}"
     job_spec = {"quiz_id": quiz_id, "quiz": quiz, "settings": settings, "assets_dir": str(QUIZ_DIR / quiz_id),
                 "temp_dir": str(TEMP_DIR / f"quiz_{job_id}"), "out_path": str(out_path), "preview": preview, "split": split, "group": group}
     job_file = TEMP_DIR / f"quiz_{job_id}.json"
@@ -4567,7 +4610,9 @@ def _launch_quiz_render(job_id: str, project: Dict[str, Any], preview: bool):
             QUIZ_JOBS[job_id].update({"status": "running", "_proc": proc, "_spec": job_spec})
     if cancelled:
         kill_quiz_render(proc)
-    threading.Thread(target=_watch_quiz_render, args=(job_id, proc, job_spec, job_file), daemon=True).start()
+    watcher = threading.Thread(target=_watch_quiz_render, args=(job_id, proc, job_spec, job_file), daemon=True)
+    watcher.start()
+    return watcher
 
 
 @app.get("/api/quiz/jobs/{job_id}")
